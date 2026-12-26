@@ -639,6 +639,10 @@ ${
         // invariant-bearing type (invHostFns) — lower.scrml checks each call's value where it is returned.
         // Filled on the final tables lower reads; [] before them.
         invHost: int[],
+        // s490 (lane s490-analyze-fn-param-set): §6.7.4 rule 4's known set of each function-typed parameter
+        // whose every call site is visible (knownSets) — the body scans (scanCall) resolve a call through
+        // one to the functions passed for it. Built once per run, after the binder; noKnownSets() before it.
+        kset: KnownSets,
     }
     // One such `fn` (its Sym id) and the first live read it reaches, with the call chain.
     export type InvLiveFn:struct = { sym: int, hit: InvHit }
@@ -18534,6 +18538,14 @@ ${
     //     tape method JavaScript's `undefined`, which scrml has no value for).
     //   - What the body may hold is lamBodyCheck's: the statements whose meaning inside a
     //     closure the bootstrap builds; everything else refused by name.
+    // s490 (lane s490-analyze-fn-param-set; #2422 r1 review LOW-A) — where a lambda's parameter is reported: the
+    // parameter, where the parser gave it a span; the lambda where it gave none (a bare block arrow's
+    // `(a) => { … }` parameter carries a zero-width span at `(`) — as eachNameSpan falls back to its element.
+    fn lamParamSpan(p: AParam, lam: AExpr) -> ASpan {
+        if (p.span.end > p.span.start) return p.span;
+        return lam.span;
+    }
+
     fn resolveBlockLambda(env: Env, lam: AExpr, body: ABlock, ty: Type | not, want: Type | not, st0: AS) -> RX {
         let st: AS = st0;
         let env2: Env = withLam(sealEvent(env));     // s478 (s478-boot-fn-values); s489 lane s489-analyze-i: a lambda body
@@ -18541,11 +18553,11 @@ ${
         const fte: TypeEnv = teAt(env.g.te, env.file);
         const via: boolean = lambdaViaFunction(lam);
         for (const p of lambdaAParams(lam)) {
-            const rs: RSym = mint(bindingName(st, env.file, p.span, p.name), p.name);   // s490 r1 (NIT-1): at the parameter
+            const rs: RSym = mint(bindingName(st, env.file, lamParamSpan(p, lam), p.name), p.name);   // s490 r1 (NIT-1): at the parameter (LOW-A: the lambda where it has no span)
             st = rs.st;
             syms = syms.concat([rs.s]);
             let pty: Type | not = ty;
-            if (p.lin) st = addDiag(st, env.file, p.span, "E-BOOTSTRAP-UNSUPPORTED", "a `lin` parameter on a function expression is not in the bootstrap (INTERIM) — §35.2.1 allows it; the bootstrap does not count a closure's own `lin` parameters. Drop `lin`");
+            if (p.lin) st = addDiag(st, env.file, lamParamSpan(p, lam), "E-BOOTSTRAP-UNSUPPORTED", "a `lin` parameter on a function expression is not in the bootstrap (INTERIM) — §35.2.1 allows it; the bootstrap does not count a closure's own `lin` parameters. Drop `lin`");
             const at: AType | not = p.ty;
             if (via && at is not) {
                 st = addDiag(st, env.file, p.span, "E-PARAM-TYPE-REQUIRED", "the parameter `" + p.name + "` of this function expression has no type — every parameter of a `function` declaration or expression carries `: T` (§7.5, S469): write `" + p.name + ": Type`, or write the callback as an arrow `(" + p.name + ") => { … }`, whose parameters a tape method types (§7.5)");
@@ -18655,7 +18667,7 @@ ${
             let pspan: ASpan = lam.span;
             if (i < ps.length) {
                 at = ps[i].ty;
-                pspan = ps[i].span;
+                pspan = lamParamSpan(ps[i], lam);     // s490 LOW-A: never a zero-width span
                 if (ps[i].lin) st = addDiag(st, env.file, pspan, "E-BOOTSTRAP-UNSUPPORTED", "a `lin` parameter on a function value is not in the bootstrap (INTERIM) — §35.2.1 allows it; the bootstrap does not count a closure's own `lin` parameters, and a function type carries no `lin`. Drop `lin`");
             }
             let pty: Type | not = not;
@@ -55980,6 +55992,15 @@ ${
         // to something other than a function reaches here: a local, a parameter,
         // a field. Rule 4: fail closed.
         if (f is given && exprName(callee) != "") {
+            // s490 (lane s490-analyze-fn-param-set) — a function-typed parameter whose every call site
+            // is visible: the call refers to each declared function passed for it (§6.7.4 rule 4, the
+            // S490 known set; knownSets) — its write summary is the union of theirs
+            const ks: Sym[] | not = knownSetOf(cx.t.kset, nameLocalSym(f));
+            if (ks is given) {
+                let acc2: BodyScan = acc;
+                for (const s2 of ks) { acc2 = addRef(acc2, { sym: s2.id, name: s2.hint + "()", span: e.span, file: cx.file, asValue: false }); }
+                return acc2;
+            }
             return addUnproven(acc, { what: "`" + exprName(callee) + "(…)` calls through `" + exprName(callee) + "`, which is " + calleeKind(f) + ", not a declared scrml function", span: e.span, file: cx.file });
         }
         return scanExprs(cx, receiverOf(callee), acc);
@@ -56041,6 +56062,233 @@ ${
             .NConst(sym: s) :> "a file-scope constant",
             .NFn(sym: s) :> "a function"
         };
+    }
+
+    // =========================================================================
+    // s490 (lane s490-analyze-fn-param-set) — §6.7.4 rule 4's KNOWN SET OF A FUNCTION-TYPED
+    // PARAMETER (SPEC §6.7.4 rule 4, the S490 paragraph; ruling:user-voice-scrml.md-S490-fn-param-
+    // known-set, PERMANENT): "a call through a function-typed parameter resolves to the union of the
+    // declared functions passed at its call sites when every call site is visible (non-exported,
+    // non-escaping function); any escape → unresolvable → fail closed."
+    //
+    // Built once per run, after the binder, over the whole program (the body scans read it — scanCall
+    // — so every rule that reads a write summary, a placement or a trap reach sees the same answer):
+    //   - THE CALL SITES: every call `F(a1, …)` whose callee is a NAME the binder resolved to a
+    //     declared function F (NFn), in every function body (nested ones through their declaring
+    //     body), every action position (a handler, an `<effect>` body, a body-top statement), every
+    //     value position (markup, an initializer, a default, a guard) and every `<request>` body.
+    //   - VISIBILITY: F is not exported, and every NFn(F) fact the binder recorded anywhere is the
+    //     callee of a call collected above. A name of F standing anywhere else — stored, passed on,
+    //     returned, any value use — or in a position the collection does not walk, is an escape: the
+    //     set is unknown. Checked over the binder's NAME TABLE, not over the walk, so a position the
+    //     walk misses fails closed (an escape), never open.
+    //   - THE SET of parameter i of a visible F (its type a function type — BParam): the declared
+    //     functions named by argument i at every call site. Unknown when one argument is anything but
+    //     a name resolving to a declared function (a function expression, a local, another function's
+    //     parameter passed onward — the lane reading in the S490 paragraph, owner veto; F's OWN
+    //     parameter passed back to F is that too), when a call site passes no argument i, when a call
+    //     site spreads its arguments. (A parameter is never reassigned in the body — E-ASSIGN-CONST —
+    //     so the values passed at the call sites are every value it holds.)
+    // A visible F with no call site gives every function-typed parameter the EMPTY set (the union of
+    // nothing): its body never runs. One pass over the call sites, one over the name table: linear.
+    // =========================================================================
+    // `bot` / `at`: the index over the parameters' Sym ids (`at[id - bot]` = the parameter's slot in
+    // `sets`, -1 for none); `sets[slot]`: the declared functions passed for it.
+    export type KnownSets:struct = { bot: int, at: int[], sets: Sym[][] }
+
+    // A call of a declared function by its name: the function's Sym id, the callee's node id, the arguments.
+    type KCall:struct = { fn: int, callee: int, args: AExpr[] }
+    type KAcc:struct = { calls: KCall[] }
+
+    fn noKAcc() -> KAcc { return { calls: [] }; }
+
+    fn joinK(ps: KAcc[], lo: int, hi: int) -> KAcc {
+        if (hi - lo <= 0) return noKAcc();
+        if (hi - lo == 1) return ps[lo];
+        const mid: int = lo + Math.floor((hi - lo) / 2);
+        const a: KAcc = joinK(ps, lo, mid);
+        const b: KAcc = joinK(ps, mid, hi);
+        return { calls: a.calls.concat(b.calls) };
+    }
+
+    fn noKnownSets() -> KnownSets { return { bot: 0, at: [], sets: [] }; }
+
+    // The known set of the parameter `s` (a call's callee resolved to a local), else `not`.
+    fn knownSetOf(ks: KnownSets, s: Sym | not) -> Sym[] | not {
+        if (s is not) return not;
+        const i: int = s.id - ks.bot;
+        if (i < 0 || i >= ks.at.length) return not;
+        const slot: int = ks.at[i];
+        if (slot < 0) return not;
+        return ks.sets[slot];
+    }
+
+    fn knownSets(g: Globals, t: Tables) -> KnownSets {
+        // one part per body / position (each threaded alone), joined by halves: linear in the calls
+        let parts: KAcc[] = [];
+        for (const fs of g.fns) {
+            if (fs.info.outer < 0) parts = parts.concat([ksBlock(t.names, fs.f.body, noKAcc())]);
+        }
+        for (const a of actionPositions(g)) { parts = parts.concat([ksValue(t.names, a.v, noKAcc())]); }
+        for (const p of valuePositions(g, t, [])) { parts = parts.concat([ksValue(t.names, p.v, noKAcc())]); }
+        for (const rq of t.requests) { parts = parts.concat([ksBlock(t.names, rq.req.body, noKAcc())]); }
+        const acc: KAcc = joinK(parts, 0, parts.length);
+        // the callee nodes collected; every other NFn fact is an escape of its function
+        let cnids: int[] = minusOnes(acc.calls.length);
+        let q: int = 0;
+        for (const c of acc.calls) {
+            cnids[q] = c.callee;                           // a write in place into a fresh tape (minusOnes)
+            q = q + 1;
+        }
+        const cat: int[] = nidIndex(cnids);
+        const n: int = g.fns.length;
+        let escaped: boolean[] = falses(n);
+        let i: int = 0;
+        for (const f of t.names.facts) {
+            const fs: Sym | not = fnSymOf(f);
+            if (fs is given && slotOf(cat, t.names.nids[i]) < 0) {
+                const j: int = ixGet(g.fnSyms, fs.id);
+                if (j >= 0) escaped[j] = true;
+            }
+            i = i + 1;
+        }
+        // each function's call sites, by its g.fns index
+        let by: int[][] = emptyIntLists(n);
+        let ci: int = 0;
+        for (const c of acc.calls) {
+            const j: int = ixGet(g.fnSyms, c.fn);
+            if (j >= 0) by[j] = by[j].concat([ci]);       // a write in place into a fresh tape (emptyIntLists)
+            ci = ci + 1;
+        }
+        let params: int[] = [];
+        let sets: Sym[][] = [];
+        let fi: int = 0;
+        for (const fs of g.fns) {
+            if (!fs.info.exported && !escaped[fi] && ixGet(g.fnSyms, fs.info.sym.id) == fi) {
+                let pi: int = 0;
+                for (const p of fs.f.params) {
+                    const ps: Sym | not = fnParamSym(t, p);
+                    if (ps is given) {
+                        const set: Sym[] | not = paramSet(t.names, acc.calls, by[fi], pi);
+                        if (set is given) {
+                            params = params.concat([ps.id]);
+                            sets = sets.concat([set]);
+                        }
+                    }
+                    pi = pi + 1;
+                }
+            }
+            fi = fi + 1;
+        }
+        if (params.length == 0) return noKnownSets();
+        let bot: int = params[0];
+        let top: int = params[0];
+        for (const s of params) {
+            if (s < bot) bot = s;
+            if (s > top) top = s;
+        }
+        let at: int[] = minusOnes(top - bot + 1);
+        let k: int = 0;
+        for (const s of params) {
+            at[s - bot] = k;
+            k = k + 1;
+        }
+        return { bot: bot, at: at, sets: sets };
+    }
+
+    // The parameter's Sym when its declared type is a function type (BParam), else `not`.
+    fn fnParamSym(t: Tables, p: AParam) -> Sym | not {
+        const b: BindFact | not = bindFact(t.binds, p.nid);
+        const s: Sym | not = paramSymOf(b);
+        if (s is not) return not;
+        if (fnTypeOf(paramTypeOf(b)) is not) return not;
+        return s;
+    }
+
+    // The declared functions argument `pi` names at the call sites `sites` (indexes into `calls`),
+    // each once, in first-seen order; `not` when one is not such a name (or is missing / spread).
+    fn paramSet(names: NameTable, calls: KCall[], sites: int[], pi: int) -> Sym[] | not {
+        let out: Sym[] = [];
+        for (const ci of sites) {
+            const c: KCall = calls[ci];
+            if (pi >= c.args.length || spreadsArgs(c.args)) return not;
+            const a: AExpr = c.args[pi];
+            if (exprName(a) == "") return not;
+            const s: Sym | not = fnSymOf(nameFact(names, a.nid));
+            if (s is not) return not;
+            let seen: boolean = false;
+            for (const o of out) {
+                if (o.id == s.id) seen = true;
+            }
+            if (!seen) out = out.concat([s]);
+        }
+        return out;
+    }
+
+    fn spreadsArgs(args: AExpr[]) -> boolean {
+        for (const a of args) {
+            if (isSpreadArg(a)) return true;
+        }
+        return false;
+    }
+
+    fn paramSymOf(b: BindFact | not) -> Sym | not {
+        return match b {
+            .BParam(sym: s, ty: ty) :> s,
+            // no-default-arm: one question of a binding — is it a parameter
+            _ :> not
+        };
+    }
+
+    fn paramTypeOf(b: BindFact | not) -> Type | not {
+        return match b {
+            .BParam(sym: s, ty: ty) :> ty,
+            // no-default-arm: one question of a binding — is it a parameter
+            _ :> not
+        };
+    }
+
+    fn isSpreadArg(e: AExpr) -> boolean {
+        const k: AExprK = e.k;
+        return match k {
+            .Spread(e: x) :> true,
+            // no-default-arm: one question of an argument — is it a spread
+            _ :> false
+        };
+    }
+
+    fn ksValue(names: NameTable, v: AAttrValue, acc: KAcc) -> KAcc {
+        return match v {
+            .Bare(e: e) :> ksExpr(names, e, acc),
+            .Paren(e: e) :> ksExpr(names, e, acc),
+            .Braced(b: b) :> ksBlock(names, b, acc),
+            .Quoted(v: s) :> acc,
+            .Dur(text: s) :> acc,
+            .NoValue :> acc
+        };
+    }
+
+    fn ksBlock(names: NameTable, b: ABlock, acc0: KAcc) -> KAcc {
+        let acc: KAcc = acc0;
+        for (const s of b.stmts) {
+            for (const e of stmtExprs(s)) { acc = ksExpr(names, e, acc); }
+            for (const kb of stmtKidBlocks(s)) { acc = ksBlock(names, kb, acc); }
+            const lf: AFn | not = localFnOf(s);
+            if (lf is given) acc = ksBlock(names, lf.body, acc);
+        }
+        return acc;
+    }
+
+    fn ksExpr(names: NameTable, e: AExpr, acc0: KAcc) -> KAcc {
+        let acc: KAcc = acc0;
+        const cp: CallParts | not = callParts(e);
+        if (cp is given && exprName(cp.callee) != "") {
+            const s: Sym | not = fnSymOf(nameFact(names, cp.callee.nid));
+            if (s is given) acc = { calls: acc.calls.concat([{ fn: s.id, callee: cp.callee.nid, args: cp.args }]) };
+        }
+        for (const x of exprKids(e)) { acc = ksExpr(names, x, acc); }
+        for (const b of exprBlocksIn(e)) { acc = ksBlock(names, b, acc); }
+        return acc;
     }
 
     fn isHostOrSeq(v: ValueFact | not) -> boolean {
@@ -64215,7 +64463,7 @@ ${
         return { program: t.program, types: t.types, decls: t.decls, fns: t.fns, handles: t.handles,
                  names: t.names, values: t.values, effects: t.effects, binds: t.binds, elems: t.elems,
                  attrs: t.attrs, fails: t.fails, annots: t.annots, unresolved: t.unresolved, typing: t.typing,
-                 novalidate: t.novalidate, resets: t.resets, gated: t.gated, persists: t.persists, timings: t.timings, server: t.server, css: t.css, consts: t.consts, requests: t.requests, taliases: t.taliases, tscope: t.tscope, waits: ws, rows: t.rows, lines: t.lines, invLive: t.invLive, invHost: t.invHost };
+                 novalidate: t.novalidate, resets: t.resets, gated: t.gated, persists: t.persists, timings: t.timings, server: t.server, css: t.css, consts: t.consts, requests: t.requests, taliases: t.taliases, tscope: t.tscope, waits: ws, rows: t.rows, lines: t.lines, invLive: t.invLive, invHost: t.invHost, kset: t.kset };
     }
 
     // s483 r3 (#2128 r2 re-review L9) — the host-backed functions whose declared return type holds an
@@ -64236,7 +64484,7 @@ ${
         return { program: t.program, types: t.types, decls: t.decls, fns: t.fns, handles: t.handles,
                  names: t.names, values: t.values, effects: t.effects, binds: t.binds, elems: t.elems,
                  attrs: t.attrs, fails: t.fails, annots: t.annots, unresolved: t.unresolved, typing: t.typing,
-                 novalidate: t.novalidate, resets: t.resets, gated: t.gated, persists: t.persists, timings: t.timings, server: t.server, css: t.css, consts: t.consts, requests: t.requests, taliases: t.taliases, tscope: t.tscope, waits: t.waits, rows: t.rows, lines: t.lines, invLive: lv, invHost: t.invHost };
+                 novalidate: t.novalidate, resets: t.resets, gated: t.gated, persists: t.persists, timings: t.timings, server: t.server, css: t.css, consts: t.consts, requests: t.requests, taliases: t.taliases, tscope: t.tscope, waits: t.waits, rows: t.rows, lines: t.lines, invLive: lv, invHost: t.invHost, kset: t.kset };
     }
 
     // s483 r1 (#2129 review HIGH-1) — `t` with the typer's facts (an unproven tape bound, a
@@ -64245,7 +64493,15 @@ ${
         return { program: t.program, types: t.types, decls: t.decls, fns: t.fns, handles: t.handles,
                  names: t.names, values: t.values, effects: t.effects, binds: t.binds, elems: t.elems,
                  attrs: t.attrs, fails: t.fails, annots: t.annots, unresolved: t.unresolved, typing: ty,
-                 novalidate: t.novalidate, resets: t.resets, gated: t.gated, persists: t.persists, timings: t.timings, server: t.server, css: t.css, consts: t.consts, requests: t.requests, taliases: t.taliases, tscope: t.tscope, waits: t.waits, rows: t.rows, lines: t.lines, invLive: t.invLive, invHost: t.invHost };
+                 novalidate: t.novalidate, resets: t.resets, gated: t.gated, persists: t.persists, timings: t.timings, server: t.server, css: t.css, consts: t.consts, requests: t.requests, taliases: t.taliases, tscope: t.tscope, waits: t.waits, rows: t.rows, lines: t.lines, invLive: t.invLive, invHost: t.invHost, kset: t.kset };
+    }
+
+    // s490 (lane s490-analyze-fn-param-set) — `t` with §6.7.4 rule 4's known sets (knownSets)
+    fn withKnownSets(t: Tables, ks: KnownSets) -> Tables {
+        return { program: t.program, types: t.types, decls: t.decls, fns: t.fns, handles: t.handles,
+                 names: t.names, values: t.values, effects: t.effects, binds: t.binds, elems: t.elems,
+                 attrs: t.attrs, fails: t.fails, annots: t.annots, unresolved: t.unresolved, typing: t.typing,
+                 novalidate: t.novalidate, resets: t.resets, gated: t.gated, persists: t.persists, timings: t.timings, server: t.server, css: t.css, consts: t.consts, requests: t.requests, taliases: t.taliases, tscope: t.tscope, waits: t.waits, rows: t.rows, lines: t.lines, invLive: t.invLive, invHost: t.invHost, kset: ks };
     }
 
     fn nodeIdx(nodes: Callable[], sym: int) -> int {
@@ -69864,10 +70120,13 @@ ${
         const fs: NodeFacts = indexed(st.facts);
         // s477: a pending cell's load depends on the cells its called functions read too (§13.9.2)
         st = { facts: st.facts, diags: st.diags, nextSym: st.nextSym, annots: st.annots, bad: st.bad, effects: st.effects, pend: st.pend, lifts: st.lifts, nsAt: st.nsAt, tport: st.tport, reqs: pendCallDeps(ra.g, fs.names, st.reqs), locs: st.locs };
-        const bound: Tables = { program: ra.g.program, types: ra.g.types, decls: decls, fns: fns, handles: ra.g.handles,
+        const bound0: Tables = { program: ra.g.program, types: ra.g.types, decls: decls, fns: fns, handles: ra.g.handles,
                                 names: fs.names, values: fs.values, effects: fs.effects, binds: fs.binds, elems: fs.elems,
                                 attrs: fs.attrs, fails: fs.fails, annots: st.annots, unresolved: st.bad, typing: { exprs: [], at: [], presence: [], bounds: [], refines: [], takes: [] },
-                                novalidate: [], resets: prr.infos, gated: [], persists: rp.infos, timings: rt.infos, server: noServerFacts(), css: css.facts, consts: ra.g.consts, requests: st.reqs, taliases: typeAliases(ra.g.te.link, ra.g.types), tscope: typeScopes(ra.g.te.link), waits: [], rows: ra.g.rows, lines: fileLinesOf(ra.g.files), invLive: [], invHost: [] };
+                                novalidate: [], resets: prr.infos, gated: [], persists: rp.infos, timings: rt.infos, server: noServerFacts(), css: css.facts, consts: ra.g.consts, requests: st.reqs, taliases: typeAliases(ra.g.te.link, ra.g.types), tscope: typeScopes(ra.g.te.link), waits: [], rows: ra.g.rows, lines: fileLinesOf(ra.g.files), invLive: [], invHost: [], kset: noKnownSets() };
+        // s490 (lane s490-analyze-fn-param-set): §6.7.4 rule 4's known sets, over the bound program — before
+        // any body is scanned (every later pass reads `bound` or a Tables built from it)
+        const bound: Tables = withKnownSets(bound0, knownSets(ra.g, bound0));
         const scopeDiags: Diag[] = checkScopes(files, bound, ra.g.te.link);
         // s452 (dpa-066): THE EFFECT SUMMARY — once, over the bound tables —
         // and the binder's decisions that read it (rulesPass, M3)
@@ -69891,7 +70150,7 @@ ${
         const typedT: Tables = { program: bound.program, types: bound.types, decls: bound.decls, fns: bound.fns, handles: bound.handles,
                                  names: bound.names, values: bound.values, effects: bound.effects, binds: bound.binds,
                                  elems: bound.elems, attrs: bound.attrs, fails: bound.fails, annots: bound.annots, unresolved: bound.unresolved, typing: typed.typing,
-                                 novalidate: vp.forms, resets: bound.resets, gated: vp.gated, persists: bound.persists, timings: bound.timings, server: pp.facts, css: css.facts, consts: bound.consts, requests: bound.requests, taliases: bound.taliases, tscope: bound.tscope, waits: waitingFns(sum), rows: bound.rows, lines: bound.lines, invLive: [], invHost: [] };
+                                 novalidate: vp.forms, resets: bound.resets, gated: vp.gated, persists: bound.persists, timings: bound.timings, server: pp.facts, css: css.facts, consts: bound.consts, requests: bound.requests, taliases: bound.taliases, tscope: bound.tscope, waits: waitingFns(sum), rows: bound.rows, lines: bound.lines, invLive: [], invHost: [], kset: bound.kset };
         // s474: the client `!` functions whose server calls compose into one request
         const cp: RCompose = composePass(ra.g, typedT, sum, allow, pp.st);
         // s475-boot-caller-transport: the transport carriers (the composed functions and the client `!`
@@ -69925,7 +70184,7 @@ ${
         const t: Tables = { program: bound.program, types: bound.types, decls: bound.decls, fns: bound.fns, handles: bound.handles,
                             names: bound.names, values: bound.values, effects: bound.effects, binds: bound.binds,
                             elems: bound.elems, attrs: bound.attrs, fails: bound.fails, annots: bound.annots, unresolved: bound.unresolved, typing: typed.typing,
-                            novalidate: vp.forms, resets: bound.resets, gated: vp.gated, persists: bound.persists, timings: bound.timings, server: sf, css: css.facts, consts: bound.consts, requests: bound.requests, taliases: bound.taliases, tscope: bound.tscope, waits: waitingFns(sum), rows: bound.rows, lines: bound.lines, invLive: [], invHost: invHostFns(bound) };
+                            novalidate: vp.forms, resets: bound.resets, gated: vp.gated, persists: bound.persists, timings: bound.timings, server: sf, css: css.facts, consts: bound.consts, requests: bound.requests, taliases: bound.taliases, tscope: bound.tscope, waits: waitingFns(sum), rows: bound.rows, lines: bound.lines, invLive: [], invHost: invHostFns(bound), kset: bound.kset };
         const base0: Diag[] = chScopeQuiet(domScopeDropped(cps.st.diags, pp.doms).concat(scopeDiags).concat(effectDiags).concat(vp.diags).concat(sinkDiags).concat(typed.diags).concat(trapDiags).concat(hostPlacedDiags(fns, pp.facts.servers)).concat(hostServerDiags(ra.g, pp.facts.servers)).concat(nestedFnPass(ra.g, t)).concat(guardChannelPass(t, chs.chans)).concat(eps.diags), chs.quiet, chs.calls).concat(chs.diags);
         // s471: the linear pass (§35) — after the typer (§35.5: "after type resolution and
         // route inference"; a non-exhaustive `match`'s E-TYPE-020 is in `base0`, §35.4.3)

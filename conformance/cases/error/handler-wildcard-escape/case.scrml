@@ -11,7 +11,7 @@ ${
     }
 
     function go() {
-        let r = f("x") !{
+        f("x") !{
             .NotFound(m) :> log(m),
             _ :> log("other")
         };

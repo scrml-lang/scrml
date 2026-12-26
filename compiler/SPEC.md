@@ -5616,6 +5616,31 @@ rather than trusting a declaration. Then, for an effect body:
    block reachable from the body (meta code can write cells by name — §22, `meta.set`); a call through a
    function-typed binding the compiler cannot resolve to a known set of scrml functions; any other call site the
    write-summary analysis cannot resolve. The message SHALL name the unresolvable site and say why.
+   **The known set of a function-typed parameter (S490, PERMANENT).** A call through a parameter of function type
+   (`function applyOr(f: (n: int) => int, n: int) { return f(n); }`) resolves to the **union of the declared scrml
+   functions passed for that parameter at the enclosing function's call sites** — its write summary is the union of
+   theirs — when **every call site is visible**: the enclosing function is not exported, and does not escape — it
+   is not stored (in a binding, a cell, a container), not passed on as a value, and not returned. Each argument
+   passed for the parameter SHALL itself name a declared scrml function *(lane reading, owner veto — the ruling's
+   "declared functions passed at its call sites": an argument that is a function expression, a local holding a
+   function value, another function's parameter passed onward, or any other value is not a declared function, so
+   the set is not known; resolving a parameter passed onward through its own call sites is not ruled)*. Otherwise — the enclosing function is exported,
+   escapes, or a call site passes something not resolvable to declared functions — the call is unresolvable and
+   fails closed as above (E-EFFECT-WRITE-UNPROVEN here; E-VALUE-WRITE-UNPROVEN in a value position, §6.15;
+   E-REQUEST-WRITE-UNPROVEN in a `<request>` body). The verdict depends on this rule, not on the strength of an
+   implementation's analysis, so a conformance case can pin it (`error/failable-fn-value-passed-handled-neg` —
+   resolved, clean; its twin `error/failable-fn-value-escapes-pos` — exported, refused). *(Provenance:
+   ruling:user-voice-scrml.md-S490-fn-param-known-set — the PA's rec *"(PERMANENT): a function-typed parameter
+   resolves to the union of the declared functions passed at its call sites, only when every call site is visible —
+   the function is not exported, not stored, not passed on (not escaping); otherwise unresolvable and refused as
+   today"*; the owner, verbatim: *"your rec"*; the ruling: *"§6.7.4 rule 4's "known set" for a call through a
+   function-typed parameter is the union of the declared functions passed at its call sites when every call site is
+   visible (non-exported, non-escaping function); any escape → unresolvable → fail closed. PERMANENT; INTERIM
+   bootstrap refusal."* **supersedes:** nothing struck — it defines "a known set" for this binding kind.
+   **Direction of change:** newly-accepting (a call through a parameter whose call sites are all visible and pass
+   declared write-free functions was refused for want of a defined set). **INTERIM (bootstrap):** the bootstrap
+   does not build the union and refuses such a call meanwhile (fail closed — loosening later breaks no program) —
+   gap `g-boot-value-write-fn-param-known-set-s490`. impl#1 builds none of these codes (frozen).)*
 5. **Host JS is outside scrml's state.** A platform API (`document`, `window`, `localStorage`, a widget
    object) cannot name a scrml reactive cell; a scrml function value handed to host code is counted by rule 3.
    *(S482.)* A call that reaches a **host-backed function** (§21.3.1) — directly, through a scrml function at
@@ -15427,7 +15452,14 @@ shape, not an oversight of the egress guard: `_scrml_idempotency_store` persists
 against a fixed `200`, and capturing an author response for replay would require reading its body —
 consuming the stream that is about to be returned — and would replay it under the wrong status and
 without its headers. Closing it needs a store that can hold status + headers + a buffered body,
-which is a §19.9.6 change.
+which is a §19.9.6 change. *(S490 — narrowed: the limit is an author **`Response`**'s, and it does not reach a
+`scrml:reply`. A reply on the stub path (§41.23 rule 3) is built by the compiler from values it holds before it
+serializes them, so it is stored and replayed — status, author headers (`response_headers`, the §19.9.6 change this
+paragraph names) and the body as sent, redacted in a `protect=` scope; the compiler-owned headers are recomputed for
+the retry, never stored (§41.23 "A reply on a retried call"). What remains is an author `Response`, which
+`E-NEW-NOT-IN-SCRML` retires (§7.2.1 Amendment S489-b). Provenance: ruling:user-voice-scrml.md-S490-reply-idempotent-replay
+— *"`response_headers` in the §19.9.6 store, exact replay, owned headers recomputed, PERMANENT; INTERIM (c3) only if
+the reply ships first"*; the conditional INTERIM is in §41.23.)*
 
 **The DX layer (deferred — incremental, not load-bearing).** ⚑ *S441: this paragraph governs a
 protected-origin ROW. For an EXTRACTED value the compile-time check is not DX — it is the second
@@ -24448,15 +24480,33 @@ function notifyOrder(orderId: number) {
 
 ```sql
 _scrml_idempotency_keys (
-  key             TEXT    PRIMARY KEY,
-  response_body   TEXT    NOT NULL,
-  response_status INTEGER NOT NULL,
-  created_at      INTEGER NOT NULL,
-  expires_at      INTEGER NOT NULL
+  key              TEXT    PRIMARY KEY,
+  response_body    TEXT    NOT NULL,
+  response_status  INTEGER NOT NULL,
+  response_headers TEXT,
+  created_at       INTEGER NOT NULL,
+  expires_at       INTEGER NOT NULL
 )
 ```
 
 TTL eviction is lazy on read: an expired entry is treated as a miss and re-executed; the runtime helpers MAY opportunistically delete expired rows.
+
+**`response_headers` — a reply's author headers (S490, PERMANENT).** `response_headers` holds, as JSON, the author
+headers of a `scrml:reply` returned on the stub path (§41.23 rule 3) — the reply's `headers` tape, in order, repeats
+kept — and is `NULL` when the stored result carries none *(lane reading — nullable, so an existing table gains it by
+`ALTER TABLE … ADD COLUMN` and its rows read as header-free; design pass §C.3)*. On a key-hit the replay SHALL be the
+stored status, the stored author headers in order and the stored body, exactly; the headers the compiler owns (the
+ones §41.23 A6 refuses in a reply — `Content-Type`, `Content-Length`, `Transfer-Encoding`, `Connection`, the session
+cookie and its re-stamp, the CSRF cookie) SHALL NOT be stored and SHALL be computed fresh for the retry's own
+request. In a `protect=` scope `response_body` holds the redacted serialization — the body that was sent. A non-SQL
+backend (`redis`) SHALL store the same tuple. *(Provenance: ruling:user-voice-scrml.md-S490-reply-idempotent-replay —
+the PA's rec *"(c1) PERMANENT — add `response_headers` to the §19.9.6 store; replay status + author headers + stored
+body exactly; compiler-owned headers recomputed, never stored"*; the owner, verbatim: *"your recs"*. supersedes: the
+five-column schema above (it gains `response_headers`; §39.2.6 carries the same schema). **Direction of change:**
+semantics-changed at run time — a replayed reply keeps its author headers; no source is newly rejected or accepted.
+Neither implementation builds it: `scrml:reply` is built by neither, and the bootstrap's store is U1d work —
+`g-boot-reply-followup-unbuilt-s490`. The conditional INTERIM for an implementation that ships `scrml:reply` first is
+in §41.23, "A reply on a retried call".)*
 
 **`<channel>` server-functions are out of scope for Ext 5.** Channel-tagged routes use a persistent WebSocket connection where HTTP retry semantics do not apply. The classifier SHALL early-return on channel-tagged routes — no key emission, no rejection. WS frame-level replay safety is a separate post-v0.2.0 concern.
 
@@ -27234,23 +27284,40 @@ by two `<program>` attributes:
   answer, not the auth gate's, and does neither. A 403 is not a session end (the session is live and refused) and
   does neither. **PERMANENT** (the ruling states no interim).
 
-  **⚑ OPEN — not decided by the ruling** (gap `g-session-expiry-client-open-questions-s490`, ruling-gated):
-  - **Expiry vs logout.** Under the text above the program **cannot** tell an expired session from one ended
-    elsewhere — a logout in another tab (`session.destroy()`, the `/_scrml/session/destroy` route) or a session
-    revoked on the server: each answers the next call with the same `Refused(401)` and the same flip. The ruling
-    does not say whether the program SHALL be able to tell them apart, and this section does not decide it. (If it
-    SHALL, §19.9.10 admits a compiler-added variant — *"the compiler MAY add additional variants in future
-    versions"* — or the projection could carry a reason; both are owner choices.)
-  - **A call that needs no session.** A server function with no auth requirement is served for a request with no
-    live session as for any anonymous caller, so it does not meet the ended session in the sense above: it
-    succeeds and nothing flips. Whether such a call SHALL also flip `@session` (its response would have to say the
-    request was anonymous) is not decided.
-  - **Learning before the next request.** The session cookie is `HttpOnly`, so the page cannot read its
-    `Max-Age`; whether the projection carries an expiry time the client acts on (flipping at the deadline) is not
-    decided.
-  - **A document request.** The §52.13 document gate redirects an anonymous navigation under
-    `<program auth="required">` (§40.2); whether that redirect carries an expired-session signal is not decided.
+  ~~**⚑ OPEN — not decided by the ruling** (gap `g-session-expiry-client-open-questions-s490`, ruling-gated): expiry vs
+  logout; a call that needs no session; learning before the next request; a document request.~~ **Ruled S490** — the
+  four questions, each answered (ruling:user-voice-scrml.md-S490-session-expiry-residue — the PA's recs: *"(1) expiry
+  vs logout — Rec: not distinguishable for now (INTERIM; the capable alternative is a compiler-added §19.9.10 variant
+  or a reason on the projection, designed when a program needs it); (2) a call needing no session flips `@session` —
+  Rec: no; (3) the client learns before its next request — Rec: no; (4) a document navigation redirected to login
+  flips `@session` on the next page load — Rec: yes."*; the owner, verbatim: *"your recs"*):
+  - **Expiry and logout are not distinguishable — INTERIM.** An idle-expired or capped session, a logout in another
+    tab (`session.destroy()`, the `/_scrml/session/destroy` route) and a session revoked on the server each answer
+    the next call with the same `Refused(401)` and the same flip; a program SHALL NOT be given a way to tell them
+    apart by this section. **Capable alternative (the PERMANENT, designed when a program needs it):** a
+    compiler-added §19.9.10 variant (§19.9.10: *"the compiler MAY add additional variants in future versions"*) or a
+    reason carried on the `@session` projection.
+  - **A call that needs no session does not flip `@session`.** A server function with no auth requirement is
+    served for a request with no live session as for any anonymous caller: it succeeds, its response carries no
+    session signal, and `@session` is unchanged — only a call that meets the ended session (above) flips it.
+  - **No early notice.** The client does not learn that its session ended before its next request is refused: the
+    projection carries no expiry time and the client runtime runs no deadline timer.
+  - **A document navigation redirected to login flips `@session` on the next page load.** A navigation the §52.13
+    document gate answers with its redirect to `loginRedirect=` loads that page with no live session, so the page's
+    `@session` projection reads signed-out from its first render (§6.6.9 — the projection is the session the page's
+    own request carries). No signal rides the redirect (no query parameter, no header): the next page load is the
+    flip.
 
+  > **Provenance (the four answers):** ruling:user-voice-scrml.md-S490-session-expiry-residue — *"expiry and logout
+  > indistinguishable (INTERIM); a no-session call does not flip; no early notice; a login-redirected navigation flips
+  > on the next load"*. **supersedes:** the struck ⚑ OPEN list above (its four bullets: *"Expiry vs logout … this
+  > section does not decide it"*, *"A call that needs no session … is not decided"*, *"Learning before the next
+  > request … is not decided"*, *"A document request … whether that redirect carries an expired-session signal is not
+  > decided"*). **Direction of change:** none — each answer states the behaviour the text above already gives (no
+  > source is newly rejected or accepted, nothing at run time changes); the INTERIM is recorded so that a program
+  > needing the distinction is a design trigger, not a defect report. *(lane reading, owner veto: "on the next page
+  > load" read as the projection the login page is served with — nothing rides the redirect — the only way a
+  > document load sets `@session`.)*
   > **Provenance:** ruling:user-voice-scrml.md-S490-session-expiry-client-both — the PA's item 1, *"B3 mechanism —
   > how the client learns its session ended: the `@session` value flips, a typed failure on the call, or both. Rec:
   > both."*; the owner, verbatim: *"your recs. go"*; the ruling: *"on session expiry the client sees BOTH — the
@@ -32844,7 +32911,7 @@ refusal SHALL land before or with `stdlib/reply/index.scrml` (gap `g-impl1-reply
 | E-PROTECT-UNRESOLVED-COLUMNS | §14.8.9 | A row whose output columns the compile cannot determine — an unresolvable dynamic `?{}`, a query over a table or view whose columns the compile does not know, a projection `*` the resolver cannot attach to a table, a `RETURNING` list over an unreadable target or an `UPDATE … FROM` — reaches a client-egress sink, in an implementation that takes §14.8.9's compile-time option for such rows. The message tells the author to name the columns (an explicit select list over a table the compile knows). §14.8.9 permits either this rejection or the run-time wholesale strip (`I-PROTECT-STRIP-001`); both fail closed. A row that reaches no client-egress sink is unaffected. The bootstrap takes this option when it builds the floor. **Provenance:** ruling:user-voice-scrml.md S452 "all your recs" item 4 (dpa-067 F5) · dd:scrml-support/docs/deep-dives/bootstrap-security-provenance-dpa-067-2026-10-04.md · supersedes: the wholesale strip as the only conforming treatment · Direction of change: implementation-defined (inert for impl#1; newly-rejecting for the bootstrap relative to impl#1). **Nominal** — impl#1 takes the run-time option and does not emit it; the bootstrap refuses `protect=` at this revision. | Error |
 | I-PROTECT-REVEAL | §14.8.9 | One per `reveal("col")` site in the compile, naming the site and the column(s) it declassifies (or that it names none), so an audit can list every declassification of a protected column in the codebase — the twin of `I-TENANT-ACROSS` (§14.8.10), whatever mechanism implements the floor. Info-level — never fatal. **Provenance:** ruling:user-voice-scrml.md S452 "all your recs" item 4 (dpa-067 F6) · dd:scrml-support/docs/deep-dives/bootstrap-security-provenance-dpa-067-2026-10-04.md · supersedes: nothing · Direction of change: inert. **Nominal** — impl#1 does not emit it. | Info |
 | E-REPLY-STATUS-INTERNAL-ROUTE | §41.23, §12.5.3 | `provenance: ruling:user-voice-scrml.md-S490-reply-form` (A4: *"a server fn called via the compiler's client stub: 2xx only (INTERIM), other statuses a new code pointing at `fail` + `httpStatus` (§19.9.2) or `navigate()`"*; owner, verbatim: *"all your recs"*) A server function returns a reply (`scrml:reply`) on the path the compiler's client stub calls, and the reply is a `respond` with a literal status outside 200–299 or any `redirect`. The stub's client is the compiler: a redirect is followed by the platform's `fetch` and the stub then decodes a page as data, and a non-2xx answer is read as a transport failure. The message names the capable forms: `fail` with an `httpStatus` variant for an error status (§19.9.2), `navigate()` (§20.1) for a redirect. A computed non-2xx status there is refused at run time as a logged 500 *(lane reading)*. Not fired for a 2xx reply (its headers are sent), nor at an `<endpoint>` arm or a `handle()` return (any status). **INTERIM.** **Direction of change:** newly-rejecting only for programs that import `scrml:reply`, which no program could before. *(Catalog addition S490, lane s490-spec-reply; the name is the design pass's working name, lane-chosen (owner veto). **spec-ahead — not yet emitted** by either implementation: it lands with the bootstrap's `scrml:reply` build, `g-boot-reply-unbuilt-s490`; impl#1 refuses the import (§34.0 carve-out).)* | Error |
-| E-REPLY-PLACEMENT | §41.23 | `provenance: ruling:user-voice-scrml.md-S490-reply-form` (A4: *"Allowed in `<endpoint>` arms and `handle()` returns; a server fn called via the compiler's client stub …; not in `server function*` (INTERIM)"*; owner, verbatim: *"all your recs"*) A reply (`scrml:reply`) is returned or yielded in a `server function*`, or reaches a position that is not an `<endpoint>` arm's value, a `handle()` return or a server function's return — a client-side function, a `fn`, a channel handler, a worker body, a module's top level *(those positions: lane reading — A4 lists where a reply is accepted)*. A function whose result is a reply is judged where its `return` chain ends. The message names the accepted exits. The `server function*` limb is **INTERIM** (a stream has one status, sent before its first frame). **Direction of change:** newly-rejecting only for programs that import `scrml:reply`. *(Catalog addition S490, lane s490-spec-reply; name lane-chosen (owner veto). **spec-ahead — not yet emitted** by either implementation, `g-boot-reply-unbuilt-s490`.)* | Error |
+| E-REPLY-PLACEMENT | §41.23 | `provenance: ruling:user-voice-scrml.md-S490-reply-form` (A4: *"Allowed in `<endpoint>` arms and `handle()` returns; a server fn called via the compiler's client stub …; not in `server function*` (INTERIM)"*; owner, verbatim: *"all your recs"*) A reply (`scrml:reply`) is returned or yielded in a `server function*`, or reaches a position that is not an `<endpoint>` arm's value, a `handle()` return or a server function's return — a client-side function, a `fn`, a channel handler, a worker body, a module's top level *(those positions: lane reading — A4 lists where a reply is accepted)*. A function whose result is a reply is judged where its `return` chain ends. (S490, ruling:user-voice-scrml.md-S490-reply-add-headers — *"the result is a `handle()` return"*.) An `addHeaders` result reaching anything but a `handle()` return, an `addHeaders` call outside a `handle()` body, or one whose first argument is not the value `resolve(request)` returned there *(the last two: lane reading)*, is this code. The message names the accepted exits. The `server function*` limb is **INTERIM** (a stream has one status, sent before its first frame). **Direction of change:** newly-rejecting only for programs that import `scrml:reply`. *(Catalog addition S490, lane s490-spec-reply; name lane-chosen (owner veto). **spec-ahead — not yet emitted** by either implementation, `g-boot-reply-unbuilt-s490`.)* | Error |
 | E-REPLY-NOT-DATA | §41.23, §21.3.3 | `provenance: ruling:user-voice-scrml.md-S490-reply-form` (A3: *"A returned value, not markup; INTERIM: not storable in a cell / container / argument"*; owner, verbatim: *"all your recs"*) A reply (`scrml:reply`) is stored in a cell, put in a struct, tape, map or enum payload, passed as an argument, compared, converted to text or interpolated, or sent anywhere (a channel, a worker, a persisted cell). Holding it in a `let` / `const` local and returning it is not this code. The shape of §21.3.3 rule 15's `E-HOST-HANDLE-NOT-DATA`. **INTERIM**; capable alternative: a reply that is data, its body type carried by the compiler (§53.14 type-as-argument family). **Direction of change:** newly-rejecting only for programs that import `scrml:reply`. *(Catalog addition S490, lane s490-spec-reply; name lane-chosen (owner veto). **spec-ahead — not yet emitted** by either implementation, `g-boot-reply-unbuilt-s490`.)* | Error |
 | E-REPLY-STATUS-INVALID | §41.23 | `provenance: ruling:user-voice-scrml.md-S490-reply-form` (A2 — `redirect`'s *"301/302/303/307/308; default 303"* — and the design pass's §3 shape table, `docs/changes/s490-response-form/proposal.md`, read as part of the design the ruling adopts by naming it *(lane reading, owner veto)*) A literal `respond` status outside 200–599; a literal `redirect` status other than 301, 302, 303, 307, 308; a `respond` with a body and a literal status of 204, 205 or 304. A computed status outside those sets is refused at run time, as a logged 500 that carries no application data. **Direction of change:** newly-rejecting only for programs that import `scrml:reply`. *(Catalog addition S490, lane s490-spec-reply; name lane-chosen (owner veto). **spec-ahead — not yet emitted** by either implementation, `g-boot-reply-unbuilt-s490`.)* | Error |
 | E-REPLY-HEADER-OWNED | §41.23, §20.5.1, §40.2 | `provenance: ruling:user-voice-scrml.md-S490-reply-form` (A6: *"compiler refuses the headers it owns (Content-Type, Content-Length, Transfer-Encoding, Connection, its CSRF + session cookies)"*; owner, verbatim: *"all your recs"*) A literal header in a `scrml:reply` call's `headers` is `Content-Type`, `Content-Length`, `Transfer-Encoding` or `Connection`, or is a `Set-Cookie` whose cookie name is one the compiler mints — `scrml_csrf` (§40.2), `__Host-scrml_sid` / `scrml_sid` (§20.5.1). Header names compared case-insensitively *(lane reading, RFC 9110 §5.1)*. A computed one is refused at run time, as a logged 500 *(lane reading — fail-closed)*. **PERMANENT.** **Direction of change:** newly-rejecting only for programs that import `scrml:reply`. *(Catalog addition S490, lane s490-spec-reply; name lane-chosen (owner veto). **spec-ahead — not yet emitted** by either implementation, `g-boot-reply-unbuilt-s490`.)* | Error |
@@ -33458,6 +33525,8 @@ refusal SHALL land before or with `stdlib/reply/index.scrml` (gap `g-impl1-reply
 | E-CHANNEL-EXPORT-002 | §38.12 | Internal — channel declared as exported in MOD's exportRegistry but the corresponding `<channel>` markup node was not collected in `ast.channelDecls`. Indicates a compiler-internal invariant violation; surface bug report. (Catalog addition S78 audit; emitted at `compiler/src/component-expander.ts`.) | Error |
 | E-MW-002 | §40 | `ratelimit=` attribute value does not match the canonical `N/unit` pattern (e.g., `100/minute`, `10/second`). Emitted at `compiler/src/ast-builder.js` (the §40 middleware-validation block — the `E-MW-*` `ratelimit=` / `handle()` checks). | Error |
 | E-MW-009 | §40.2 | `<program trusted-proxies=…>` whose value is not a bare integer literal from `0` to `32` (quoted, a duration, an expression, negative, a fraction, a leading zero such as `07`, out of range, or no value). The value is how many reverse proxies' forwarded headers the server trusts (§40.2), so one the compiler cannot read is refused rather than guessed. Provenance: S479 — ruling:user-voice-scrml.md S479 "⭐ RULED — the rest of S478 hand-off §3.B, PA recs adopted (S479, 2026-11-18)", item 6 (the attribute); the code is the lane's (s479-channel-follow), minted beside `E-MW-002`. (Emitted at `compiler/self-host-v2/analyze.scrml` `topProgramAttrDiags` / `trustedProxiesValue`; Nominal on impl#1, which does not read `trusted-proxies=`.) | Error |
+| E-MW-HEADERS-MUTATION | §41.23, §40.3, §40.4 | `provenance: ruling:user-voice-scrml.md-S490-reply-add-headers` (*"`addHeaders(response, headers) -> Reply` in `scrml:reply`, append-only, PERMANENT; host header mutation in `handle()` refused once it exists; impl#1 hole stays a gap"*; the PA's rec: *"host `response.headers.set/append/delete` in a `handle()` body a compile error once it exists (code lane-chosen)"*; owner, verbatim: *"your recs"*) In a `handle()` body, a `set`, `append` or `delete` call on the `headers` of the response `resolve(request)` returned — directly, through a local bound to the response or to its `headers`, or after the response or its `headers` was handed to a function other than `addHeaders` or stored anywhere but a local *(those limbs: lane reading, fail closed)*. The host `Headers` methods reach the headers the compiler owns: `set("Set-Cookie", …)` drops the session and CSRF cookies from the response (§41.23, measured). The message names `addHeaders` (§41.23 — append-only, the owned / CR-LF rules). Reading the response (`.status`, `.headers.get`, `.headers.has`) is not this code; the request's headers are not this rule's. Stacks with `E-PROTECT-006` when the written value is protected. **PERMANENT.** **Direction of change:** newly-rejecting — measured over every `.scrml` file at S490: 2 (`examples/20-middleware.scrml`, `conformance/cases/protect/handle-post-header-e006`). *(Catalog addition S490, lane s490-spec-reply-rulings; the name is lane-chosen (owner veto). **spec-ahead — not yet emitted** by either implementation: the bootstrap builds no `handle()` (`g-boot-handle-reserved-name-unchecked-s473`) and owes it with `scrml:reply` (`g-boot-reply-followup-unbuilt-s490`); impl#1 is frozen and carries the hole (`g-impl1-handle-post-headers-overwrite-owned-s490`).)* | Error |
+| E-MW-010 | §40.2, §41.23 | `provenance: ruling:user-voice-scrml.md-S490-reply-redirect-origin` (*"a cross-origin computed target only for an origin in `<program redirect-origins="…">`"*; owner, verbatim: *"your recs"*) A `<program redirect-origins=…>` value that is not a non-empty quoted string literal of space-separated origins, or an entry that is not an origin: each entry SHALL parse by the WHATWG URL parser as an absolute `http:` or `https:` URL with no userinfo, query or fragment and a path that is empty or `/` (a bare host, a path, `*`, another scheme, a duplicate entry are refused). The attribute admits computed cross-origin `redirect` targets for the origins it lists (§41.23), so a value the compiler cannot read is refused rather than guessed — the shape of `E-MW-009` for `trusted-proxies=`. *(The value form and the code: lane reading, owner veto — the ruling names the attribute, not its grammar.)* **Direction of change:** newly-rejecting only for programs that declare the new attribute. *(Catalog addition S490, lane s490-spec-reply-rulings; name lane-chosen (owner veto), numbered beside `E-MW-009`. **spec-ahead — not yet emitted** by either implementation: `g-boot-reply-followup-unbuilt-s490`; impl#1 does not read the attribute.)* | Error |
 | E-MW-005 | §40 | More than one `handle()` function definition in the same file. A file has at most one middleware handler. Emitted at `compiler/src/ast-builder.js` (the §40 middleware-validation block — the `E-MW-*` `ratelimit=` / `handle()` checks). | Error |
 | E-MW-006 | §40 | `handle()` defined outside file top-level `${ }` logic context (e.g., inside a function body or nested scope). The middleware handler must be a file-top-level binding. Emitted at `compiler/src/ast-builder.js` (the §40 middleware-validation block — the `E-MW-*` `ratelimit=` / `handle()` checks). | Error |
 | E-MW-007 | §40 | More than one module in a build declares a request pipeline (a `handle()`, or a `<program>` attribute that emits a pipeline stage — `cors=` / `log=` other than `"off"` / `ratelimit=` / `headers="strict"`) — two applications emitted into one compiled server. The §40.3 onion is application-scope and a compiled server mounts exactly ONE (§40.3.4); composing them would run every module's `handle()` PRE on every other module's document, in an order the module list decides — and that list is filename-sorted, so a rename would silently change which `handle()` won. The diagnostic names every competing source. Emitted at `compiler/src/commands/select-request-onion.js`, surfaced by `scrml build` (`compiler/src/commands/build.js`) and by `scrml dev` through its compile-failure channel (`compiler/src/commands/dev.js`). (Emitted at `compiler/src/commands/select-request-onion.js:72` — the shared one-onion selector consumed by both `commands/build.js` and `commands/dev.js`.) | Error |
@@ -36640,6 +36709,7 @@ The following attributes on `<program>` enable automatic middleware generation:
 | `trusted-proxies=` | bare integer `0`–`32` (default `0`) | Nothing of its own: the number of reverse proxies in front of the server, which every reader of a forwarded header uses (below) |
 | `headers=` | `"strict"` | Injects `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, and `Content-Security-Policy: default-src 'self'` on all responses |
 | `idempotency-store=` | `"auto"` (default) \| `"sqlite"` \| `"postgres"` \| `"mysql"` \| `"redis"` \| `"none"` | Per-app idempotency-key store backend used by §19.9.6 replay-safety machinery. See §39.2.6. |
+| `redirect-origins=` | `"https://a.example https://b.example:8443"` — space-separated `http:` / `https:` origins (default: none) | Nothing of its own: the origins, besides the request's own, a **computed** `scrml:reply` `redirect` target may resolve to (§41.23); a computed target resolving anywhere else is answered 400. A literal target is not checked against it. An unreadable value or entry is `E-MW-010`. Application-level (§4.12.2: `E-PROGRAM-NESTED-ATTR` on a nested `<program>`). *(S490 — ruling:user-voice-scrml.md-S490-reply-redirect-origin: *"a cross-origin computed target only for an origin in `<program redirect-origins="…">`"*; owner, verbatim: *"your recs"*. The value form is a lane reading, owner veto. Spec-ahead: read by neither implementation — `g-boot-reply-followup-unbuilt-s490`.)* |
 
 **Normative statements:**
 
@@ -36774,15 +36844,16 @@ The compiler SHALL resolve the attribute as follows:
 
 ```sql
 _scrml_idempotency_keys (
-  key             TEXT    PRIMARY KEY,
-  response_body   TEXT    NOT NULL,
-  response_status INTEGER NOT NULL,
-  created_at      INTEGER NOT NULL,
-  expires_at      INTEGER NOT NULL
+  key              TEXT    PRIMARY KEY,
+  response_body    TEXT    NOT NULL,
+  response_status  INTEGER NOT NULL,
+  response_headers TEXT,
+  created_at       INTEGER NOT NULL,
+  expires_at       INTEGER NOT NULL
 )
 ```
 
-INTEGER timestamps for cross-driver portability. TTL eviction is lazy on read; compiler-internal default TTL is 24 hours (Stripe convention).
+INTEGER timestamps for cross-driver portability. TTL eviction is lazy on read; compiler-internal default TTL is 24 hours (Stripe convention). `response_headers` (S490) holds a reply's author headers as JSON, `NULL` when there are none — §19.9.6.
 
 **Worked example.**
 
@@ -36809,19 +36880,37 @@ INTEGER timestamps for cross-driver portability. TTL eviction is lazy on read; c
 ```scrml
 <program db="./app.db" log="structured" cors="*">
 
-${ function handle(request: Request, resolve: (req: Request) => Response) {
+${ import { addHeaders } from 'scrml:reply'; }
+
+${ function handle(request, resolve) {
     // Pre-middleware: runs before the matched route handler
     const start = Date.now();
 
     const response = resolve(request);
 
     // Post-middleware: runs after the route handler returns
-    response.headers.set("X-Response-Time", `${Date.now() - start}ms`);
-    return response;
+    return addHeaders(response, [{ name: "X-Response-Time", value: `${Date.now() - start}ms` }]);
 } }
 
 </program>
 ```
+
+*(S490 — respelled. The example used to set the header with `response.headers.set("X-Response-Time", …)` on the
+response `resolve` returned; that host call is now `E-MW-HEADERS-MUTATION`, and `addHeaders` (§41.23) appends the
+header without touching the ones the compiler owns. The parameters are unannotated: **INTERIM** — the annotations
+`request: Request` and `resolve: (req: Request) => Response` that §40.3.2's signature writes are not yet accepted by
+either implementation (impl#1: `E-TYPE-UNKNOWN-NAME`, *"'request' is annotated with an unrecognized type name
+'Request'"*; the bootstrap: `E-SCOPE-001`, `g-boot-handle-reserved-name-unchecked-s473`), and what `Request` /
+`Response` are as scrml types is a separate question no ruling decides. The examples in §40.3.5 and §41.23 still carry
+the annotations; the same note applies to them. **⚑ OPEN (not ruled — surfaced S490, lane s490-spec-reply-rulings):**
+written bare, the two parameters meet §7.5's S469 rule that every function parameter carries `: T` — the bootstrap
+reports `E-PARAM-TYPE-REQUIRED` for each (measured on the conformance cases `middleware/handle-headers-*`; impl#1
+does not), and no S469 position that lets a parameter go bare names `handle()` — so today `handle()` has no spelling
+the SPEC and both implementations accept. Either the reserved name's §40.3.2 signature fixes the parameter types (a
+fourth §7.5 position, the shape of the S469 lambda carve-out) or `Request` / `Response` become scrml types; the
+choice is the owner's. Gap `g-spec-handle-param-types-unspellable-s490`. Provenance:
+ruling:user-voice-scrml.md-S490-handle-examples-respell — *"respell the §40.3.1 / §40.4 examples with OQ-A; INTERIM
+note meanwhile"*; ruling:user-voice-scrml.md-S490-reply-add-headers.)*
 
 `resolve(request)` calls the remainder of the pipeline: all compiler-auto middleware that comes after the pre-middleware position, then the matched route handler, then all compiler-auto middleware in the post-middleware position.
 
@@ -36831,7 +36920,7 @@ ${ function handle(request: Request, resolve: (req: Request) => Response) {
 function handle(request: Request, resolve: (req: Request) => Response) -> Response
 ```
 
-- `request` is the raw Bun `Request` object.
+- `request` is the raw Bun `Request` object. *(S490 — INTERIM: the annotations this signature writes are not yet accepted by either implementation; write the parameters unannotated, as the §40.3.1 / §40.4 examples do — the note under §40.3.1; ruling:user-voice-scrml.md-S490-handle-examples-respell.)*
 - `resolve(request)` invokes the rest of the pipeline and returns a Bun `Response`. It MUST be called exactly once. Calling `resolve` zero times or more than once is a compile error (E-MW-003).
 - The return type of `handle` is `Response`. Returning a non-`Response` value is a compile error (E-MW-004). *(S490)* A reply (`scrml:reply`, §41.23) is admitted as a `handle()` return, with any status §41.23 admits: the compiler builds the `Response` from it. (ruling:user-voice-scrml.md-S490-reply-form, A4 — PERMANENT.)
 - `handle` is always server-escalated, inferred by its reserved name joined with the §40.3.2 signature shape (§12.2 Trigger 8). The deprecated `server` keyword is no longer required (and SHALL surface `W-DEPRECATED-SERVER-MODIFIER` (§34) like any other escalating function once the body/name supplies the escalation reason — for `handle()`, the reserved name itself supplies it). A keyword-less `function handle(request, resolve)` is recognized, server-escalated, AND woven into the request pipeline (§40.3) exactly as the keyword-bearing form was. (Amended 2026-06-10 — change-id `server-keyword-eliminate-2026-06-10` D2; supersedes the prior "the `server` keyword before `function` is required and is not implied".)
@@ -36895,16 +36984,21 @@ The developer MAY combine `<program>` attributes with `handle()`. They are not m
 ```scrml
 <program db="./app.db" cors="*" log="structured" headers="strict">
 
-${ function handle(request: Request, resolve: (req: Request) => Response) {
+${ import { addHeaders } from 'scrml:reply'; }
+
+${ function handle(request, resolve) {
     // Add request ID before dispatch
     const reqId = crypto.randomUUID();
     const response = resolve(request);
-    response.headers.set("X-Request-Id", reqId);
-    return response;
+    return addHeaders(response, [{ name: "X-Request-Id", value: reqId }]);
 } }
 
 </program>
 ```
+
+*(S490 — respelled with `addHeaders` in place of `response.headers.set("X-Request-Id", reqId)`, and without the
+parameter annotations, which are not yet accepted (INTERIM — the note under §40.3.1). Provenance:
+ruling:user-voice-scrml.md-S490-handle-examples-respell.)*
 
 The compiler generates: CORS → rate limit (absent) → `handle()` → CSRF (absent) → route dispatch → `handle()` post → security headers → logging. The developer's `handle()` adds a request ID without replacing CORS or security headers.
 
@@ -36929,6 +37023,8 @@ A scrml application with one custom concern adds one `handle()`. The common 80% 
 | E-MW-003 | `resolve()` called zero times or more than once in `handle()` (per execution path) | Error |
 | E-MW-004 | `handle()` returns a non-`Response` value | Error |
 | E-MW-005 | More than one `handle()` definition in the same file | Error |
+| E-MW-HEADERS-MUTATION | In a `handle()` body, a `set` / `append` / `delete` call on the resolved response's `headers` (directly, through a local, or after the response or its `headers` was handed on or stored) — use `addHeaders` (§41.23, S490). Spec-ahead: emitted by neither implementation. | Error |
+| E-MW-010 | `redirect-origins=` value is not a quoted list of `http:` / `https:` origins (§40.2, S490). Spec-ahead: emitted by neither implementation. | Error |
 | E-MW-006 | `handle()` defined outside file top-level `${ }` | Error |
 | E-MW-007 | More than one module in a build declares a request pipeline (a `handle()`, or a `<program>` attribute that emits a pipeline stage — `cors=` / `log=` other than `"off"` / `ratelimit=` / `headers="strict"`) — two applications in one compiled server; the onion is app-scope and there SHALL be exactly one (§40.3.4) (Emitted at `compiler/src/commands/select-request-onion.js:72` — the shared one-onion selector consumed by both `commands/build.js` and `commands/dev.js`.) | Error |
 | E-MW-008 | A build declares more than one web-application `<program>` (a file emitted as a `kind="tool"` target, §64 — its first top-level `<program>` declares `kind="tool"` — contributes none, whatever any `<program>` in it declares: it owns no cookie-session unit) and, per attribute (`sessionExpiry` / `session-secure`), some `<program>` declares it while some unit emits session infrastructure without resolving it for itself — two applications contesting one application-scope session cookie name (§20.5.1); a compiled server mints exactly one, and every unit's reader is compile-time specialized to it. A unit resolving its own answer (its route-inference entry — `auth="required"` only — or its own `<program>`) is attributable and not a conflict, so two explicitly-declaring programs and two `auth="required"` programs both compile. Scoped to contested session config only, NOT the general second-`<program>` shape (`E-PROGRAM-002`, reserved). Sibling of `E-MW-007`; remedy: build one application per output directory. (Emitted at `compiler/src/codegen/index.ts` from the shared resolution in `session-config-resolve.ts`.) Provenance: S436. | Error |
@@ -38730,8 +38826,45 @@ carries a returned value (§12.5, §61.5). Its value is a **reply**, not a host 
 named `Response` (A2), which stays the host's constructor, the one §14.8.9 limb 3 tests with `instanceof`.
 
 ```scrml
-import { respond, redirect, noContent, Header, Reply } from 'scrml:reply';
+import { respond, redirect, noContent, addHeaders, Header, Reply } from 'scrml:reply';
 ```
+
+> **Amendment S490 — the follow-up design pass (PR #2419's owner questions).** The design pass
+> `docs/changes/s490-reply-followup/proposal.md` (ruling:user-voice-scrml.md-S490-reply-followup-design) put four
+> questions, each with a rec (§0 there): *"OQ-A `handle()` post-middleware header mutation … Rec: (a2) PERMANENT —
+> `scrml:reply` member `addHeaders(response, headers: Header[]) -> Reply`, append-only, §41.23 owned + CR/LF rules, a
+> `handle()` return; host `response.headers.set/append/delete` in a `handle()` body a compile error once it exists
+> (code lane-chosen); bootstrap builds `handle()` + `scrml:reply` together (no interim); impl#1 carries the live hole as
+> a gap (INTERIM). / OQ-B open redirects. Rec: (b3)+(b2) PERMANENT — a computed `redirect` target must resolve (WHATWG
+> URL parser, against the request origin) to that origin, and the compiler sends the resolved absolute URL; a
+> cross-origin computed target only for an origin in `<program redirect-origins="…">`; a literal target is the
+> author's (CR/LF only); a refused target answers 400, no body, logged without the target. E-PROTECT-006 orthogonal,
+> stacks. / OQ-C reply idempotency. Rec: (c1) PERMANENT — add `response_headers` to the §19.9.6 store; replay status +
+> author headers + stored body exactly; compiler-owned headers recomputed, never stored; INTERIM (c3) refuse a
+> header-bearing reply on a non-monotone batch only if `scrml:reply` ships before the store learns headers. / OQ-D the
+> §40.3.1 / §40.4 `handle(request: Request, …)` examples compile on neither impl. Rec: respell when OQ-A lands;
+> INTERIM a note that the annotations are not yet accepted"*. The owner, verbatim: *"your recs"*.
+>
+> **Provenance:** ruling:user-voice-scrml.md-S490-reply-add-headers (*"`addHeaders(response, headers) -> Reply` in
+> `scrml:reply`, append-only, PERMANENT; host header mutation in `handle()` refused once it exists; impl#1 hole stays a
+> gap"*) · ruling:user-voice-scrml.md-S490-reply-redirect-origin (*"same-origin computed redirects via WHATWG resolution
+> + `<program redirect-origins=>` allowlist, refusal 400, PERMANENT"*) · ruling:user-voice-scrml.md-S490-reply-idempotent-replay
+> (*"`response_headers` in the §19.9.6 store, exact replay, owned headers recomputed, PERMANENT; INTERIM (c3) only if
+> the reply ships first"*) · ruling:user-voice-scrml.md-S490-handle-examples-respell (*"respell the §40.3.1 / §40.4
+> examples with OQ-A; INTERIM note meanwhile"*) · lane:s490-spec-reply-rulings · **supersedes:** this section's
+> "Not decided here" paragraph (struck below); the §40.3.1 / §40.4 examples' `response.headers.set(…)`; the §19.9.6 /
+> §39.2.6 store schema (gains `response_headers`); the §14.8.9 KNOWN LIMIT's reach (narrowed — a reply is replayed).
+> **Direction of change:** newly-rejecting for a `handle()` body that mutates the resolved response's headers
+> (`E-MW-HEADERS-MUTATION`) — measured on this tree (`grep -E 'headers\.(set|append|delete)\('` over every `.scrml`
+> file): 2 files — the case `conformance/cases/protect/handle-post-header-e006` (amended to expect both codes) and
+> `examples/20-middleware.scrml` (migration backlog: neither implementation builds the check or `addHeaders` yet, and
+> impl#1 refuses `scrml:reply`, so the example cannot be respelled today); semantics-changed at run time for a computed `redirect` target off the request's
+> origin (400, where nothing checked it — `scrml:reply` is built by neither implementation, so no deployed program
+> changes); newly-accepting for `addHeaders` and `redirect-origins=`. **Lane readings (owner veto), each marked
+> *(lane reading)* where it is stated:** the code name `E-MW-HEADERS-MUTATION` (the ruling: *"code lane-chosen"*); what
+> counts as host header mutation (the resolved response's `headers`, through a local, and its escape into a call or
+> a store); what `addHeaders` takes as its first argument; the request origin under `trusted-proxies=`; the
+> `redirect-origins=` value form and its compile error `E-MW-010`; the stored-headers column being nullable.
 
 **The surface (A2).**
 
@@ -38740,8 +38873,9 @@ import { respond, redirect, noContent, Header, Reply } from 'scrml:reply';
 | `respond` | `respond(status: int, headers: Header[], body)` — `body` may be omitted | `status`; the headers, in order; `body` serialized by the compiler as JSON with `Content-Type: application/json`, or no body when it is omitted |
 | `redirect` | `redirect(to: string, status: int)` — `status` may be omitted | `status`, default **303**, with `Location: to`; no body. `status` is one of 301, 302, 303, 307, 308 |
 | `noContent` | `noContent(headers: Header[])` | 204 with the headers; no body |
+| `addHeaders` | `addHeaders(response, headers: Header[])` — in a `handle()` body only; `response` is the value `resolve(request)` returned (below) | that response, unchanged, with `headers` appended after the ones it already carries (S490, ruling:user-voice-scrml.md-S490-reply-add-headers) |
 | `Header` | `type Header:struct = { name: string, value: string }` | one header line |
-| `Reply` | compiler-known type | the result of the three calls; written as a return type, `-> Reply` |
+| `Reply` | compiler-known type | the result of the four calls; written as a return type, `-> Reply` |
 
 ```scrml
 // an <endpoint> arm (§61.5)
@@ -38769,7 +38903,9 @@ ${ function saveDraft(d: Draft) -> Reply {
 **Where a reply is accepted (A4).** A reply is accepted at exactly these exits:
 
 1. **An `<endpoint>` arm's value** (§61.5) — any status. **PERMANENT.**
-2. **A `handle()` return** (§40.3) — any status. **PERMANENT.**
+2. **A `handle()` return** (§40.3) — any status. **PERMANENT.** An `addHeaders` result is accepted here and only
+   here (ruling:user-voice-scrml.md-S490-reply-add-headers: *"the result is a `handle()` return"*); anywhere else it
+   is `E-REPLY-PLACEMENT`.
 3. **The return of a server function called through the compiler's own client stub** (§12.5.2) — **a 2xx status
    only. INTERIM.** The stub's client is the compiler: a redirect is followed by the platform's `fetch` and the stub
    then decodes a page as data, and a non-2xx answer is read as a transport failure. So a `respond` whose literal
@@ -38817,6 +38953,100 @@ which becomes the `Location` value *(lane reading)* — is **`E-REPLY-HEADER-CRL
 time, as a logged 500. `Location` written by `redirect` is the compiler's; the rest of the response's header set is
 the author's.
 
+**`addHeaders` — headers after the route, in `handle()` (S490, PERMANENT).** The response `resolve(request)`
+returns (§40.3) already carries the compiler's own headers — the session cookie and its sliding re-stamp (§20.5.1),
+the CSRF cookie (§40.2), the body's `Content-Type` — and, when the route answered with a reply, the reply's. The
+host `Headers` methods reach every one of them: `headers.set("Set-Cookie", …)` replaces every `Set-Cookie` line, so
+the session and CSRF cookies are gone from that response and a login through it never sticks (measured, design pass
+§A.2). `addHeaders(response, headers)` is how a `handle()` body adds headers after the route
+(ruling:user-voice-scrml.md-S490-reply-add-headers — *"append-only, PERMANENT"*):
+
+- **It appends.** Every header already on `response` is kept, in order, and `headers` follows in its own order,
+  repeats kept; nothing is replaced or removed. On a response the route built from a reply the additions follow the
+  reply's headers; on one the compiler built (a plain return, a static file, the no-match 404) they follow the
+  compiler's *(design pass §A.3, adopted with the ruling's rec — lane reading)*. §40.3.3's `[security headers]`
+  stage still runs after `handle()` POST and is unchanged.
+- **`headers` is judged exactly as a reply's** (A6 above): a literal owned header is `E-REPLY-HEADER-OWNED`, a CR or
+  LF in a literal name or value `E-REPLY-HEADER-CRLF`, and their computed forms are refused at run time as a logged
+  500; each header name and value is a §14.8.9 egress sink, as in a reply.
+- **Its result is a reply** — accepted as a `handle()` return only (rule 2 above), held in a local and returned at
+  most; otherwise not data (A3, `E-REPLY-NOT-DATA`).
+- **`response` SHALL be the value `resolve(request)` returned in the same `handle()` body**, directly or through a
+  local bound to it *(lane reading — the ruling names the shape `addHeaders(response, headers)`; the design pass's
+  `response` is the one `resolve` returns)*. A reply passed there is `E-REPLY-NOT-DATA` (A3 — a reply is not passed;
+  write the headers in its own call). An `addHeaders` call outside a `handle()` body, or whose first argument is
+  any other value, is `E-REPLY-PLACEMENT` *(lane reading)*.
+
+**Host header mutation in `handle()` — `E-MW-HEADERS-MUTATION` (S490, PERMANENT).** In a `handle()` body, a call of
+`set`, `append` or `delete` on the `headers` of the response `resolve(request)` returned SHALL be a compile error,
+**`E-MW-HEADERS-MUTATION`**, whose message names `addHeaders` (ruling:user-voice-scrml.md-S490-reply-add-headers —
+*"host header mutation in `handle()` refused once it exists"*; `addHeaders` exists from this amendment). The rule
+also covers *(lane reading — fail closed: the host object is one object however it is reached, and the compiler
+cannot see what a callee does with it)*: the call through a local bound to that response or to its `headers`
+(`const h = response.headers; h.set(…)`), and that response or its `headers` handed to any function other than
+`addHeaders` or stored anywhere but a local (a cell, a struct, tape, map or enum payload). Reading the response is
+not this code — `response.status`, `response.headers.get(…)`, `response.headers.has(…)`. The request's headers are
+not this rule's (the ruling names the response). The code fires whether or not the file imports `scrml:reply`; it
+stacks with §14.8.9's `E-PROTECT-006` when the written value is protected (both are reported — the case
+`protect/handle-post-header-e006`).
+
+**A computed `redirect` target stays on the request's origin (S490, PERMANENT).** A `redirect` reaches a client only
+at an `<endpoint>` arm or a `handle()` return (rule 3 refuses one on the stub path). Its target is **computed** when
+it is anything but a string literal with no interpolation — a concatenation, a template with a `${…}` slot, a
+variable, a call *(lane reading — A6's literal / computed split, applied to the target)*. A computed target is
+judged at run time, when the reply is answered (ruling:user-voice-scrml.md-S490-reply-redirect-origin — *"same-origin
+computed redirects via WHATWG resolution + `<program redirect-origins=>` allowlist, refusal 400, PERMANENT"*):
+
+1. The target SHALL be parsed by the WHATWG URL parser against the **request origin** as its base. The request
+   origin is the server's own origin as §40.2's WebSocket Origin check takes it: the host from `X-Forwarded-Host` and
+   the scheme from `X-Forwarded-Proto` when `trusted-proxies=` is 1 or more and the trusted entry is present, else
+   the request's own host and scheme *(lane reading — §40.2 binds "every server-side reader" of those headers to the
+   `trusted-proxies=` rule; without it a proxied deployment would resolve against its internal address)*.
+2. The resolved URL's origin SHALL equal the request origin, or be an origin listed in the application's
+   `<program redirect-origins="…">` (§40.2). Origins compare as the WHATWG URL standard compares them (scheme,
+   host and port; a default port equals its omitted form). A target that does not parse, or whose origin is opaque
+   (`javascript:…`, `data:…`), equals no origin.
+3. If it does, the response's `Location` SHALL be the **resolved absolute URL** — its WHATWG serialization — not
+   the author's string, so the browser cannot read the target differently from the check (a prefix test admits
+   `/\evil.example` and `/\t/evil.example`, which resolve off-origin, and `/..//evil.example` resolves on-origin to the
+   path `//evil.example`, which a browser re-reads as off-origin if it is sent as a path; design pass §B.2).
+4. If it does not, the server SHALL answer **400** with no body and no `Location`, and SHALL log the refusal without
+   the target (the target is the client's text; a log is not the place to copy it). It is not a 500: the input is
+   the client's, and a crafted link should not page an operator (design pass §B.1).
+
+A computed target with a CR or LF is refused as A6 states (a logged 500) before it is resolved *(lane reading — the
+S490 response-form rule is unchanged; the WHATWG parser would strip them silently)*. A **literal** target is the
+author's: it is not resolved or origin-checked — only A6's CR / LF rule (`E-REPLY-HEADER-CRLF`) applies — and it is
+sent as written; a literal cross-origin target needs no `redirect-origins=` entry. **`E-PROTECT-006` is orthogonal
+and stacks** (ruling, OQ-B: *"E-PROTECT-006 orthogonal, stacks"*): the origin check is a run-time integrity check on
+the destination, `E-PROTECT-006` a compile-time confidentiality check on what the target carries; an allowlisted
+origin does not discharge `E-PROTECT-006`, and `reveal("col")` does not admit an off-origin target.
+
+**A reply on a retried call (S490, PERMANENT).** A reply meets the §19.9.6 idempotency store on one path only: rule
+3's — a stub-called server function on a non-monotone batch, returning a 2xx reply (an `<endpoint>` arm and a
+`handle()` return are not compiler-retried calls). The compiler holds the reply's status, headers and body as values
+before it serializes them, so §14.8.9's KNOWN LIMIT (an author `Response` is a stream the store cannot read) does not
+apply (ruling:user-voice-scrml.md-S490-reply-idempotent-replay — *"`response_headers` in the §19.9.6 store, exact
+replay, owned headers recomputed"*):
+
+- On a key-miss the store SHALL keep the reply's status (`response_status`), its **author headers** — the `headers`
+  tape, in order, repeats kept — as JSON (`response_headers`), and the body as sent (`response_body`; in a
+  `protect=` scope the redacted serialization).
+- On a key-hit the server SHALL answer with exactly those: the stored status, the stored author headers in order,
+  the stored body.
+- **Compiler-owned headers are never stored.** The ones A6 refuses in a reply — `Content-Type`, `Content-Length`,
+  `Transfer-Encoding`, `Connection`, the session cookie and its re-stamp (§20.5.1), the CSRF cookie (§40.2) — are
+  computed fresh for the retry's own request, as for any response.
+- A reply with no headers, and a plain return, replay as before.
+
+**INTERIM — only if `scrml:reply` ships before the store holds `response_headers`** (ruling, OQ-C: *"INTERIM (c3)
+only if the reply ships first"*): an implementation whose `scrml:reply` is built while its §19.9.6 store cannot
+yet hold `response_headers` SHALL refuse, at compile time, a reply whose `headers` is not empty — a non-empty literal
+tape, or a computed one *(lane reading — a computed tape may be non-empty; fail closed)* — returned on rule 3's path
+by a server function whose batch is non-monotone and which is not `.idempotent()` (§19.9.7); the message SHALL
+name `.idempotent()` and the store change. No implementation is in that state today (neither builds `scrml:reply`),
+so this paragraph mints no §34 code; the lane that would take this path mints one with its §34 row.
+
 **The body (A5).** The body is a scrml value the compiler serializes — never text the author serialized. It passes
 the §12.5.3 serializability gate (a non-serializable body is `E-ROUTE-003`); a `string` body is a JSON string.
 **INTERIM:** there is no text or bytes body in this cut. **PERMANENT:** in a file that declares `protect=` columns, a
@@ -38844,14 +39074,16 @@ pass to `test` / `match` / `replace`. It needs a ruled type first (value semanti
 the bootstrap). Until a regex type is designed and ruled, nothing changes: Appendix D's ⚑ OPEN entries and the
 capability ledger's IN-15 stand as they are.
 
-**Not decided here** (design pass §7): `handle()`'s post-middleware mutation of the `Response` `resolve` returns
+~~**Not decided here** (design pass §7): `handle()`'s post-middleware mutation of the `Response` `resolve` returns
 (`response.headers.set(…)`, §40.3.1) — a host-object method call with no scrml form; open redirects (a
 request-derived `redirect` target — a different property from §14.8.9's); and the §19.9.6 idempotency limit, which
-applies to a reply on a non-monotone batch as it does to an author `Response`.
+applies to a reply on a non-monotone batch as it does to an author `Response`.~~ **Decided S490** (the follow-up
+design pass, Amendment S490 above): `addHeaders` and `E-MW-HEADERS-MUTATION`; the computed-`redirect` origin check
+and `redirect-origins=`; a reply on a retried call is replayed from the store.
 
 **Normative statements:**
 
-- A call to `respond`, `redirect` or `noContent` SHALL have type `Reply`; the compiler SHALL build the HTTP response
+- A call to `respond`, `redirect`, `noContent` or `addHeaders` SHALL have type `Reply`; the compiler SHALL build the HTTP response
   from it (status, headers in order, the body serialized as JSON, or no body).
 - A reply SHALL be accepted as an `<endpoint>` arm's value and as a `handle()` return, with any status the rules
   below admit.
@@ -38868,6 +39100,18 @@ applies to a reply on a non-monotone batch as it does to an author `Response`.
   SHALL be refused at run time with a logged 500 that carries no application data.
 - The body SHALL be serialized and, in a `protect=` scope, redacted by the compiler; the status, header names and
   values and the `redirect` target SHALL be §14.8.9 egress sinks.
+- *(S490)* `addHeaders(response, headers)` SHALL append `headers` after the headers already on `response` and SHALL
+  NOT replace or remove any; `headers` SHALL be judged as a reply's; its result SHALL be accepted only as a
+  `handle()` return; `response` SHALL be the value `resolve(request)` returned in that `handle()` body.
+- *(S490)* In a `handle()` body, a `set`, `append` or `delete` call on the resolved response's `headers` — directly,
+  through a local, or after the response or its `headers` was handed to another function or stored — SHALL be
+  `E-MW-HEADERS-MUTATION`.
+- *(S490)* A computed `redirect` target SHALL be resolved by the WHATWG URL parser against the request origin; its
+  origin SHALL equal the request origin or be listed in `redirect-origins=`; the `Location` sent SHALL be the
+  resolved absolute URL; any other target SHALL be answered 400 with no body and logged without the target. A
+  literal target SHALL be sent as written, judged only by the CR / LF rule.
+- *(S490)* A reply replayed from the §19.9.6 store SHALL carry the stored status, author headers and body; the
+  compiler-owned headers SHALL be computed for the retry and SHALL NOT be stored.
 
 **Implementation status.** Nominal / spec-ahead on both implementations.
 
@@ -38878,12 +39122,20 @@ applies to a reply on a non-monotone batch as it does to an author `Response`.
   `scrml:reply` is `E-BOOTSTRAP-UNSUPPORTED` (*"the build supplied no source for it that the bootstrap compiles"*,
   §41.5). Gap `g-boot-reply-unbuilt-s490`. **The protect half** (the sinks and the body redaction above) lands with
   the bootstrap's `protect=` floor, which it refuses today (§14.8.9): gap `g-boot-reply-protect-floor-s490`.
+  **The S490 follow-up** is owed with it, built together with `handle()` (which the bootstrap does not build,
+  `g-boot-handle-reserved-name-unchecked-s473`) so that no interim is needed: `addHeaders`, `E-MW-HEADERS-MUTATION`,
+  the computed-`redirect` origin check, `redirect-origins=` with `E-MW-010`, and `response_headers` in the store when
+  U1d builds it — gap `g-boot-reply-followup-unbuilt-s490`.
 - **impl#1 — refuse-only (A7, an S471 carve-out).** impl#1 SHALL refuse an import of `scrml:reply` with
   `E-IMPL1-RULED-FORM-UNSUPPORTED` rather than compile the module as ordinary code — compiled as ordinary code,
   `return redirect("/home", 302)` is served as HTTP 200 with the record as JSON, a silent status loss (design pass,
   probe p2). Not built yet: impl#1 reports `E-IMPORT-006` today (measured on origin/main b9667a6dc), which also fails
   closed, but only while no `stdlib/reply` source exists. **Sequencing:** the refusal SHALL land before or with
-  `stdlib/reply/index.scrml`. Gap `g-impl1-reply-refusal-s490` (carried).
+  `stdlib/reply/index.scrml`. Gap `g-impl1-reply-refusal-s490` (carried). `addHeaders` is a member of the refused module. **The
+  `handle()` header hole is carried (INTERIM):** impl#1 compiles a `handle()` that mutates the resolved response's
+  headers with no diagnostic, and the mutation deletes its session and CSRF cookies — gap
+  `g-impl1-handle-post-headers-overwrite-owned-s490` (ruling:user-voice-scrml.md-S490-reply-add-headers, *"impl#1 hole
+  stays a gap"*). impl#1 does not read `redirect-origins=` (no `scrml:reply` redirect reaches it).
 
 **Cross-references:** §12.5 (server-function returns; the stub) · §14.8.9 (protected-column egress — sinks, limbs,
 the S405 contract) · §19.9.2 (`httpStatus`) · §20.1 (`navigate()`) · §20.5.1 (the session cookie) · §21.3.3 rule 15

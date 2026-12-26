@@ -1,0 +1,8 @@
+import { addHeaders } from 'scrml:reply';
+<program>
+  function handle(request, resolve) {
+    const response = resolve(request);
+    return addHeaders(response, [{ name: "X-Trace", value: "a\r\nSet-Cookie: x=1" }]);
+  }
+  <p id="s">reply</p>
+</program>

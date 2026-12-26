@@ -35,15 +35,15 @@ SPEC §47 (Output Name Encoding) was found unimplemented in the bootstrap with n
 |---|---:|
 | BUILT | 330 |
 | PARTIAL | 173 |
-| REFUSED-LOUD | 284 |
-| DEFERRED-RULED | 58 |
+| REFUSED-LOUD | 285 |
+| DEFERRED-RULED | 59 |
 | N/A | 222 |
-| SILENT-ACCEPT | 14 |
+| SILENT-ACCEPT | 15 |
 | SILENT-ABSENT | 28 |
 | UNVERIFIED | 9 |
-| **total** | **1118** |
+| **total** | **1121** |
 
-SILENT rows carrying a gap id: 42 of 42.
+SILENT rows carrying a gap id: 43 of 43.
 <!-- @generated:coverage-totals END -->
 
 ## How the six parts were merged
@@ -204,6 +204,7 @@ SILENT rows carrying a gap id: 42 of 42.
 | §6.7.3 | `cleanup()` | REFUSED-LOUD | `s6-7/cleanup` gives E-SCOPE-001 "`cleanup` is not declared"; gapped in g-bootstrap-onmount-owed ("no `cleanup()`") | g-bootstrap-onmount-owed | (P1) Codes E-LIFECYCLE-001/002/004/005 and W-LIFECYCLE-009: 0 hits |
 | §6.7.4 | `<effect deps=[…]>`: trigger, not-on-mount, no-write rule, E-EFFECT-NO-DEPS, E-LIFECYCLE-007/016, W-LIFECYCLE-010, render-before-effect … | BUILT | analyze.scrml/effects.scrml write summary; check.scrml C11; runtime.js drainQueues (render queue before effectQueue); slice-m4/effect.test.js, slice-m1/effect.runtime.test.js; probes `s6-7/effect2`, `effect-write` (E-EFFECT-WRITES-STATE) | — | (P1) |
 | §6.7.4 | Owed remainder: E-LIFT-IN-LIFECYCLE-BODY, cross-module write summaries, transition-write cycle | DEFERRED-RULED | `g-bootstrap-effect-open-items-owed` (MED). `lift` in an effect gives E-BOOTSTRAP-UNSUPPORTED (`s6-7/effect-lift`) | g-bootstrap-effect-open-items-owed | (P1) |
+| §6.7.4 | S490 rule 4: the known set of a function-typed parameter (the union over visible call sites) | DEFERRED-RULED | not built — a call through a function-typed parameter is unresolvable and refused (the ruled INTERIM): `error/failable-fn-value-passed-handled-neg` FAIL (twin-extra-error E-VALUE-WRITE-UNPROVEN); the escaping twin `error/failable-fn-value-escapes-pos` PASS | g-boot-value-write-fn-param-known-set-s490 | (P1) |
 | §6.7.4 | `when … changes { }` (§63 window) | BUILT | W-WHEN-EFFECT-DEPRECATED (`s6-7/when`; effect.test.js) | — | (P1) |
 | §6.7.4 | Newest-run-wins cancellation at a server call (S446 / S471) | UNVERIFIED | cpsBody effect lowering exists (lower.scrml:1558) | — | (P1) Not probed at run time |
 | §6.7.5 | `<timer>` | REFUSED-LOUD | `s6-7/timer`, `timer-noint` give E-BOOTSTRAP-UNSUPPORTED (structuralOwner) | — | (P1) E-LIFECYCLE-009/010/011 and W-LIFECYCLE-002/003/007 are moot |
@@ -936,7 +937,9 @@ SILENT rows carrying a gap id: 42 of 42.
 | §40.1.1 | Static role classification | REFUSED-LOUD | `<auth>` / `<page auth>` / `<channel auth>` refused (structuralOwner); `<program auth=>` refused (`topAuthDiag`) | — | (P4) W-AUTH-RUNTIME-FALLBACK is absent, which is moot while those gates are refused |
 | §40.2 | Compiler-auto middleware attributes | PARTIAL | cors/log/headers/csrf/idempotency-store refused by name (`topProgramAttrDiags`; probe `D/cors.scrml` → 5× E-BOOTSTRAP-UNSUPPORTED); ratelimit: E-MW-002 on a malformed value, a valid one refused (`ratelimitDiag`); auth= refused (`topAuthDiag`). BUILT: the baseline double-submit CSRF on state-mutating server-fn routes …; s486 (s486-analyze-inert-gate): `trusted-proxies=` / channel bounds / `serve=` read the literal as written — a `_`-separated value is refused (M4/int-attr-literal-form-s486.test.js) | g-boot-middleware-attrs-unbuilt-s473 | (P4) Fail-closed for everything it does not build. The WebSocket-Origin and compose-route bullets are moot: channels and auth are refused |
 | §40.2 (39.2.1–39.2.6) | cors / log / csrf / ratelimit / headers / idempotency-store | REFUSED-LOUD | as above | g-boot-middleware-attrs-unbuilt-s473 | (P4) W-ATTR-002 is absent, moot because csrf= is refused |
+| §40.2 | `redirect-origins=` (S490) | SILENT-ACCEPT | not in the `<program>` attribute set: `W-ATTR-001` only, and an unreadable value is not `E-MW-010` (`middleware/redirect-origins-invalid-pos` FAIL); no computed `redirect` reaches it (`scrml:reply` unbuilt) | g-boot-reply-followup-unbuilt-s490 | (P4) |
 | §40.3 | `handle()` escape hatch (40.3.1–40.3.5) | SILENT-ACCEPT | canonical `handle(request: Request, resolve: (req: Request) => Response) -> Response` → E-SCOPE-001 on `Request`/`Response` (`D/handle-exact.scrml`); `function handle(request: string, resolve: string) -> string { return request; }` compiles clean (`D/handle.scrml`), as an ordinary client fn, and `server function` … | g-boot-handle-reserved-name-unchecked-s473 | (P4) The SPEC makes `handle` a reserved name, server-escalated by its name and woven into the pipeline. E-MW-004 (non-Response return), E-MW-003, E-MW-005 and E-MW-006 do not exist; duplicates get E-SCOPE-010 instead (`D/handle-two.scrml`). The canonical form is unwritable … |
+| §40.3 | S490 (§41.23): `addHeaders`, `E-MW-HEADERS-MUTATION` on host header mutation in `handle()`, the computed-`redirect` origin check | REFUSED-LOUD | a `handle()` that calls `resolve` is E-BOOTSTRAP-UNSUPPORTED (calling a function value) — `middleware/handle-headers-mutation-pos` / `-read-neg` UNSUPPORTED; an import of `scrml:reply` is E-BOOTSTRAP-UNSUPPORTED (`reply/add-headers-*`) | g-boot-reply-followup-unbuilt-s490 | (P4) built with `handle()` + `scrml:reply` (ruled: no interim) |
 | §40.4 | handle() + auto middleware | REFUSED-LOUD | follows §40.2/§40.3 | — | (P4) |
 | §40.5 | Progressive disclosure | N/A | prose | — | (P4) |
 | §40.6 | Error codes (E-MW-002..008) | PARTIAL | E-MW-002 BUILT (`ratelimitDiag`, `program-shape.test.js`); E-MW-003..006 absent (§40.3); E-MW-007/008 are multi-module or session, moot (the bootstrap is single-entry, auth refused) | — | (P4) |

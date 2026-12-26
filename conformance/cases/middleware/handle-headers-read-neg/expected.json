@@ -1,0 +1,14 @@
+{
+  "id": "middleware-handle-headers-read-neg",
+  "description": "§41.23 / §40.3 (S490) — control for handle-headers-mutation-pos: a `handle()` body READS the resolved response's headers (`response.headers.get(\"Content-Type\")`) and returns the response unchanged. Reading is not E-MW-HEADERS-MUTATION.",
+  "language-version": "1.0",
+  "spec": "§41.23",
+  "provenance": "ruling:user-voice-scrml.md-S490-reply-add-headers;lane:s490-spec-reply-rulings",
+  "rationale": "§41.23 \"Host header mutation in `handle()`\" (S490): \"Reading the response is not this code — `response.status`, `response.headers.get(…)`, `response.headers.has(…)`.\"",
+  "expect": {
+    "codes": [],
+    "notCodes": [
+      "E-MW-HEADERS-MUTATION"
+    ]
+  }
+}
