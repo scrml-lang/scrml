@@ -33654,6 +33654,9 @@ ${
     // header form). The `<each key=…>` attribute form (§17.7) passes false.
     fn checkLoopKey(env: TEnv, key: AExpr, rk: RVT, closed: boolean) -> TypeState {
         if (hasErrIn(env.errs, key.span) || condBlamed(env, key, rk.ts)) return rk.ts;
+        // s490 r2 — an `asIs` key (a row of `<each in=…>` over an `asIs` value, typeEach): a key is a string or
+        // a number, a declared type it is not shown to have — refused by name, in both forms (asIsSink)
+        if (rk.vt == VType.AsIs) return asIsSink(env, key.span, "a loop `key` (a string or a number, §17.4b)", rk.ts);
         const t: Type | not = knownOf(rk.vt);
         if (t is given) {
             const k: int = kindOf(t);
@@ -48737,7 +48740,13 @@ ${
         return VType.Unknown;
     }
 
+    // s490 r2 (HIGH-1; pa-ruled:S490-asis-typed-sink-refused) — `AsIs` is the same only as `AsIs`. It is
+    // never the same as Unknown: the typeProgram fixed point stops when two passes give the same locals, and
+    // an `AsIs` local (`const w = g()`, `g` returning an `asIs` local) is Unknown on the pass before its
+    // source settles — equal to Unknown, the pass that typed `w` Unknown was kept and `w` reached its sinks
+    // clean. Nor may joinContrib / unknownWhereChanged ever read it as the same as another type.
     fn sameVT(a: VType, b: VType) -> boolean {
+        if ((a == VType.AsIs) != (b == VType.AsIs)) return false;
         if (isPartialVT(a) || isPartialVT(b)) {
             if (!(isPartialVT(a) && isPartialVT(b))) return false;
             const ps: Type[] = partialMembers(a);
@@ -49698,6 +49707,19 @@ ${
         return "Declare the value's type where it comes from (a parameter's or a function's return type, a local's annotation); an `asIs` value cannot be resolved in the bootstrap yet (§14.7's resolution check, E-TYPE-030, is unbuilt — INTERIM, g-boot-asis-type-unbuilt-s490), so give it a declared type instead of `asIs`";
     }
 
+    // s490 r2 — does an Error already lie within `span` (a parse error, an earlier pass's, or the typer's own)?
+    // Then a value derived there from an `asIs` one is not carried on as `asIs` (derivedAsIs, typeCall): the
+    // sink it reaches would report the same fault a second time (§42.4 statement 6: one report per fault),
+    // and the program is refused either way.
+    fn asIsBlamed(env: TEnv, span: ASpan, ts: TypeState) -> boolean {
+        if (hasErrIn(env.errs, span)) return true;
+        if (hasErrIn(env.blame.spans, span)) return true;
+        for (const d of ts.diags) {
+            if (d.severity == Severity.Error && d.span.start >= span.start && d.span.end <= span.end) return true;
+        }
+        return false;
+    }
+
     fn asIsSinkMsg(what: string) -> string {
         return what + " is (or holds) an `asIs` value (§14.7) — an `asIs` value SHALL be resolved to a concrete type before it is used as one, and the bootstrap does not build that resolution check (E-TYPE-030 is unbuilt; INTERIM, g-boot-asis-type-unbuilt-s490), so it cannot be used where a declared type is needed. Give it a declared type where the value comes from instead of `asIs`";
     }
@@ -49993,7 +50015,28 @@ ${
             uenv = tCallUnnarrow(env, e);
         }
         const r: RVT = typeExprK(uenv, e, ts);
-        return rvt(r.vt, record(r.ts, e.nid, r.vt));
+        const vt: VType = derivedAsIs(env, r.ts, e, r.vt);
+        return rvt(vt, record(r.ts, e.nid, vt));
+    }
+
+    // s490 r2 (HIGH-2, close the class; pa-ruled:S490-asis-typed-sink-refused) — a member (`x.f`) or an
+    // element (`x[i]`) of an `asIs` value is `asIs`: the part of an unresolved value is unresolved, so the
+    // declared-type sink it reaches refuses it. (A call's is typeCall's — asIsArgOrRecv; a join's joinVT's;
+    // a callback's typeLambda's; a row's typeEach's; an untyped function's return inferReturn's.)
+    // Not where the part read already holds an Error (asIsBlamed — the binder refuses a member, an index or
+    // a method of a local written `: asIs`; one report per fault).
+    fn derivedAsIs(env: TEnv, ts: TypeState, e: AExpr, vt: VType) -> VType {
+        if (vt == VType.AsIs) return vt;
+        const k: AExprK = e.k;
+        const part: AExpr | not = match k {
+            .Member(obj: o) :> o,
+            .Index(obj: o) :> o,
+            // no-default-arm: one question of an expression — is it a part of another value
+            _ :> not
+        };
+        if (part is not) return vt;
+        if (exprType0(ts, part.nid) == VType.AsIs && !asIsBlamed(env, e.span, ts)) return VType.AsIs;
+        return vt;
     }
 
     // s451: each expression typed in order (a query's bound values).
@@ -50097,6 +50140,9 @@ ${
             env2 = tWithLocal(env2, s, vt);
         }
         const r: RVT = typeExpr(env2, body, ts);
+        // s490 r2 (HIGH-2) — a callback (no function type) whose value is `asIs` is `asIs` itself: what reads
+        // it (a call through a local holding it, a `.map`) carries the value on (fail closed)
+        if (ft is not && r.vt == VType.AsIs) return rvt(VType.AsIs, r.ts);
         if (ft is not) return rvt(VType.Unknown, r.ts);
         const parts: FnTypeParts | not = fnTypeOf(ft);
         let ts2: TypeState = r.ts;
@@ -50131,6 +50177,8 @@ ${
         }
         const ts2: TypeState = typeBlock(env2, body, ts);
         if (ft is given) return rvt(known(ft), ts2);
+        // s490 r2 (HIGH-2) — a block callback one of whose `return`s gives an `asIs` value is `asIs`
+        if (lambdaValuesVT(ts2, e) == VType.AsIs) return rvt(VType.AsIs, ts2);
         return rvt(VType.Unknown, ts2);
     }
 
@@ -50523,6 +50571,9 @@ ${
         const isFilter: boolean = o == SeqFn.Filter || o == SeqFn.SortBy;
         const obj: AExpr | not = memberObj(callee);
         if (obj is not) return VType.Unknown;
+        // s490 r2 (HIGH-2) — a tape derived from an `asIs` receiver is `asIs` (its elements are the
+        // receiver's, unresolved); see also typeCall's builtin branch (asIsArgOrRecv)
+        if (exprType0(ts, obj.nid) == VType.AsIs) return VType.AsIs;
         const rt: Type | not = knownOf(exprType0(ts, obj.nid));
         if (rt is not) return VType.Unknown;
         // s475 r1 (#1812 review F4): a map is a NEW tape of its body's type, the receiver's length
@@ -50530,6 +50581,10 @@ ${
         if (o == SeqFn.Map) {
             if (args.length != 1) return VType.Unknown;
             if (!isLambda(args[0])) return VType.Unknown;
+            // s490 r2 (HIGH-2) — a map whose callback gives an `asIs` value is a tape of `asIs` elements:
+            // the whole value is `asIs` (lambdaValuesVT joins its values; a join with `asIs` is `asIs`), so a
+            // declared-type sink refuses it, as a tape literal holding one (typeArray)
+            if (lambdaValuesVT(ts, args[0]) == VType.AsIs) return VType.AsIs;
             const mt: Type | not = mappedType(rt, lambdaValueType(ts, args[0]));   // s478: a block body's returns
             if (mt is not) return VType.Unknown;
             return known(mt);
@@ -52378,7 +52433,15 @@ ${
         const s: Sym | not = calleeFn(nameFact(env.t.names, callee.nid));
         // merge (s469 strings × loops): three independent argument checks, each keyed on its OWN
         // value fact (VToEnum / VAt / VMethod or a SortBy comparator) and the identity otherwise
-        if (s is not) return rvt(builtinCallType(env, e, callee, args, ts), methodArgCheck(env, e, args, atArgCheck(env, e, args, toEnumArgCheck(env, e, args, ts))));
+        if (s is not) {
+            // s490 r2 (HIGH-2, close the class) — a built-in, host or method call whose receiver or argument is
+            // `asIs`, or a call through a local holding an `asIs` value, gives an `asIs` value: what it computes
+            // from an unresolved value is unresolved (pa-ruled:S490-asis-typed-sink-refused — any type derived
+            // from an `asIs` input is `asIs`, so the sink it reaches refuses it). The argument checks still run.
+            const bts: TypeState = methodArgCheck(env, e, args, atArgCheck(env, e, args, toEnumArgCheck(env, e, args, ts)));
+            if (asIsArgOrRecv(ts, callee, args) && !asIsBlamed(env, e.span, bts)) return rvt(VType.AsIs, bts);
+            return rvt(builtinCallType(env, e, callee, args, ts), bts);
+        }
         const fi: FnInfo | not = fnInfoOf(env.t, s);
         if (fi is not) return rvt(VType.Unknown, ts);
         const n: int = fi.arity;
@@ -52400,6 +52463,20 @@ ${
         const inf: VType | not = findLocalT(env.settled, retKey(s).id);
         if (inf is given) return rvt(inf, ts);
         return rvt(VType.Unknown, ts);
+    }
+
+    // s490 r2 — is the callee itself (a local holding an `asIs` value), its receiver (`x.m(…)`) or one of
+    // its arguments typed `asIs`?
+    fn asIsArgOrRecv(ts: TypeState, callee: AExpr, args: AExpr[]) -> boolean {
+        if (exprType0(ts, callee.nid) == VType.AsIs) return true;
+        const obj: AExpr | not = memberObj(callee);
+        if (obj is given) {
+            if (exprType0(ts, obj.nid) == VType.AsIs) return true;
+        }
+        for (const a of args) {
+            if (exprType0(ts, a.nid) == VType.AsIs) return true;
+        }
+        return false;
     }
 
     // s482 (s482-meta-runtime) — the §22.5.1 signature of a runtime `^{}` block's `meta` call
@@ -55003,6 +55080,9 @@ ${
             const et: Type | not = seqElem(unMaybe(st));
             if (et is given) elem = known(et);
         }
+        // s490 r2 (HIGH-2) — the row of `<each in=…>` over an `asIs` value is `asIs` (the item `as x`, and
+        // `@.`): it is an element of an unresolved value, so a declared-type sink it reaches refuses it
+        if (src == VType.AsIs) elem = VType.AsIs;
         let renv: TEnv = env;
         const bind: Sym | not = eachBind(elemFact(env.t.elems, e.nid));
         if (bind is given) renv = tWithRow(tWithLocal(env, bind, elem), bind, eachSourceKey(env, e));
@@ -55176,13 +55256,20 @@ ${
         return { typing: typingOf(exprLogAll(last.exprs), last.presence, boundChecks(files, last.bounds), refineChecks(files, last.refines), invTakes(t, last.takes)), diags: last.diags };
     }
 
+    // s490 r2 (HIGH-1) — a local still changing when the bound is hit becomes Unknown (silent), EXCEPT one that
+    // is or was `AsIs` on either of the last two passes: it stays `AsIs` (fail closed — asIs-ness is never
+    // lost by settling; pa-ruled:S490-asis-typed-sink-refused).
     fn unknownWhereChanged(prev: LocalT[], cur: LocalT[]) -> LocalT[] {
         let out: LocalT[] = [];
         for (const l of cur) {
             const before: VType | not = findLocalT(prev, l.id);
             let keep = false;
             if (before is given) keep = sameVT(before, l.vt);
-            if (keep) {
+            let wasAsIs = false;
+            if (before is given) wasAsIs = before == VType.AsIs;
+            if (l.vt == VType.AsIs || wasAsIs) {
+                out = out.concat([{ id: l.id, vt: VType.AsIs }]);
+            } else if (keep) {
                 out = out.concat([l]);
             } else {
                 out = out.concat([{ id: l.id, vt: VType.Unknown }]);
@@ -55596,6 +55683,10 @@ ${
         let first = true;
         let pend = false;
         let sites: VType[] = [];
+        // s490 r2 (HIGH-1, close the class) — a function one of whose `return`s gives an `asIs` value returns
+        // `asIs`, whatever its other returns are: a bare `return;` beside it (no inferred type otherwise) does
+        // not make the call's value Unknown (pa-ruled:S490-asis-typed-sink-refused: asIs-ness is never lost)
+        if (anyReturnAsIs(ts, rs)) return contribute(ts, retKey(s), VType.AsIs);
         for (const r of rs) {
             const x: AExpr | not = r.e;
             if (x is not) return ts;
@@ -55641,6 +55732,17 @@ ${
         // still treats a call of this function as pending (pendingCall)
         if (first && pend) return contribute(ts, pendKey(s), VType.Unknown);
         return contribute(ts, retKey(s), acc);
+    }
+
+    // s490 r2 — does a `return` of these give an `asIs` value (VType.AsIs)?
+    fn anyReturnAsIs(ts: TypeState, rs: ReturnSite[]) -> boolean {
+        for (const r of rs) {
+            const x: AExpr | not = r.e;
+            if (x is given) {
+                if (exprType0(ts, x.nid) == VType.AsIs) return true;
+            }
+        }
+        return false;
     }
 
     // s475 r1 (#1782 F2) — two return sites with proven members whose member
