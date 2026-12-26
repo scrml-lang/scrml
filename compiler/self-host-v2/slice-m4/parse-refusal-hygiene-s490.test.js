@@ -774,6 +774,22 @@ describe("r4 NIT-1 / NIT-2 — pins for the r3 review's surviving mutants, and a
     expect(shown(P("<ul>${ lift <li>h</li>; defer { lift <li>a</li>; } }</ul>"))).toEqual([UNS + "@<li>h</li>", UNS + "@<li>a</li>", "E-DEFER-OUTSIDE-FUNCTION@defer { lift <li>a</li>; }"]);
     expect(shown(P("<ul>${ lift <li>h</li>; when @n changes { lift <li>a</li>; } }</ul>"))).toEqual([UNS + "@<li>h</li>", UNS + "@<li>a</li>", UNS + "@when @n changes { lift <li>a</li>; }"]);
   });
+  test("X5: a group left open at the end of the text is not a balanced extent — cut at the head's line, what follows read", () => {
+    const src = P("${\nfunction* g() -> Iterator<int> (\nconst bad: int = \"s\";\n");
+    const e = errs(src)[0];
+    expect(src.slice(e.span.start, e.span.end)).toBe("function* g() -> Iterator<int> (");
+    expect(shown(src)).toContain("E-TYPE-031@\"s\"");
+  });
+  test("X9 / X14: the head's line runs to a multi-line token's END line — a token after it on that line is the head's", () => {
+    const a = "function* g() -> (int x = `a${\n1}b` + c";
+    expect(shown(L(a + "\n" + OKE))).toContain(UNS + "@" + a);
+    const b = "function* g() -> int x = `a${\n1}b` function* h() { yield 1; }";
+    expect(shown(L(b + "\n" + OKE))).toEqual([UNS + "@" + b, "E-TYPE-031@\"s\""]);
+  });
+  test("X15: a declaration that does not BEGIN a line inside the balanced extent is the body's own", () => {
+    const decl = "function* g() -> Iterator<int> {\n  const t: int = 1; function h() -> int { return t; }\n  yield 1;\n}";
+    expect(shown(L(decl + "\n" + OKE))).toEqual([UNS + "@" + decl, "E-TYPE-031@\"s\""]);
+  });
   test("a9 (NIT-2): a line-start `fn(` inside a parameter's type is no declaration — the generator is refused whole", () => {
     const decl = "function* g(cb:\n  fn(int) -> int) {\n  yield 1;\n}";
     expect(shown(P(`\${\n${decl}\n${OKE}\n}\n<p>\${undeclaredQ}</p>`)).sort()).toEqual([UNS + "@" + decl, "E-SCOPE-001@undeclaredQ", "E-TYPE-031@\"s\""].sort());
