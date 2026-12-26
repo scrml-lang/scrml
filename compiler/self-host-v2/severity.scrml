@@ -11,7 +11,7 @@
 // ast.scrml `newDiag` is the one Diag constructor and reads `severityOf`. The
 // code's prefix is not the severity (§34 makes E-DG-002 a Warning, many W- Info).
 //
-// 493 codes with a §34 severity; 0 PROVISIONAL (no row yet, severity from the
+// 495 codes with a §34 severity; 0 PROVISIONAL (no row yet, severity from the
 // generator's PROVISIONAL table: none); 36 without one (FAIL-CLOSED Error):
 //   E-ASSIGN-CONST — no §34 row
 //   E-ASSIGN-TARGET — no §34 row
@@ -66,6 +66,7 @@ ${
             "W-DEPRECATED-SERVER-MODIFIER" :> Severity.Warning,
             "W-DISPLAY-UNTRACKED" :> Severity.Warning,
             "W-ENGINE-INITIAL-MISSING" :> Severity.Warning,
+            "W-EQ-001" :> Severity.Warning,
             "W-FOREIGN-001" :> Severity.Warning,
             "W-HTML-001" :> Severity.Warning,
             "W-IMPORT-001" :> Severity.Warning,
@@ -528,6 +529,7 @@ ${
             "E-TYPE-022" :> Severity.Error,
             "E-TYPE-023" :> Severity.Error,
             "E-TYPE-024" :> Severity.Error,
+            "E-TYPE-025" :> Severity.Error,
             "E-TYPE-028" :> Severity.Error,
             "E-TYPE-031" :> Severity.Error,
             "E-TYPE-041" :> Severity.Error,
