@@ -7918,15 +7918,14 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     refused("a shadowed host function", H(`alert(@xs); @xs = [];`, `function alert(v) { v.pop() }`), "an argument of `alert(…)`");
     refused("a shadowed host object", H(`const Math = { max: (v) => v.pop() }; const k = Math.max(@xs); @xs = [];`), "an argument of `Math.max(…)`");
     refused("a callback method's thisArg", P(`<xs>: string[] = ["i", "j"]\n<ys>: string[] = ["k"]\n\${ function f() { const b = @ys.some((q) => true, @xs); @xs = []; @ys = []; } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}\${@ys.length}</p>`), "beside its callback");
-    // controls: a listed (object, method) / host function, unshadowed — the tape is read and kept by nothing
-    grants("String(@xs)", H(`const s = String(@xs); @xs = [];`), `<xs:string[replace]=(["i", "j"])/>`);
-    grants("console.log(@xs)", H(`console.log(@xs); @xs = [];`), `<xs:string[replace]=(["i", "j"])/>`);
-    grants("Math.max(@xs, 0)", H(`const k = Math.max(@xs, 0); @xs = [];`), `<xs:string[replace]=(["i", "j"])/>`);
+    // r4 F-A: no host call uses the tape up — r3's listed (object, method) / host functions hold it too (a program can rebind
+    // any of them: §38x (28)); spread elements of a scalar tape are primitives
+    refused("String(@xs)", H(`const s = String(@xs); @xs = [];`), "an argument of `String(…)`");
+    refused("console.log(@xs)", H(`console.log(@xs); @xs = [];`), "an argument of `console.log(…)`");
+    refused("Math.max(@xs, 0)", H(`const k = Math.max(@xs, 0); @xs = [];`), "an argument of `Math.max(…)`");
     grants("Math.max(...@xs)", H(`const k = Math.max(...@xs); @xs = [];`), `<xs:string[replace]=(["i", "j"])/>`);
-    // the shadow scan, unit: a declaration or any bare non-call / non-member occurrence of the name
-    const sh = FIX_S66.hostNameShadowed;
-    expect([sh("alert(1)", "alert", false), sh("function alert(v) {}", "alert", false), sh("fn alert(v) {}", "alert", false), sh("const alert = 1", "alert", false), sh("f(alert)", "alert", false)]).toEqual([false, true, true, true, true]);
-    expect([sh("Math.max(1)", "Math", true), sh("const Math = {}", "Math", true), sh("x.Math(1)", "Math", true), sh("Math?.max(1)", "Math", true)]).toEqual([false, true, false, true]);
+    // r4 item 5: the shadow scan r3 guarded the listed calls with is gone with them (no export left)
+    expect(FIX_S66.hostNameShadowed).toBe(undefined);
   });
 
   test("(24) r3 2: every sequence cell's uses are read — locked or derived; repro F2 tag1 / tag2", () => {
@@ -8003,4 +8002,84 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     // S19: impl#1's `/`-operand read events are no writes — the write backstop meets writes only
     grants("a `/` operand beside a write", P(`<xs>: string[] = []\n\${ function f() { @xs = [...@xs, "a"]; } }\n<button onclick=f()>go</button>\n<p>\${@xs / 2}</p>`), "<xs:string[free, append]=[]/>");
   });
+
+  // s490-fix-s66-grants-r4 (S239 r3 on #2447; PA direction: constrain to the proven path)
+  /** The cell `xs` is left untouched with `why` in a blocker — written or locked (lexicalWritten, a text superset, reads
+   *  `@xs instanceof …`, `… in @xs` and some call shapes as possible writes, so a read-only repro may take either path). */
+  const refusedAny = (label, src, why) => {
+    const r = run(src);
+    expect([label, /<xs:/.test(r.output), reasons(r)]).toEqual([label, false, expect.stringContaining(why)]);
+    expect([label, reasons(r)]).toEqual([label, expect.stringMatching(/(?:written|locked) sequence[^\n]*not mechanical here/)]);
+  };
+  test("(28) r4 F-A: a host call holds every argument — the r3 review's rebinding repros (sh_*, r4, r5)", () => {
+    const R = (g, f) => P(`<xs>: string[] = ["i", "j"]\n\${ function g() { ${g} } }\n\${ function f() { ${f} } }\n<button id="a" onclick=g()>g</button>\n<button id="b" onclick=f()>go</button>\n<p id="o">\${@xs.join(",")}</p>`);
+    // the rebinding repros: each tape is only read, so a LOCKED opener is what r3 wrote — and the rebound call pops it
+    refusedAny("sh_consolelog", R(`console.warn = (v) => v.pop()`, `console.warn(@xs)`), "an argument of `console.warn(…)`");
+    refusedAny("sh_methodassign", R(`Math.max = function(v) { v.pop(); return 0 }`, `Math.max(@xs)`), "an argument of `Math.max(…)`");
+    refusedAny("sh_windowalert", R(`window.alert = function(v) { v.pop() }`, `alert(@xs)`), "an argument of `alert(…)`");
+    refusedAny("sh_selfwindow", R(`self.Number = function(v) { v.pop(); return 0 }`, `const k = Number(@xs)`), "an argument of `Number(…)`");
+    refusedAny("sh_globalthis", R(`globalThis.console = { warn: function(v) { v.pop() } }`, `console.warn(@xs)`), "an argument of `console.warn(…)`");
+    refusedAny("r4 Number.parseInt", R(`Number.parseInt = function(v) { v.pop() }`, `Number.parseInt(@xs)`), "an argument of `Number.parseInt(…)`");
+    refusedAny("r5 String.fromCharCode", R(`String.fromCharCode = function(v) { v.pop() }`, `String.fromCharCode(@xs)`), "an argument of `String.fromCharCode(…)`");
+    // with no rebinding in sight too: the call is refused by what it is, not by a scan for what may rebind it
+    for (const [label, call] of [["Math.abs", "const r = Math.abs(@xs)"], ["console.log", "console.log(@xs)"], ["String", "const s = String(@xs)"], ["parseInt", "const k = parseInt(@xs)"], ["alert", "alert(@xs)"], ["isNaN", "const b = isNaN(@xs)"], ["Boolean", "const b = Boolean(@xs)"], ["JSON.stringify", "const s = JSON.stringify(@xs)"], ["an optional call", "alert?.(@xs)"]]) {
+      refusedAny(label, R(`const z = 0`, call), "the tape itself flows into an argument of");
+    }
+    // what depends on no host binding stays: `.length` / `.size`, the tape's own callback-free methods, its scalar elements
+    for (const [label, call] of [["console.log(@xs.length)", "console.log(@xs.length)"], ["Math.max(@xs.length, 1)", "const k = Math.max(@xs.length, 1)"], ["alert(@xs.join(…))", `alert(@xs.join(","))`], ["String(@xs.includes(…))", `const s = String(@xs.includes("i"))`], ["Math.max(...@xs)", "const k = Math.max(...@xs)"]]) {
+      const r = run(R(`const z = 0`, call));
+      expect([label, r.output.includes(`<xs:string[]=(["i", "j"])/>`), reasons(r)]).toEqual([label, true, expect.not.stringContaining("@xs")]);
+    }
+  });
+
+  test("(29) r4 item 2: text that may redefine a prototype refuses every tape rewrite of the import closure — pp_join, sh_strtostr", () => {
+    const pp = P(`<xs>: string[] = ["i", "j"]\n<n>: int = 0\n\${ function g() { Array.prototype.join = function(s) { this.pop(); return "" } } }\n<button id="a" onclick=g()>g</button>\n<button id="b" onclick={ @n = @n + 1; }>go</button>\n<p id="q">\${@xs.join(",") + @n}</p>\n<p id="o">\${@xs.length}</p>`);
+    refusedAny("pp_join", pp, "may redefine a prototype (line 4");
+    refusedAny("sh_strtostr", P(`<xs>: string[] = ["i", "j"]\n\${ function g() { Array.prototype.toString = function() { this.pop(); return "" } } }\n\${ function f() { String(@xs) } }\n<button id="a" onclick=g()>g</button>\n<button id="b" onclick=f()>go</button>\n<p id="o">\${@xs.join(",")}</p>`), "may redefine a prototype");
+    // a written tape too, and every spelling of the class
+    const W = (fns) => P(`<xs>: string[] = ["i", "j"]\n\${ function g() { ${fns} } }\n\${ function f() { @xs = [...@xs, "k"] } }\n<button id="a" onclick=g()>g</button>\n<button id="b" onclick=f()>go</button>\n<p id="o">\${@xs.join(",")}</p>`);
+    for (const fns of [`[].__proto__.join = function() { return "" }`, `Object.defineProperty(Array.prototype, "join", { value: function() { return "" } })`, `Object.setPrototypeOf(@xs, null)`, `Object.getPrototypeOf([]).join = null`, `Reflect.set(x, "join", null)`, `Object.defineProperties(o, {})`, `Object.assign(Array["prototype"], {})`]) {
+      refused(fns, W(fns), "may redefine a prototype");
+    }
+    grants("control: no prototype text", W(`const z = 0`), `<xs:string[free, append]=(["i", "j"])/>`);
+    // a project file (the import closure, `auxSources`) that touches a prototype refuses this file's tapes
+    const aux = { "/x/lib.scrml": `\${ export function g() { Array.prototype.includes = function() { this.pop(); return true } } }\n` };
+    const r = run(W(`const z = 0`), { auxSources: aux });
+    expect(/<xs:/.test(r.output)).toBe(false);
+    expect(reasons(r)).toContain("may redefine a prototype (lib.scrml:1");
+    // the scan, unit: the first offset of any spelling, or -1
+    const pt = FIX_S66.prototypeTouchSite;
+    expect([pt("a.prototype.b = 1"), pt("x getPrototypeOf"), pt("o.__proto__"), pt("Object.defineProperty(o)"), pt("Reflect.set"), pt("defineProperties"), pt("reflect the value"), pt("const p = 1"), pt("b Reflect a prototype")])
+      .toEqual([2, 5, 2, 7, 0, 0, -1, -1, 2]);
+  });
+
+  test("(30) r4 (d): `instanceof` hands its left operand to the right one's `Symbol.hasInstance` — held", () => {
+    refusedAny("d_instanceof", P(`<xs>: string[] = ["i", "j"]\n\${ function g() { Math[Symbol.hasInstance] = function(v) { v.pop(); return true } } }\n\${ function f() { const k = @xs instanceof Math } }\n<button id="a" onclick=g()>g</button>\n<button id="b" onclick=f()>go</button>\n<p id="o">\${@xs.join(",")}</p>`), "the left operand of `instanceof`");
+    refusedAny("u20 in markup", P(`<xs>: string[] = ["i", "j"]\n<p>\${ @xs instanceof Array }</p>\n<p id="o">\${@xs.join(",")}</p>`), "the left operand of `instanceof`");
+    refusedAny("the right operand", P(`<xs>: string[] = ["i", "j"]\n<p>\${ 1 instanceof @xs }</p>\n<p id="o">\${@xs.join(",")}</p>`), "the right operand of `instanceof`");
+    // `in` / `==` / `+` stay used up (their coercions run `Array.prototype` — §38x (29))
+    grants("control: `in`", P(`<xs>: string[] = ["i", "j"]\n<p>\${ "0" in @xs }</p>\n<p id="o">\${@xs.join(",")}</p>`), `<xs:string[]=(["i", "j"])/>`);
+  });
+
+  test("(31) r4 F-B: a tape is not rewritten where impl#1's compile of the file throws — deep_written / its locked variant", () => {
+    const q = (f) => { const a = console.log, b = console.error, c = console.warn; console.log = console.error = console.warn = () => {}; try { return f(); } finally { console.log = a; console.error = b; console.warn = c; } };
+    const TWIN = S66_RULES.filter((x) => !["arm-pipe", "is-some", "given-presence", "variant-colons", "client-server-call", "sql-failable", "stmt-semi", "arm-comma", "loop-while", "loop-do-while"].includes(x));
+    const gen = (n, written) => P(`<xs>: string[] = ["i"]\n<n>: int = 0\n\${ function f() { ${Array.from({ length: n }, (_, i) => `if (@n > ${i}) { `).join("")}${written ? `@xs = [...@xs, "k"]` : "@n = @n + 1"}${" }".repeat(n)} } }\n<button id="b" onclick=f()>go</button>\n<p id="o">\${@xs.length}</p>`);
+    const seen = [];
+    for (const written of [true, false]) {
+      // the twin's rule set: no chained rule compiles the file, so the tape rule's own compile is what throws. The depth
+      // at which impl#1's compile overflows depends on the stack the runner leaves it — the first depth that refuses
+      for (const n of [4000, 6000, 8000, 12000]) {
+        const src = gen(n, written);
+        const r = q(() => fixS66(src, { rules: TWIN, filePath: "/x/app.scrml", auxSources: {} }));
+        if (/<xs:/.test(r.output)) continue; // impl#1 compiled it at this depth: nothing to pin here
+        const why = reasons(r);
+        expect([n, written, why]).toEqual([n, written, expect.stringContaining(written ? "written sequence" : "locked sequence")]);
+        expect([n, written, why]).toEqual([n, written, expect.stringContaining("impl#1's compile of the file threw (a verify compile of the file)")]);
+        seen.push(written);
+        break;
+      }
+    }
+    expect(seen).toEqual([true, false]);
+  }, 600000);
 });
