@@ -868,12 +868,13 @@ describe("r5 — the cut is the HEAD's, never the body's: once an author `{` is 
   test("an arrow is `->` TOUCHING: a spaced `- >` before `{` is no return type — the `{` is the author's (Y2)", () => {
     whole("function* g() - > {a: int\n" + OKE + "\n}");
   });
-  test("a later generator's head on the head's line ends the extent BEFORE it — its own scan refuses it (Y6)", () => {
-    // r4 rejected the extent there and the line cut took h's head and its `{`: h's body was read as code and its `}`
-    // closed the enclosing block — okE's error and the markup's were hidden
+  test("a later generator's head on the head's line ends the line cut BEFORE it — its own scan refuses it (Y6)", () => {
+    // r4's line cut (headLineEnd) ran to the line's end and took h's head and its `{`: h's body was read as code and its
+    // `}` closed the enclosing block — okE's error and the markup's were hidden
     const g = "function* g() -> int x", h = "function* h() -> Iterator<int> {\n  yield 1;\n}";
     expect(shown(R(g + " " + h)).sort()).toEqual([UNS + "@" + g, UNS + "@" + h, Q, T031].sort());
-    // inside a group left open: the line cut (headLineEnd) stops there too, and says it ended with the head's line
+    expect(errs(R(g + " " + h))[0].message).toContain("the refusal ends with the head's own line");   // the line cut, not a balanced extent
+    // inside a group left open alike
     const g2 = "function* g() -> (int";
     const src = R(g2 + " " + h);
     expect(shown(src)).toContain(UNS + "@" + g2);
