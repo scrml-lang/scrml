@@ -182,3 +182,28 @@ describe("§6.7.4 rule 4 (S490) — not every call site visible, or an argument 
     expect(errsOf(feFiles([app, lib])).map((d) => d.code)).toContain(UNPROVEN);
   });
 });
+
+// ---- carried pins from the #2446 S239 review (lane s490-analyze-asis-r1; nits-carry "From #2446 S239") -----------------
+// Probes: ~/.cache/scrml/review/s490-2446rev/probe/p6.json (o3-*) and p3.json (clock-*). Mutants re-run on 554507c14.
+describe("§6.7.4 rule 4 (S490) — #2446 review carry pins", () => {
+  const CLOCK = (body, mk) => P(`    function now1(x: int) -> int { return Date.now() + x; }\n${body}`, mk);
+  const clockAt = (src) => errsOf(fe(src)).filter((d) => d.code === "E-BOOTSTRAP-UNSUPPORTED" && d.message.includes("reads the clock")).map((d) => src.slice(d.span.start, d.span.end));
+  test("LOW-1 (mutant O3): a parameter NOT in the table is unknown, never the empty set — three appliers, the lambda-fed middle one is UNPROVEN", () => {
+    const src = P(`    function apE(f: (x: int) => int, x: int) -> int { return f(x); }\n    function ap3(f: (x: int) => int, x: int) -> int { return f(x); }\n    function tk() -> int { return ap(one, 1) + apE((x: int) => x, 1) + ap3(one, 1); }`, `    <p>\${tk()}</p>`);
+    const r = errsOf(fe(src));
+    expect(r.map((d) => d.code)).toEqual([UNPROVEN]);
+    expect(src.slice(r[0].span.start, r[0].span.end)).toBe("tk()");
+    expect(r[0].message).toContain("tk() → apE()");
+  });
+  test("LOW-2 (mutant O4): a clock read through a known set is a CALL of each member (asValue false) — reported in markup and in an initializer", () => {
+    // the set of `ap`'s `f` is the union {one, now1}, so `total()` (passing `one`) reaches the clock too
+    expect(clockAt(CLOCK(`    function total() -> int { return ap(one, 1); }\n    function tk() -> int { return ap(now1, 1); }`, `    <p>\${total()}</p>\n    <p>\${tk()}</p>`))).toEqual(["total()", "tk()"]);
+    expect(clockAt(CLOCK(`    function total() -> int { return ap(one, 1); }`, `    <p>\${total()}</p>\n    let <m:int=(ap(now1, 1))/>\n    <p>\${@m}</p>`))).toEqual(["ap(now1, 1)", "total()"]);
+  });
+  test("LOW-2: …and an `<effect>` body is a host-call surface — only the markup read is refused", () => {
+    expect(clockAt(CLOCK(`    function total() -> int { return ap(one, 1); }\n    function tk() -> int { return ap(now1, 1); }`, `    <p>\${total()}</p>\n    <effect deps=[@n]>\${ const z = tk(); }</>`))).toEqual(["total()"]);
+  });
+  test("NIT (mutant O10): an applier with no call site has the EMPTY set — its body refers to nothing (clean); equivalent today, since nothing reaches a function no one calls", () => {
+    expect(codes(P(`    fn apF(f: fn (x: int) => int, x: int) -> int { return f(x); }\n    function apN(f: (x: int) => int, x: int) -> int { return f(x); }`, `    <p>\${one(1)}</p>`))).toEqual([]);
+  });
+});
