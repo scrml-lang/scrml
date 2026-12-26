@@ -12304,34 +12304,80 @@ ${
     //     statement that begins a line inside what it took (declLineStart: `-> int[`⏎`function okE() …`);
     //   - an unclosed parameter list ends with its `(`'s line (paramListClose: read linearly, its
     //     scan stopping where no parameter list can go on — the next declaration or statement);
-    //   - a `{` the head's line opens after text the reader does not take is NOT taken as the body
-    //     (`function* g() -> int x = {`⏎`function okE() …`⏎`}`: the author's `{` may hold the next
-    //     declarations, and no reader can tell): it is cut at the line end like any group, and what
-    //     follows is read (its `}` then closes the enclosing block — fail closed, recorded residue);
     //   - the body path (a head the reader takes, its `{` right there) is refused through the body's `}`;
     //     a body whose `}` is never found is refusedEnd's not-found case, refused to the end of the
     //     enclosing block, and its message says THAT (`body`), not "the head's own line".
-    type GenEnd:struct = { r: RefusedEnd, body: boolean }
+    // s490-parse-hygiene-r4 (#2423 r3 review MED-1) — THE LINE CUT IS THE FALLBACK, NOT THE RULE. r3 cut every
+    // fail-closed head at its line, a `{` the line opens included — and ordinary formatted code is a head the
+    // reader does not take followed by its body on the next lines (`function* g() -> Iterator<int> {`⏎…⏎`}`,
+    // `function* g<T>(x: T) -> T {`, a multi-line record or lambda default in a parameter): the cut left the body
+    // to be read as code, and its `}` closed the ENCLOSING block — every later error in the file hidden. Now the
+    // refusal covers the declaration's BALANCED statement extent (genStmtExtent: refusedEnd's statement form, every
+    // group closed by its own kind) when that extent closes before the enclosing block's `}` and no line inside it
+    // begins an ITEM declaration (itemStartAt: `function`, `type`, `export`, `import`, … — not a statement keyword:
+    // a generator's body holds statements; not a record field named like one, `function: int`). Only otherwise
+    // — a group left open (F1 `-> (int`⏎`function okE …`), the next declaration inside the author's `{` (B04), a
+    // stray or mixed-kind closer — is it cut at the head's line as r3 did (stmtOnLine / headLineEnd). A parameter
+    // list paramListClose CLOSES is proven head text: the refusal runs at least through its `)` (a lambda default
+    // the head reader does not take). (r3 review LOW-2) no cut ends inside a template or a multi-line token: each
+    // scan reads a template as one unit and a token to its END line, and the end found is carried past a template
+    // it would split (pastTmpl). (LOW-1) every scan a generator's head starts stops at the next generator's head,
+    // and paramListClose inside a default's `{ … }` at a line-start item declaration: no text is scanned twice by
+    // a block of generators.
+    type GenEnd:struct = { r: RefusedEnd, note: string }
 
     fn refuseGenFn(tp: TP, start: int) -> TP {
         const g: GenEnd = genFnEnd(tp);
-        if (g.body) return refuseSpan(tp, start, g.r, genFnMsg(), " (its close was not found: its body's `}` is not written, so it is refused to the end of the enclosing block)");
-        return refuseSpan(tp, start, g.r, genFnMsg(), " (its close was not found: its head is not a function head the bootstrap reads followed by its body `{` (§7.3), so the refusal ends with the head's own line and what follows is read)");
+        return refuseSpan(tp, start, g.r, genFnMsg(), g.note);
+    }
+
+    // the three ends of a generator refused fail-closed, by the message's own words
+    fn genBodyNote() -> string {
+        return " (its close was not found: its body's `}` is not written, so it is refused to the end of the enclosing block)";
     }
 
     fn genHeadEnd(end: int) -> GenEnd {
-        return { r: { end: end, closed: false }, body: false };
+        return { r: { end: end, closed: false }, note: " (its close was not found: its head is not a function head the bootstrap reads followed by its body `{` (§7.3), so the refusal ends with the head's own line and what follows is read)" };
+    }
+
+    fn genStmtEnd(end: int) -> GenEnd {
+        return { r: { end: end, closed: false }, note: " (its close was not found: its head is not a function head the bootstrap reads followed by its body `{` (§7.3), so the refusal covers the declaration's own balanced statement and what follows is read)" };
+    }
+
+    // The last token of the unit at toks[j]: a template (its first chunk) is ONE unit through its closing chunk —
+    // its text and its slots' tokens are its own, never a bracket, a line start or a cut point; any other token is
+    // its own unit (a multi-line string or markup token ends on its END line, tokEndLine).
+    fn unitEnd(tp: TP, j: int) -> int {
+        if (tp.toks[j].cls == TC.TChunk) return tmplEnd(tp.toks, j);
+        return j;
+    }
+
+    // An end `e` found for a refusal from toks[from], carried past a template it would split (r3 review LOW-2: the
+    // refusal never ends inside a template literal). Linear in [from, e).
+    fn pastTmpl(tp: TP, from: int, e: int) -> int {
+        let j: int = from;
+        for (; j < e && j < tp.toks.length; ) {
+            const k: int = unitEnd(tp, j);
+            if (k >= e) return k + 1;
+            j = k + 1;
+        }
+        return e;
     }
 
     // The token that ends line `line` for a refusal from toks[from]: the first token on a later line, the
     // end of the tokens, or — outside any `{ … }` opened on the line — a `;` (left to its reader) or the
-    // enclosing block's `}` (not taken). A `(` / `[` left open does not carry it past the line.
+    // enclosing block's `}` (not taken). A `(` / `[` left open does not carry it past the line. A token that
+    // ENDS on a later line (a template, a multi-line string or markup value) carries the line to its end (r4).
     fn headLineEnd(tp: TP, from: int, line: int) -> int {
         let depth: int = 0;
+        let ln: int = line;
         let j: int = from;
         for (; j < tp.toks.length; ) {
             const x: PTok = tp.toks[j];
-            if (x.cls == TC.End || x.line > line) return j;
+            if (x.cls == TC.End || x.line > ln) return j;
+            const k: int = unitEnd(tp, j);
+            const el: int = tokEndLine(tp.toks[k]);
+            if (el > ln) ln = el;
             if (x.cls == TC.Punct && tk(x, "{")) {
                 depth = depth + 1;
             } else if (x.cls == TC.Punct && tk(x, "}")) {
@@ -12340,25 +12386,31 @@ ${
             } else if (depth == 0 && x.cls == TC.Punct && tk(x, ";")) {
                 return j;
             }
-            j = j + 1;
+            j = k + 1;
         }
         return tp.toks.length - 1;
     }
 
     // refusedEnd's STATEMENT form from toks[from], when the statement CLOSES on line `line`: the token it
     // ends before (a depth-0 `;` not taken), or -1 when it does not — a group still open where the next
-    // line begins, a `}` / `)` / `]` that closes no group of its own kind inside an open one. Linear in
-    // the line: it never reads past it.
+    // line begins, a `}` / `)` / `]` that closes no group of its own kind inside an open one, a later
+    // generator's head (its own scan). Linear in the line: it never reads past it (a multi-line token carries
+    // the line to its end, as headLineEnd).
     fn stmtOnLine(tp: TP, from: int, line: int) -> int {
         let open: string[] = [];
+        let ln: int = line;
         let j: int = from;
         for (; j < tp.toks.length; ) {
             const x: PTok = tp.toks[j];
             if (x.cls == TC.End) return j;
-            if (x.line > line) {
+            if (x.line > ln) {
                 if (open.length == 0) return j;
                 return -1;
             }
+            if (j > from && genFnAhead(tpAtTok(tp, j))) return -1;
+            const k: int = unitEnd(tp, j);
+            const el: int = tokEndLine(tp.toks[k]);
+            if (el > ln) ln = el;
             if (x.cls == TC.Punct && (tk(x, "{") || tk(x, "(") || tk(x, "["))) {
                 open = open.concat([x.text]);
             } else if (x.cls == TC.Punct && (tk(x, "}") || tk(x, ")") || tk(x, "]"))) {
@@ -12372,24 +12424,93 @@ ${
             } else if (open.length == 0 && x.cls == TC.Punct && tk(x, ";")) {
                 return j;
             }
-            j = j + 1;
+            j = k + 1;
         }
         return -1;
+    }
+
+    // s490-parse-hygiene-r4 (#2423 r3 review MED-1) — the generator's BALANCED statement extent from toks[from]:
+    // refusedEnd's statement form (want ""), the token it ends before — a depth-0 `;` (left to its reader, as
+    // stmtOnLine), the first depth-0 token on a line after the one the last depth-0 token ENDS on, the enclosing
+    // block's `}` (not taken), the end of the tokens — taken only when it is PROVEN the author's own construct:
+    // every group closed by its own kind, and no line inside it beginning an item declaration (itemStartAt). -1
+    // otherwise: a group left open at the enclosing `}` or the end, a stray `)` / `]`, a `)` / `]` closing across
+    // a group of another kind, an item line inside, or a later generator's head (that generator's own scan: a
+    // block of them stays linear). A template is one unit (unitEnd).
+    fn genStmtExtent(tp: TP, from: int) -> int {
+        let open: string[] = [];
+        let lastLine: int = -1;
+        let j: int = from;
+        for (; j < tp.toks.length; ) {
+            const x: PTok = tp.toks[j];
+            if (x.cls == TC.End) {
+                if (open.length == 0) return j;
+                return -1;
+            }
+            if (open.length == 0 && lastLine >= 0 && x.line > lastLine) return j;
+            if (j > from) {
+                if (genFnAhead(tpAtTok(tp, j))) return -1;
+                if (x.line > tokEndLine(tp.toks[j - 1]) && itemStartAt(tpAtTok(tp, j))) return -1;
+            }
+            const k: int = unitEnd(tp, j);
+            if (x.cls == TC.Punct && (tk(x, "{") || tk(x, "(") || tk(x, "["))) {
+                open = open.concat([x.text]);
+            } else if (x.cls == TC.Punct && (tk(x, "}") || tk(x, ")") || tk(x, "]"))) {
+                const at: int = open.lastIndexOf(openerOf(x.text));
+                if (at < 0) {
+                    // the enclosing block's / list's closer: the statement ends before it — with every group closed
+                    if (open.length == 0) return j;
+                    return -1;
+                }
+                if (at != open.length - 1) return -1;
+                open = open.slice(0, at);
+            } else if (open.length == 0 && x.cls == TC.Punct && tk(x, ";")) {
+                return j;
+            }
+            if (open.length == 0) lastLine = tokEndLine(tp.toks[k]);
+            j = k + 1;
+        }
+        return -1;
+    }
+
+    // An ITEM declaration begins here — `function` / `fn name` / `server function` / a generator's head, `type`,
+    // `export`, `import`, the retired `@shared` modifier — and not a statement keyword (a generator's body holds
+    // statements: `const` / `let` / `if` / `return` / `when` … stand in a body and never end one), nor a word named
+    // like one before a field's or parameter's `:` / `?` / `=` / `,` / `)` (`function: int` in a record type).
+    fn itemStartAt(tp: TP) -> boolean {
+        const n: PTok = peekAt(tp, 1);
+        if (n.cls == TC.Punct && (tk(n, ":") || tk(n, "?") || tk(n, "=") || tk(n, ",") || tk(n, ")"))) return false;
+        if (genFnAhead(tp)) return true;
+        if (isWord(tp, "fn") || isWord(tp, "server")) return localFnAhead(tp);
+        if (isWord(tp, "function") || isWord(tp, "type") || isWord(tp, "export") || isWord(tp, "import")) return true;
+        return sharedModAhead(tp);
     }
 
     // The parameter list opened at toks[from]: refusedEnd's GROUP form (`want` "(": closers matched by kind,
     // a stray `)` / `]` inside an open group the list's own text, a `)` / `]` while a group of another kind is
     // innermost or the enclosing block's `}` not found and not taken), read LINEARLY — the scan also stops,
-    // not found, where no parameter list can go on outside a `{ … }` (a default value's object or lambda
-    // body): the next declaration or statement (paramListEndsAt). (refusedEnd ran on to the enclosing
-    // block's `}` for each unclosed list: quadratic in a block of them once the refusal stopped taking it.)
+    // not found, where no parameter list can go on: outside a `{ … }` (a default value's object or lambda
+    // body) the next declaration or statement (paramListEndsAt); inside one (r4, r3 review LOW-1: it ran to the
+    // end of the tokens per head), a line-start item declaration (itemStartAt) — and anywhere, a later
+    // generator's head. A template is one unit. (refusedEnd ran on to the enclosing block's `}` for each unclosed
+    // list: quadratic in a block of them once the refusal stopped taking it.)
     fn paramListClose(tp: TP, from: int) -> RefusedEnd {
         let open: string[] = [];
         let j: int = from;
         for (; j < tp.toks.length; ) {
             const x: PTok = tp.toks[j];
             if (x.cls == TC.End) return { end: j, closed: false };
-            if (j > from && open.indexOf("{") < 0 && paramListEndsAt(tpAtTok(tp, j))) return { end: j, closed: false };
+            if (j > from) {
+                const at0: TP = tpAtTok(tp, j);
+                if (genFnAhead(at0)) return { end: j, closed: false };
+                if (open.indexOf("{") < 0) {
+                    // (a `match` is an EXPRESSION too — a default's value, `s: int =`⏎`match 1 { … }`: r3 review a3)
+                    if (paramListEndsAt(at0) && !isMatchKw(at0)) return { end: j, closed: false };
+                } else if (x.line > tokEndLine(tp.toks[j - 1]) && itemStartAt(at0)) {
+                    return { end: j, closed: false };
+                }
+            }
+            const k: int = unitEnd(tp, j);
             if (x.cls == TC.Punct && (tk(x, "{") || tk(x, "(") || tk(x, "["))) {
                 open = open.concat([x.text]);
             } else if (x.cls == TC.Punct && (tk(x, "}") || tk(x, ")") || tk(x, "]"))) {
@@ -12403,7 +12524,7 @@ ${
                     if (open.length == 0) return { end: j + 1, closed: true };
                 }
             }
-            j = j + 1;
+            j = k + 1;
         }
         return { end: tp.toks.length - 1, closed: false };
     }
@@ -12431,15 +12552,18 @@ ${
     fn genFnEnd(tp: TP) -> GenEnd {
         const l0: int = cur(tp).line;                             // the head's own line
         // a parameter list that never closes: refused through its `(`'s line — and the head reader is not
-        // run over the rest of the file
+        // run over the rest of the file. One that CLOSES is proven head text (r4): the refusal runs at least
+        // through its `)` (`floor`).
+        let floor: int = -1;
         const lp: TP = advN(tp, bindNameTok(peekAt(tp, 2)) ? 3 : 2);
         if (isP(lp, "(")) {
             const pl: RefusedEnd = paramListClose(tp, lp.i);
             if (!pl.closed) {
                 let pe: int = headLineEnd(tp, tp.i, cur(lp).line);
                 if (pl.end < pe) pe = pl.end;                     // a closer it may not take (`(a: int[) { }`)
-                return genHeadEnd(pe);
+                return genHeadEnd(pastTmpl(tp, tp.i, pe));
             }
+            floor = pl.end;
         }
         // THE HEAD, read by the function-declaration reader itself (parseFnHead — the one parseFnDecl
         // reads every function's head with), speculatively: its diagnostics and node ids are dropped
@@ -12456,19 +12580,23 @@ ${
         // a server generator's author route (§37.3), after the head
         let t: TP = tpAtTok(h.tp, x);
         if (bad < 0) t = genRouteAttr(t);
-        if (bad < 0 && isP(t, "{")) return { r: refusedEnd(t, t.i, "{"), body: true };
-        // NOT a head the reader takes, or no body `{` after it: fail closed. The refusal covers the
-        // declaration's own STATEMENT — refusedEnd's statement form (a depth-0 `;` not taken, the enclosing
-        // block's closer not taken) when it closes on the head's own line, else that line's end — and at
-        // least the head's proven tokens; what follows is read. A head the reader stopped at a following
-        // declaration or statement (`!`⏎`function ok() …`: no type written) ends before it.
+        if (bad < 0 && isP(t, "{")) return { r: refusedEnd(t, t.i, "{"), note: genBodyNote() };
+        // NOT a head the reader takes, or no body `{` after it: fail closed. The refusal covers at least the
+        // head's proven tokens (the reader's, a closed parameter list's) and — r4 — the declaration's BALANCED
+        // statement extent where it is proven the author's own (genStmtExtent); otherwise the statement only
+        // where it closes on the head's own line (stmtOnLine), else that line's end (headLineEnd). What follows
+        // is read. A head the reader stopped at a following declaration or statement (`!`⏎`function ok() …`: no
+        // type written) ends before it.
         let e: int = t.i;
-        if (!declStartAt(t)) {
+        if (floor > e) e = floor;
+        if (!declStartAt(tpAtTok(tp, e))) {
+            const ge: int = genStmtExtent(tp, tp.i);
+            if (ge >= e) return genStmtEnd(pastTmpl(tp, tp.i, ge));
             let se: int = stmtOnLine(tp, tp.i, l0);
             if (se < 0) se = headLineEnd(tp, tp.i, l0);
             if (se > e) e = se;
         }
-        return genHeadEnd(e);
+        return genHeadEnd(pastTmpl(tp, tp.i, e));
     }
 
     // The token index of the first PARSE error (an E-PARSE-* — the reader's "expected …") the speculative

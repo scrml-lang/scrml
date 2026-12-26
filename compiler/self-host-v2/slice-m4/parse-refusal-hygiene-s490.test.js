@@ -567,14 +567,15 @@ describe("r3 LOW-1 — a generator refused fail-closed never ends past its head'
     one("function* g(a: int; b) -> int { yield 1; }");
     one("function* g(\n  a: int,\n  b: int\n) -> int");
   });
-  test("B03 / B04 / B05: a group crossing lines from the head's line is cut at that line — even one the reader took", () => {
-    const b03 = headOnly("function* g() -> Foo(\nx) bar\n" + OKE, "function* g() -> Foo(");
-    expect(shown(b03)).toContain("E-SCOPE-001@x");
+  test("B04 / B05: a group crossing lines from the head's line that holds the next declaration is cut at that line — even one the reader took", () => {
     headOnly("function* g() -> int x = {\n" + OKE + "\n}", "function* g() -> int x = {");
     headOnly("function* g() -> int[\n" + OKE + "\n]", "function* g() -> int[");
-    // a `{` on the head's line after text the reader does not take is not taken as the body (no reader can
-    // tell it from B04's): cut at the line, what follows read — its `yield` is the table's own refusal
-    expect(first(L("function* g() -> int x {\n  yield 1;\n}\n" + OKE))).toBe("function* g() -> int x {");
+    // r4 (#2423 r3 review MED-1): B03's group closes, holding no declaration — the balanced statement is the
+    // author's own and is refused whole (r3 cut it at `Foo(` and read `x) bar` as code); and a `{` on the head's
+    // line after text the reader does not take IS refused through its `}` when no declaration begins a line
+    // inside it (r3 cut it at the line: its `}` then closed the enclosing block and hid every later error)
+    expect(shown(L("function* g() -> Foo(\nx) bar\n" + OKE))).toEqual([UNS + "@function* g() -> Foo(\nx) bar", T031]);
+    expect(shown(L("function* g() -> int x {\n  yield 1;\n}\n" + OKE))).toEqual([UNS + "@function* g() -> int x {\n  yield 1;\n}", T031]);
   });
   test("the enclosing block's `}` on the head's line is not taken", () => {
     const src = L("function o() -> int {\n  function* g() -> (int }\n" + OKE);
@@ -633,5 +634,144 @@ describe("r3 NIT-2 — a line feed after an odd run of backslashes is a line con
       expect(shown(src)).toContain(UNS + "@" + src.slice(src.indexOf("<md>"), close));
       expect(shown(src)).toContain("E-SCOPE-001@undeclaredQ");
     }
+  });
+});
+
+describe("r4 MED-1 — a generator refused fail-closed covers its BALANCED statement when that is proven the author's own", () => {
+  // Red on the r3 head: every fail-closed head was cut at its line, a `{` the line opened included — the body
+  // after it was read as code and its `}` closed the ENCLOSING block, so the next declaration's error and every
+  // later one in the file (the markup's undeclared name) were hidden. The repros are the r3 review's
+  // (s490-2423rev-r3/repro): ordinary formatted code with a head the bootstrap does not read.
+  const OKE = "function okE() -> int { const bad: int = \"s\"; return 1; }";
+  const T031 = "E-TYPE-031@\"s\"";
+  const Q = "E-SCOPE-001@undeclaredQ";
+  const R = (decl) => P(`\${\n${decl}\n${OKE}\n}\n<p>\${undeclaredQ}</p>`);
+  const BAL = "the refusal covers the declaration's own balanced statement and what follows is read";
+  const whole = (decl) => {
+    const src = R(decl);
+    expect(shown(src).sort()).toEqual([UNS + "@" + decl, Q, T031].sort());
+    return errs(src).find((d) => d.code === UNS).message;
+  };
+  test("d1–d10: a head the reader does not take, its body on the next lines — one refusal through the body's `}`", () => {
+    for (const decl of [
+      "function* g() -> Iterator<int> {\n  yield 1;\n}",                    // d1
+      "function* g<T>(x: T) -> T {\n  yield 1;\n}",                         // d3
+      "server function* feed() route=ROUTE {\n  yield 1;\n}",              // d4
+      "function* g() -> int | string {\n  yield 1;\n}",                     // d7
+      "function* g(o: { a: int, b: int }) -> int {\n  yield 1;\n}",         // d8
+      "function* g(opts: {\n  a: int,\n  b: int\n}) -> int {\n  yield 1;\n}",   // d9
+      "function* g(\n  cb: (int) -> int,\n  n: int\n) -> int {\n  yield 1;\n}", // d10
+      "function* g() -> Iterator<int> {\n  let i: int = 0;\n  const k: int = i;\n  if (k == 0) { yield k; }\n}",  // statements in the body
+    ]) {
+      expect(whole(decl)).toContain(BAL);
+    }
+    // read as ever (the reader takes the head; its body found): d2 (`:` named), d6 (failable), d12 (export)
+    for (const decl of ["function* g(): int {\n  yield 1;\n}", "function* g()! MyErr -> int {\n  yield 1;\n}", "export function* g() -> int {\n  yield 1;\n}"]) {
+      expect(whole(decl)).not.toContain(NOT_FOUND);
+    }
+  });
+  test("a2–a8: a `{` on the head's line after text the reader does not take, a lambda / match default, keyword-named fields", () => {
+    for (const decl of [
+      "function* g(f = (x) => {\n  return x;\n}) {\n  yield 1;\n}",                    // a2
+      "function* g(f = (x) => {\n  const y = x;\n  y\n}) {\n  yield 1;\n}",             // a2b
+      "function* g(s: int =\n  match 1 { _ :> 2 }) {\n  yield 1;\n}",                    // a3: a `match` is a default's value, not a statement
+      "function* g() -> int x {\n  yield 1;\n}",                                         // a4 (r3's D1 cut)
+      "function* g() route=foo {\n  yield 1;\n}",                                        // a5
+      "function* g() -> int = {\n  yield 1;\n}",                                         // a6
+      "function* g() -> {\n  function: int,\n  const: int\n} {\n  yield 1;\n}",          // a7: `function:` is a field, not an item
+      "function* g(o: {\n  type: string,\n  let: int\n}) {\n  yield 1;\n}",              // a8
+    ]) {
+      whole(decl);
+    }
+  });
+  test("b1–b5: a parameter list that closes is proven head text — the refusal runs at least through its `)`", () => {
+    for (const decl of [
+      "function* g(n: int = (() => {\n  return 1;\n})()) -> int {\n  yield n;\n}",                          // b1
+      "function* g(s: int =\n  match 1 { _ :> 2 }) -> int {\n  yield s;\n}",                                   // b2
+      "function* g(cb: (int) -> int = fn(x: int) -> int {\n  const y: int = x;\n  return y;\n}) -> int {\n  yield 1;\n}",  // b3
+      "function* g(\n  a: int,\n  b: int\n) -> int {\n  yield 1;\n}",                                          // b4
+      "function* g()\n  -> int {\n  yield 1;\n}",                                                             // b5
+    ]) {
+      whole(decl);
+    }
+  });
+  test("a10 / a11: a multi-line string or markup value on the head's line is taken to its end", () => {
+    whole("function* g() -> int x = \"a\\\nfunction okE2() -> int { return 1; }\"");
+    whole("function* g() -> int x = <div>\n</div>");
+  });
+  test("a12: a `;` on the head's line ends it — the rest of the line is read", () => {
+    const src = R("function* g() -> int x; const bad2: int = \"t\";");
+    expect(shown(src).sort()).toEqual([UNS + "@function* g() -> int x", "E-TYPE-031@\"t\"", Q, T031].sort());
+  });
+  test("the balanced extent is NOT taken: a group left open, the next declaration inside it (r3's cut stands)", () => {
+    const first = (src) => { const e = errs(src)[0]; return src.slice(e.span.start, e.span.end); };
+    expect(first(R("function* g() -> (int"))).toBe("function* g() -> (int");                         // F1
+    expect(first(R("function* g() -> int x = {\n" + OKE + "\n}"))).toBe("function* g() -> int x = {");   // B04
+    expect(first(R("function* g() -> int[\n" + OKE + "\n]"))).toBe("function* g() -> int[");            // B05
+    // a declaration beginning a line inside an otherwise balanced body: the body is not proven the author's
+    expect(first(R("function* g() -> Iterator<int> {\n  type T = int\n  yield 1;\n}"))).toBe("function* g() -> Iterator<int> {");
+  });
+});
+
+describe("r4 LOW-1 — a block of unread generator heads is read linearly", () => {
+  const OKE = "function okE() -> int { const bad: int = \"s\"; return 1; }";
+  test("an unclosed parameter list with a `{` open (`function* g(f = {` ×N): each head refused over its own line", () => {
+    const n = 60;
+    const src = L(Array(n).fill("function* g(f = {").join("\n") + "\n" + OKE);
+    expect(errs(src).filter((d) => d.code === UNS).map((d) => src.slice(d.span.start, d.span.end))).toEqual(Array(n).fill("function* g(f = {"));
+    expect(shown(src)).toContain("E-TYPE-031@\"s\"");
+  });
+  test("an item declaration at a line start inside a default's `{ … }` ends the parameter list's scan (not found)", () => {
+    const src = L("function* g(f = {\n  a: 1,\n" + OKE + "\n}) { yield 1; }");
+    const e = errs(src)[0];
+    expect(src.slice(e.span.start, e.span.end)).toBe("function* g(f = {");
+    expect(shown(src)).toContain("E-TYPE-031@\"s\"");
+  });
+});
+
+describe("r4 LOW-2 — a generator's refusal never ends inside a template literal", () => {
+  const OKE = "function okE() -> int { const bad: int = \"s\"; return 1; }";
+  test("a1: a template spanning lines on the head's line is refused whole (r3 cut it after `b`)", () => {
+    const decl = "function* g() -> int x = `a${1}\nb${2}c`";
+    expect(shown(L(decl + "\n" + OKE))).toEqual([UNS + "@" + decl, "E-TYPE-031@\"s\""]);
+    const slot = "function* g() -> int x = `a${\n1}b`";
+    expect(shown(L(slot + "\n" + OKE))).toEqual([UNS + "@" + slot, "E-TYPE-031@\"s\""]);
+  });
+  test("the line cut (headLineEnd) carries the head's line to a template's END line", () => {
+    const src = L("function* g() -> (int x = `a${\n1}b`\n" + OKE);
+    expect(shown(src)).toContain(UNS + "@function* g() -> (int x = `a${\n1}b`");
+    expect(shown(src)).toContain("E-TYPE-031@\"s\"");
+  });
+  test("an unclosed parameter list's line cut alike", () => {
+    const src = L("function* g(a: int = `x${\n1}`\n" + OKE);
+    expect(shown(src)).toContain(UNS + "@function* g(a: int = `x${\n1}`");
+    expect(shown(src)).toContain("E-TYPE-031@\"s\"");
+  });
+});
+
+describe("r4 NIT-1 / NIT-2 — pins for the r3 review's surviving mutants, and a line-start `fn(` in a type", () => {
+  const OKE = "function okE() -> int { const bad: int = \"s\"; return 1; }";
+  test("W2: a `]` closing across an open `(` does not close the line's statement — cut at the line's first `;`", () => {
+    const src = L("function* g() -> int x = [(a; b] c\n" + OKE);
+    const e = errs(src)[0];
+    expect(src.slice(e.span.start, e.span.end)).toBe("function* g() -> int x = [(a");
+  });
+  test("W3: a declaration word on the closing line of a multi-line markup token is not a line start", () => {
+    const decl = "function* g() -> int[<b>\n</b> function]";
+    expect(shown(L(decl + "\n" + OKE))).toEqual([UNS + "@" + decl, "E-TYPE-031@\"s\""]);
+  });
+  test("W5: a refused lift nested in a kept `given` over an instance handle is reported once", () => {
+    const G = (stmt) => "<program>\nlet <v:string=\"x\"/>\nlet <show:bool=true/>\n<card label:string>\n    let <val:string=\"\"/>\n</> renders <p>${label}</p>\n<div if=@show><card as=h label=\"a\"/></div>\n" + stmt + "\n<p>${@v}</p>\n</program>\n";
+    expect(shown(G("<ul>${ lift <li>h</li>; given c = @h :> { lift <li>a</li>; } }</ul>"))).toEqual([UNS + "@<li>h</li>", UNS + "@<li>a</li>"]);
+  });
+  test("W6 / W7: a nested lift in a `defer` / an effect in a markup run is reported once (analyze judges the statement whole)", () => {
+    // (equivalent today: a markup run is never a function body — E-DEFER-OUTSIDE-FUNCTION — and an effect there has
+    // no position in the tree; analyze walks neither body. keptStmt walks them for when it does.)
+    expect(shown(P("<ul>${ lift <li>h</li>; defer { lift <li>a</li>; } }</ul>"))).toEqual([UNS + "@<li>h</li>", UNS + "@<li>a</li>", "E-DEFER-OUTSIDE-FUNCTION@defer { lift <li>a</li>; }"]);
+    expect(shown(P("<ul>${ lift <li>h</li>; when @n changes { lift <li>a</li>; } }</ul>"))).toEqual([UNS + "@<li>h</li>", UNS + "@<li>a</li>", UNS + "@when @n changes { lift <li>a</li>; }"]);
+  });
+  test("a9 (NIT-2): a line-start `fn(` inside a parameter's type is no declaration — the generator is refused whole", () => {
+    const decl = "function* g(cb:\n  fn(int) -> int) {\n  yield 1;\n}";
+    expect(shown(P(`\${\n${decl}\n${OKE}\n}\n<p>\${undeclaredQ}</p>`)).sort()).toEqual([UNS + "@" + decl, "E-SCOPE-001@undeclaredQ", "E-TYPE-031@\"s\""].sort());
   });
 });
