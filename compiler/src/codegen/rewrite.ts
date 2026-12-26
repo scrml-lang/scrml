@@ -126,6 +126,13 @@ export interface RewriteContext {
    * which is wrong when the arrow is a callback value. Bug C (6nz 2026-04-20).
    */
   skipPresenceGuard?: boolean;
+  /**
+   * Set by the `not` pass when it lowered an operand the segment pass cannot read (S491).
+   * Until then such text kept an `is null`, no parser read it, and its `@` references were
+   * rewritten token by token. It still is: only the absence test changes, not the rest of the
+   * statement (the parser's printer ends `if (c) @r = 1` with a `;`, which broke `; else`).
+   */
+  isOpOperandLowered?: boolean;
 }
 
 // S95 Bug 2 — variant payload-field registry (mirrors emit-control-flow.ts's
@@ -419,13 +426,14 @@ type RewritePass = (input: string, ctx: RewriteContext) => string;
 // ---------------------------------------------------------------------------
 
 /**
- * Rewrite `@varName` reactive references to runtime getter calls.
+ * Rewrite `@varName` reactive references to runtime getter calls. `tokensOnly`: do not try the
+ * parser (see `RewriteContext.isOpOperandLowered`).
  */
-export function rewriteReactiveRefs(expr: string, derivedNames: Set<string> | null = null): string {
+export function rewriteReactiveRefs(expr: string, derivedNames: Set<string> | null = null, tokensOnly = false): string {
   if (!expr || typeof expr !== "string") return expr;
 
-  const astRewrite = rewriteReactiveRefsAST(expr, derivedNames);
-  if (astRewrite.ok) return astRewrite.result;
+  const astRewrite = tokensOnly ? null : rewriteReactiveRefsAST(expr, derivedNames);
+  if (astRewrite?.ok) return astRewrite.result;
 
   const hasDerived = derivedNames && derivedNames.size > 0;
 
@@ -1426,7 +1434,7 @@ export function rewriteBooleanKeywords(expr: string): string {
 // codegen/code-segments.ts so BOTH this pass (rewriteNotKeyword) and
 // preprocessForAcorn (expression-parser.ts) reuse ONE fence implementation.
 // See that module's header for the full silent-corruption rationale.
-export function rewriteNotKeyword(expr: string, errors?: any[]): string {
+export function rewriteNotKeyword(expr: string, errors?: any[], ctx?: RewriteContext): string {
   if (!expr || typeof expr !== "string") return expr;
 
   const hasNot = expr.includes("not");
@@ -1446,7 +1454,253 @@ export function rewriteNotKeyword(expr: string, errors?: any[]): string {
   // would also corrupt under the prior text-only pass — harmless at runtime
   // but cosmetically wrong in emitted output. The splitter is now the shared
   // rewriteCodeSegments helper (S125) — see its comment for the residual fix.
-  return rewriteCodeSegments(lowerParenthesizedStringIsOps(expr), (seg) => _rewriteNotSegment(seg, errors));
+  const { text: lowered, tokensOnly } = lowerIsOpsSegmentReaderMisses(expr);
+  if (tokensOnly && ctx) ctx.isOpOperandLowered = true;
+  if (lowered !== expr && errors) {
+    // The lowering writes `null` / `undefined` of its own; the author's text is what the
+    // E-TYPE-042 / E-SYNTAX-010 scans judge, so they read it before the splice.
+    rewriteCodeSegments(expr, (seg) => { _rewriteNotSegment(seg, errors); return seg; });
+    errors = undefined;
+  }
+  return rewriteCodeSegments(lowerParenthesizedStringIsOps(lowered), (seg) => _rewriteNotSegment(seg, errors));
+}
+
+/** The operand shape `_rewriteNotSegment` reads whole: a name with `.member` / `[index]` tails. */
+const IS_OP_INDEX_TAIL = "\\s*\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*\\]";
+const IS_OP_DOTTED_LHS = "@?[A-Za-z_$][A-Za-z0-9_$]*(?:\\s*\\.\\s*[A-Za-z_$][A-Za-z0-9_$]*|" + IS_OP_INDEX_TAIL + ")*";
+
+const IS_OP_DOTTED_LHS_AT_END = new RegExp(`${IS_OP_DOTTED_LHS}$`);
+
+/**
+ * S491 (g-impl1-when-body-is-not-literal-key-null-only-s491) — lower each `<operand> is not`
+ * that _rewriteNotSegment drops silently.
+ *
+ * That pass sees ONE code segment at a time, and a string, template, regex or comment ends a
+ * segment. So the operand of `@m["k"] is not` was split (`@m[`, `"k"`, `] is not`), no pattern
+ * matched, and the leftover `is not` became `is null` and then `=== null`: a missing key
+ * (`undefined`) read as PRESENT, against §42.8. A deeper index, or a comment or line break
+ * before `is`, missed the same way; and `f("x") is not` became `f("x" === null || …)`.
+ *
+ * ONLY those are lowered. `x["k"] is given` in the same place is refused, and stays refused:
+ * accepting it would make the rest of its text live, and other reads there (a map cell's
+ * `["k"]`, for one) are not lowered on this path. An operand this scan cannot read, or whose
+ * extent under another operator is not ruled (`n + o["k"]`, `typeof o["k"]`), or that holds a
+ * `?.` link, is also left as it was.
+ *
+ * The operand's extent is scanVariantOperandStart's — the reader `is .V` already uses on
+ * this path — over the literal-masked text, so a bracket or quote inside a key is not
+ * structure. Every edit is an insertion or a one-bracket replacement, so predicates and index
+ * reads nest freely.
+ */
+function lowerIsOpsSegmentReaderMisses(expr: string): { text: string; tokensOnly: boolean } {
+  const unchanged = { text: expr, tokensOnly: false };
+  if (!/\bis\b/.test(expr)) return unchanged;
+  const raw = maskNonCode(expr);
+  if (raw === null) return unchanged;
+  const blanked = blankComments(expr); // a comment is whitespace to the operand scan
+  const masked = blanked.length === expr.length ? maskNonCode(blanked) : null;
+  if (masked === null) return unchanged;
+  let tokensOnly = false;
+
+  // `extent`: where the edited construct ends, so that of two insertions at one place the
+  // outer goes first.
+  type Edit = { at: number; end: number; text: string; extent: number };
+  const edits: Edit[] = [];
+  let templates: Map<number, number> | null = null; // close → open, read on demand
+  const startOf = (last: number): number => {
+    let start = last;
+    let b = last;
+    if (!/[#}]/.test(masked[last])) {
+      start = scanVariantOperandStart(masked, last);
+      if (start < 0 || start > last) return -1;
+      if (!/[.[(]/.test(masked[start])) return start;
+      // The scan stopped at a tail: its base may be a literal, an object literal or a <#id>.
+      b = start - 1;
+      while (b >= 0 && /\s/.test(masked[b])) b--;
+    }
+    if (b >= 0 && masked[b] === "#") {
+      if (expr[b] === "`") {
+        templates ??= templateSpans(expr, masked);
+        return templates.get(b) ?? -1;
+      }
+      let q = b;
+      while (q > 0 && masked[q - 1] === "#") q--;
+      return /["'/]/.test(expr[q]) ? q : -1;
+    }
+    if (b >= 0 && masked[b] === "}") {
+      // `{ a: 1 }["b"]`: an object literal only where an expression must start.
+      const open = _findMatchingOpenLeft(masked, b, "{", "}");
+      let q = open - 1;
+      while (q >= 0 && /\s/.test(masked[q])) q--;
+      return open > 0 && q >= 0 && /[(,=?&|!]/.test(masked[q]) ? open : -1;
+    }
+    if (b >= 0 && masked[b] === ">" && masked[start] === ".") {
+      const ref = /<\s*#\s*[A-Za-z_$][A-Za-z0-9_$]*\s*>$/.exec(masked.slice(Math.max(0, b - 200), b + 1));
+      return ref ? b + 1 - ref[0].length : -1;
+    }
+    return masked[start] === "." ? -1 : start;
+  };
+
+  // A read this path cannot lower: with the test beside it answering, it would run.
+  if (UNLOWERED_MAP_READ_RE.test(masked)) return unchanged;
+  const { reads, unreadable } = indexReads(expr, masked, startOf);
+
+  const re = /(?<![A-Za-z0-9_$.@])is\s+(not\s+not|not|some|given)(?![A-Za-z0-9_$])/g;
+  let missed = false; // an operand the segment pass drops silently
+  for (const m of masked.matchAll(re)) {
+    const isAt = m.index!;
+    const isEnd = isAt + m[0].length;
+    let last = isAt - 1;
+    while (last >= 0 && /\s/.test(masked[last])) last--;
+    if (last < 0 || !/[A-Za-z0-9_$)\]]/.test(masked[last])) continue;
+    const start = startOf(last);
+    if (start < 0) continue;
+    const operand = masked.slice(start, last + 1);
+    if (PAREN_PRECEDING_KEYWORDS.has(operand)) continue;
+
+    // `f("x") is …`: lowerParenthesizedStringIsOps takes the argument for a grouped operand.
+    const stringCall = operand[0] !== "(" && /\(\s*["'][^"'\n]*["']\s*\)$/.test(expr.slice(start, last + 1)) && /\(\s*#+\s*\)$/.test(operand);
+    // What a later pass takes: a grouped string, or a tail _rewriteNotSegment matches in the
+    // operand's last segment (the whole operand when it holds no literal).
+    let later = false;
+    if (!stringCall && expr.slice(last + 1, isEnd) === " " + m[0]) {
+      const tail = raw.slice(start, last + 1).replace(/^.*#/s, "");
+      later = (/^\(\s*#+\s*\)$/.test(operand) && /["']/.test(expr[last - 1])) || IS_OP_DOTTED_LHS_AT_END.test(tail) ||
+        (tail.endsWith(")") && _findMatchingOpenLeft(tail, tail.length - 1, "(", ")") >= 0 &&
+          (tail.length === operand.length || _scanChainStartLeft(tail, tail.length - 1) >= 0));
+    }
+    let holdsRead = false;
+    for (const at of reads.keys()) if (at > start && at < last) { holdsRead = true; break; }
+    if (later ? !holdsRead : m[1] !== "not" && !stringCall) continue;
+    if (/\b(?:new|delete|super)\b|\+\+|--/.test(operand)) continue;
+    if (unreadable.some((at) => at > start && at < last)) continue;
+    let left = start - 1;
+    while (left >= 0 && /\s/.test(masked[left])) left--;
+    if (left >= 0 && /[-+*/%~]/.test(masked[left])) continue;
+    if (/^(?:new|await|typeof|void|delete)$/.test(wordEndingAt(masked, left))) continue;
+
+    const slot = "\u0000";
+    const [open, close] = (m[1] === "not" ? lowerAbsenceCheck(slot, false) : lowerPresenceCheck(slot, false)).split(slot);
+    edits.push({ at: start, end: start, text: open, extent: isEnd }, { at: last + 1, end: isEnd, text: close, extent: isEnd });
+    if (!later) missed = true;
+    if (!later && !stringCall) tokensOnly = true;
+  }
+  if (!missed) return unchanged;
+  for (const read of reads.values()) edits.push(...read);
+  edits.sort((a, b) => a.at - b.at || b.extent - a.extent);
+  let out = "";
+  let pos = 0;
+  for (const e of edits) {
+    out += expr.slice(pos, e.at) + e.text;
+    pos = e.end;
+  }
+  return { text: out + expr.slice(pos), tokensOnly };
+}
+
+/** An optional index (`m?.["k"]`), or a map's `.size` / method: raw on this path, and wrong for a map. */
+const UNLOWERED_MAP_READ_RE =
+  /\?\.\s*\[|\.\s*size(?![A-Za-z0-9_$])|\.\s*(?:get|has|getOr|insert|remove|update|insertAll|keys|values|entries|sorted|sortedBy|add|elements|union|intersect|difference)\s*\(/;
+
+/** The word that ends at `s[i]`, to 12 characters; "" when there is none or it is longer. */
+function wordEndingAt(s: string, i: number): string {
+  const m = /(?:^|[^A-Za-z0-9_$.@])([A-Za-z]{1,12})$/.exec(s.slice(Math.max(0, i - 12), i + 1));
+  return m ? m[1] : "";
+}
+
+/**
+ * The edits that make each index READ `B[K]` of a text map-aware, by its bracket. A value-native
+ * map (§59.6) keeps its entries behind _scrml_map_get; a raw `map["k"]` is always `undefined`.
+ * Whether B is a map is asked at run time: this path has no types.
+ *
+ * The WHOLE text is edited, not only the operand that called for it. With the absence test
+ * right, what it guards runs: in `@m["k"] is not && !@bans["u"]` the old false test had hidden
+ * that `@bans["u"]` is a raw map read. `unreadable` lists the brackets left alone: a write
+ * target, a called or statement-level method's receiver, a base the scan cannot read.
+ */
+function indexReads(expr: string, masked: string, startOf: (last: number) => number) {
+  const reads = new Map<number, Array<{ at: number; end: number; text: string; extent: number }>>();
+  const unreadable: number[] = [];
+  const opens: number[] = [];
+  for (let p = 0; p < masked.length; p++) {
+    if (masked[p] === "[") { opens.push(p); continue; }
+    if (masked[p] !== "]") continue;
+    const open = opens.pop();
+    if (open === undefined) continue;
+    let q = open - 1;
+    while (q >= 0 && /\s/.test(masked[q])) q--;
+    if (q < 0 || !/[A-Za-z0-9_$)\]#}]/.test(masked[q])) continue; // an array literal, a pattern, a type
+    const word = wordEndingAt(masked, q);
+    if (PAREN_PRECEDING_KEYWORDS.has(word) || /^(?:let|const|var)$/.test(word)) continue;
+    const base = startOf(q);
+    let left = base - 1;
+    while (left >= 0 && /\s/.test(masked[left])) left--;
+    const before = wordEndingAt(masked, left);
+    if (masked[q] === ")" && masked[base] === "(" && /^(?:if|while|for|switch|catch|with)$/.test(before) &&
+        _findMatchingOpenLeft(masked, q, "(", ")") === base) continue; // `if (c) [1]`
+    // Follow the chain to its end: `x["k"].y = 1` writes.
+    let end = p + 1;
+    let called = false;
+    for (;;) {
+      const link = /^\s*(?:\?\.|\.)\s*[A-Za-z_$][A-Za-z0-9_$]*/.exec(masked.slice(end, end + 80));
+      if (link) { end += link[0].length; continue; }
+      const t = /^\s*[([]/.exec(masked.slice(end, end + 20));
+      if (!t) break;
+      const from = end + t[0].length - 1;
+      const to = matchingCloseRight(masked, from);
+      if (to < 0) break;
+      if (masked[from] === "(") called = true;
+      end = to + 1;
+    }
+    const rest = masked.slice(end, end + 24);
+    if (base < 0 || !masked.slice(open + 1, p).trim() || /^\s*\(/.test(masked.slice(p + 1, p + 20)) ||
+        /^\s*(?:=(?![=>])|\+\+|--|(?:\*\*|<<|>>>|>>|&&|\|\||\?\?|[-+*/%&|^])=)/.test(rest) || /^\s*`/.test(expr.slice(end, end + 20)) ||
+        /^(?:new|delete)$/.test(before) || /\+\+$|--$/.test(masked.slice(Math.max(0, left - 1), left + 1)) ||
+        /^super\b/.test(masked.slice(base, base + 6)) ||
+        (called && (left < 0 || /[;{})]/.test(masked[left]) || /^(?:else|do)$/.test(before)))) {
+      unreadable.push(open);
+      continue;
+    }
+    reads.set(open, [
+      { at: base, end: base, text: IS_OP_MAP_AWARE_READ + "(", extent: p + 1 },
+      { at: open, end: open + 1, text: ", (", extent: p + 1 },
+      { at: p, end: p + 1, text: "))", extent: p + 1 },
+    ]);
+  }
+  return { reads, unreadable };
+}
+
+/** The index of the bracket that closes `s[open]`, or -1. */
+function matchingCloseRight(s: string, open: number): number {
+  let depth = 0;
+  for (let k = open; k < s.length; k++) {
+    if (s[k] === "(" || s[k] === "[") depth++;
+    else if ((s[k] === ")" || s[k] === "]") && --depth === 0) return k;
+  }
+  return -1;
+}
+
+const IS_OP_MAP_AWARE_READ =
+  "((__scrml_is_o, __scrml_is_k) => __scrml_is_o.__scrml_map === true ? _scrml_map_get(__scrml_is_o, __scrml_is_k) : __scrml_is_o[__scrml_is_k])";
+
+/** The template literals of `expr`, closing backtick → opening backtick. */
+function templateSpans(expr: string, masked: string): Map<number, number> {
+  const spans = new Map<number, number>();
+  const opens: number[] = [];
+  let i = 0;
+  while (i < expr.length) {
+    if (masked[i] !== "#") { i++; continue; }
+    const c = expr[i];
+    if (c !== "`" && c !== "}") { i = literalPieceEnd(expr, masked, i); continue; }
+    if (c === "`") opens.push(i);
+    i++;
+    while (i < expr.length && masked[i] === "#") {
+      if (expr[i] === "\\") { i += 2; continue; }
+      if (expr[i] === "`") { spans.set(i, opens.pop() ?? -1); i++; break; }
+      if (expr[i] === "$" && expr[i + 1] === "{") { i += 2; break; } // a nested template may follow at once
+      i++;
+    }
+  }
+  return spans;
 }
 
 /**
@@ -1729,8 +1983,7 @@ function _rewriteNotSegment(segment: string, errors?: any[]): string {
   // bracket-index LHS is DOUBLE-evaluated (same as the dotted-path form below);
   // parenthesize (`(arr[i]) is some`) for single-eval if the index has side
   // effects.
-  const INDEX_TAIL = "\\s*\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*\\]";
-  const DOTTED_LHS = "@?[A-Za-z_$][A-Za-z0-9_$]*(?:\\s*\\.\\s*[A-Za-z_$][A-Za-z0-9_$]*|" + INDEX_TAIL + ")*";
+  const DOTTED_LHS = IS_OP_DOTTED_LHS;
   // Match `@varName is not not` or `identifier is not not` (presence check, §42).
   // MUST run before the `is not` replacement — otherwise the first `is not` consumes
   // the token and the trailing `not` becomes a stray `null`.
@@ -2920,9 +3173,32 @@ function blankComments(expr: string): string {
       i = j;
       continue;
     }
+    if (masked[i] === "#") {
+      // S491 — a literal, copied whole: the `//` in `"https://x"` does not open a comment.
+      const j = literalPieceEnd(expr, masked, i);
+      out += expr.slice(i, j);
+      i = j;
+      continue;
+    }
     out += expr[i++];
   }
   return out;
+}
+
+/**
+ * Index just past the literal piece that starts at the masked `expr[i]`: a quoted string, a
+ * regex, or a run of template text (from its backtick, or from the `}` of an interpolation,
+ * to the closing backtick or the next interpolation).
+ */
+function literalPieceEnd(expr: string, masked: string, i: number): number {
+  const c = expr[i];
+  const quote = c === '"' || c === "'" ? c : c === "/" ? "" : "`";
+  let j = i + 1;
+  while (j < expr.length && masked[j] === "#") {
+    if (expr[j] === "\\") { j += 2; continue; }
+    if (expr[j++] === quote) break;
+  }
+  return Math.min(j, expr.length);
 }
 
 /** `expr` with every non-code character (literal / comment text) replaced by `#`; null if the fence changed the length. */
@@ -3362,7 +3638,7 @@ const clientPasses: RewritePass[] = [
   // Pass 1
   (s, ctx) => ctx.skipPresenceGuard ? s : rewritePresenceGuard(s),
   // Pass 2
-  (s, ctx) => rewriteNotKeyword(s, ctx.errors),
+  (s, ctx) => rewriteNotKeyword(s, ctx.errors, ctx),
   // Pass 2.2 (#1333) — the §42/§43 `is`-predicate PLACEHOLDER calls
   // (`__scrml_is_some__(x)` …) that an escape-hatch raw carries out of the
   // expression parser's preprocessed text. AFTER rewriteNotKeyword (whose
@@ -3409,7 +3685,7 @@ const clientPasses: RewritePass[] = [
   // at match time (g-cleanup-onclick-raw-body-keyword-call-dangling-ref).
   (s, _ctx) => rewriteResetCalls(s),
   // Pass 10: derivedNames-aware reactive ref rewrite
-  (s, ctx) => rewriteReactiveRefs(s, ctx.derivedNames ?? null),
+  (s, ctx) => rewriteReactiveRefs(s, ctx.derivedNames ?? null, ctx.isOpOperandLowered === true),
   // Pass 10.5: fix leaked reactive assignments (reactive getter on LHS of =)
   // @mario = expr → after pass 10: _scrml_reactive_get("mario") = expr → reactive_set
   (s, _ctx) => rewriteReactiveAssign(s),
@@ -3456,7 +3732,7 @@ const serverPasses: RewritePass[] = [
   // Pass 1
   (s, ctx) => ctx.skipPresenceGuard ? s : rewritePresenceGuard(s),
   // Pass 2
-  (s, _ctx) => rewriteNotKeyword(s),
+  (s, ctx) => rewriteNotKeyword(s, undefined, ctx),
   // Pass 2.2 (#1333) — `is`-predicate placeholder calls; same position and
   // reason as client Pass 2.2.
   (s, _ctx) => lowerIsPlaceholders(s),
@@ -3478,14 +3754,14 @@ const serverPasses: RewritePass[] = [
   // rewrites to preserve the bare-ident arg match).
   (s, _ctx) => rewriteTransitionCalls(s),
   // Pass 7: server-side reactive refs (different from client rewriteReactiveRefs)
-  (s, _ctx) => rewriteServerReactiveRefs(s),
+  (s, ctx) => rewriteServerReactiveRefs(s, ctx.isOpOperandLowered === true),
   // Pass 8: SQL with server dbVar
   (s, ctx) => rewriteSqlRefs(s, ctx.dbVar ?? fallbackSqlHandle(), ctx.errors),
   // Pass 8.5: re-run server reactive refs to catch @var that rewriteSqlRefs exposed.
   // rewriteSqlRefs extracts @var from SQL template params (${@var}) into plain JS argList
   // positions. Those @var were inside backtick strings during pass 7 and were skipped.
   // Running rewriteServerReactiveRefs again here rewrites them before they reach the output.
-  (s, _ctx) => rewriteServerReactiveRefs(s),
+  (s, ctx) => rewriteServerReactiveRefs(s, ctx.isOpOperandLowered === true),
   // Pass 9
   (s, ctx) => rewriteNavigateCalls(s, false, ctx.errors),
   // Pass 10
@@ -3605,11 +3881,11 @@ function rewriteServerAtRef(segment: string): string {
 /**
  * Rewrite `@varName` reactive references to server-side request body lookups.
  */
-export function rewriteServerReactiveRefs(expr: string): string {
+export function rewriteServerReactiveRefs(expr: string, tokensOnly = false): string {
   if (!expr || typeof expr !== "string") return expr;
 
-  const astRewrite = rewriteServerReactiveRefsAST(expr);
-  if (astRewrite.ok) return astRewrite.result;
+  const astRewrite = tokensOnly ? null : rewriteServerReactiveRefsAST(expr);
+  if (astRewrite?.ok) return astRewrite.result;
 
   const result: string[] = [];
   let inString: string | null = null;
