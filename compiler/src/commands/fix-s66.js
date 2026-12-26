@@ -136,6 +136,7 @@ import { fixLoops, LOOP_RULES } from "./fix-loops.js";
 import { writeScratchProject, errorSeverityCodes, scratchRefusalReason } from "./fix-verify-shared.js";
 import { bootParseFile, bootWhy } from "./fix-s66-boot.js";
 import { compileScrml } from "../api.js";
+import { parse as acornParse } from "acorn";
 // s489-fix-s66-fu3-r6: impl#1's own arm readers (`astArmBinders`) — the raw-arm lowering's split / parse, its arm
 // lexer, and the markup `<match>` arm parser
 import { parseMatchArm, splitMultiArmString } from "../codegen/emit-control-flow.ts";
@@ -2952,7 +2953,18 @@ function compiledReading(filePath, source, auxSources) {
       process.stdout.write = saved.out; process.stderr.write = saved.err;
     }
     const codes = [...(r.errors ?? []), ...(r.warnings ?? [])].map((d) => d?.code).filter((c) => typeof c === "string" && !SHAPE_LINT_CODES.has(c)).sort();
-    return { codes, errs: errorSeverityCodes(r) };
+    // s490-fix-s66-grants-r5: every JS artifact of the compile (the program that runs — hostRebindSiteJs reads it),
+    // labelled by the source it came from relative to the scratch project
+    const js = [];
+    const collect = (label, v) => {
+      if (typeof v === "string") js.push({ label, code: v });
+      else if (v instanceof Map) for (const [k, x] of v) collect(`${label} ${k}`, x);
+    };
+    for (const [fp, out] of r.outputs ?? []) {
+      const rel = relative(dir, String(fp));
+      for (const [k, v] of Object.entries(out ?? {})) if (/Js$|Bundles$/.test(k)) collect(`${rel} (${k})`, v);
+    }
+    return { codes, errs: errorSeverityCodes(r), js };
   } catch {
     return null;
   } finally {
@@ -5848,11 +5860,17 @@ export function tapeUseEvents(root, cx) {
       if ((m === "filter" || m === "map") && args.length === 1) {
         const cb = callback(args[0], m, m === "filter" ? TC_CONSUMED : tcAlias("the result of `.map(…)`"), x);
         if (!cb.ok) return ev(n, "unsafe", x, { why: cb.why });
-        ev(n, "write", x, { grant: m === "filter" ? "remove" : "write", why: `\`@x = @x.${m}(…)\`` });
+        // `fresh`: what the write puts INTO the tape is a primitive by construction — `filter` keeps the tape's own elements;
+        // `map` only where its callback is an arrow whose body is one (freshElement) — r5, `scalarLie` in tapeGrantsFor
+        const lam = tapeLambda(args[0])?.node;
+        const lb = lam && lam.kind === "lambda" && lam.body && lam.body.kind === "expr" ? lam.body.value : null;
+        // the callback's own element back (`(x) => x`) keeps it; a primitive by construction is one
+        const mapFresh = m === "map" && lb && (freshElement(lb, n) || (lb.kind === "ident" && Array.isArray(lam.params) && lam.params.length >= 1 && lam.params[0]?.name === lb.name));
+        ev(n, "write", x, { grant: m === "filter" ? "remove" : "write", keeps: m === "filter", fresh: !!mapFresh, why: `\`@x = @x.${m}(…)\`` });
         return ev(n, "elem", x, { why: `the callback of \`@x = @x.${m}(…)\`` });
       }
       if (m === "reverse" && args.length === 0) {
-        ev(n, "write", x, { grant: "write", selfEdit: true, why: "`@x = @x.reverse()`" });
+        ev(n, "write", x, { grant: "write", selfEdit: true, keeps: true, why: "`@x = @x.reverse()`" });
         return ev(n, "safe", x, { why: "the tape read by its own edit shape" });
       }
       // `slice` (SPEC §66.12.6 rule 4: a front shrink; the bootstrap: a `replace`), `sort` (§66.12.6 natural
@@ -6480,8 +6498,9 @@ function tapeCoverageMiss(source, name, events, mentions = lexicalMentions(sourc
  * Text that could be an in-place mutation of a value (an object, an array) anywhere in a source — a
  * coarse SUPERSET (comments and strings included): a write into a field / position (`a.b = v`, `a[i] += v`,
  * `a.b++`), a destructuring write into one (`[t.done] = …`, `({ a: t.text } = …)`), a `for` head whose
- * binder is one (`for (t.f of …)`), `delete`, a method call on a receiver whose name is not a non-mutating
- * one (PURE_METHODS, a host object's, a query's terminal), a computed call (`t.tags["push"](…)`),
+ * binder is one (`for (t.f of …)`), `delete`, ANY call — a method call (save a `?{}` query's terminal), a bare
+ * call `f(…)`, a call of a result `g()(…)` (s490-fix-s66-grants-r5 F1: no name says what a program bound to it) —, a
+ * computed call (`t.tags["push"](…)`),
  * `bind:` / `ref=`, a `^{}` / `_{}` block. Used ONLY as an additional reason to refuse (an element shared
  * with another holder could be mutated through it). Returns the offset of the first such site, or -1.
  * Linear: one forward pass over the brackets (s490-fix-s66-grants-r1 LOW-2 — the backward matching scan it
@@ -6495,16 +6514,277 @@ function tapeCoverageMiss(source, name, events, mentions = lexicalMentions(sourc
  * `Reflect.set(…)`, `x.__proto__.join = …`) makes that false. A text SUPERSET of those spellings: any `prototype`
  * (any case — `.prototype`, `["prototype"]`, `getPrototypeOf`, `setPrototypeOf`) or `__proto__`, any `defineProperty` /
  * `defineProperties` / `Reflect` word — in code, a string or prose alike. A false hit only refuses more.
- * ⚠ INTERIM: a prototype reached by a key built at run time (`C["proto" + "type"]`) or code run from text (`eval`,
- * `Function(…)`) is not a spelling this scan sees (g-fix-s66-prototype-scan-runtime-keys-s490).
+ * s490-fix-s66-grants-r5: an extra layer under hostRebindSiteJs (the class rule — a key built at run time,
+ * `Array["proto" + "type"]`, is its computed-key refusal). The text is read twice: as written and with its escapes
+ * DECODED (`"\x70rototype"`, `"prototype"`, `"\u{70}rototype"`, `"\160rototype"`, `&#112;rototype` — r4 review
+ * F3), so an escaped spelling is the same word; and `constructor` joins the words (`[].constructor` hands out
+ * `Array` from any value, naming no global).
  */
 const PROTOTYPE_TOUCH = /prototype|__proto__/i;
-const PROTOTYPE_TOUCH_WORD = /\bdefinePropert(?:y|ies)\b|\bReflect\b/;
+const PROTOTYPE_TOUCH_WORD = /\bdefinePropert(?:y|ies)\b|\bReflect\b|constructor/;
 export function prototypeTouchSite(src) {
   const s = String(src ?? "");
-  const a = s.search(PROTOTYPE_TOUCH);
-  const b = s.search(PROTOTYPE_TOUCH_WORD);
-  return a < 0 ? b : b < 0 ? a : Math.min(a, b);
+  const first = (t) => {
+    const a = t.search(PROTOTYPE_TOUCH);
+    const b = t.search(PROTOTYPE_TOUCH_WORD);
+    return a < 0 ? b : b < 0 ? a : Math.min(a, b);
+  };
+  const raw = first(s);
+  const dec = decodeAllEscapes(s);
+  if (dec === null) return raw;
+  const d = first(dec.text);
+  const at = d < 0 ? -1 : dec.at[d];
+  return raw < 0 ? at : at < 0 ? raw : Math.min(raw, at);
+}
+/**
+ * A text with every escape a JS string / template / identifier or an HTML character reference can spell DECODED —
+ * `\xHH`, `\uHHHH`, `\u{H…}`, a legacy octal `\NNN`, `\<c>` → `<c>`, `&#N;` / `&#xH;` — and, for each character of
+ * the decoded text, the offset in `s` of the escape it came from (`at`). A superset: escapes are decoded wherever they
+ * stand (a comment, prose), a false hit only refuses more. null when `s` holds no `\` and no `&#` (nothing to decode).
+ * Linear.
+ */
+function decodeAllEscapes(s) {
+  if (s.indexOf("\\") < 0 && s.indexOf("&#") < 0) return null;
+  const out = [];
+  const at = [];
+  const push = (cp, from) => {
+    const str = Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "�";
+    for (const ch of str) { out.push(ch); at.push(from); }
+  };
+  for (let i = 0; i < s.length;) {
+    const c = s[i];
+    if (c === "\\" && i + 1 < s.length) {
+      const n = s[i + 1];
+      let m;
+      if (n === "x" && (m = /^[0-9a-fA-F]{2}/.exec(s.slice(i + 2, i + 4)))) { push(parseInt(m[0], 16), i); i += 4; continue; }
+      if (n === "u" && s[i + 2] === "{" && (m = /^\{([0-9a-fA-F]{1,8})\}/.exec(s.slice(i + 2, i + 13)))) { push(parseInt(m[1], 16), i); i += 2 + m[0].length; continue; }
+      if (n === "u" && (m = /^[0-9a-fA-F]{4}/.exec(s.slice(i + 2, i + 6)))) { push(parseInt(m[0], 16), i); i += 6; continue; }
+      if ((m = /^[0-7]{1,3}/.exec(s.slice(i + 1, i + 4)))) { push(parseInt(m[0], 8), i); i += 1 + m[0].length; continue; }
+      out.push(n); at.push(i); i += 2; continue;
+    }
+    if (c === "&" && s[i + 1] === "#") {
+      const m = /^&#(?:[xX]([0-9a-fA-F]{1,8})|([0-9]{1,10}));?/.exec(s.slice(i, i + 14));
+      if (m) { push(m[1] !== undefined ? parseInt(m[1], 16) : parseInt(m[2], 10), i); i += m[0].length; continue; }
+    }
+    out.push(c); at.push(i); i++;
+  }
+  return { text: out.join(""), at };
+}
+
+/**
+ * s490-fix-s66-grants-r5 (r4 review F2 — PA direction: close the host-rebinding CLASS by allow-list). A tape's used-up
+ * reads (`@xs.join(",")`, `` `${@xs}` ``, `.length`) and impl#1's own runtime (`Array.isArray(v)`, `JSON.stringify(v)`,
+ * …) call host bindings with the tape; a program that rebinds ANY host name or member (`Array.isArray = …`,
+ * `Math.max = …`, `window.f = …`, `X[k] = …`, `const A = Array; A.isArray = …`, `Object.assign(Array, …)`) changes
+ * what those calls run. Five reviews found five such doors through lists of names; this rule lists none. It reads the
+ * program impl#1 COMPILED (every JS artifact of the file's compile — client, server, library, worker — the code that
+ * runs, after every raw text impl#1 holds has been lowered), with exact JS scoping (acorn), and admits a program only
+ * when every one of these holds:
+ *   (a) every write — `=`, a compound `op=`, `++` / `--`, `delete`, a `for (… in / of …)` target, a destructuring
+ *       target — is rooted at a binding the program DECLARES (a `const` / `let` / `var` / function / class / parameter /
+ *       catch / import binding in scope). An undeclared name (`Array.isArray = …`, `globalThis.x = …`, `console.warn =
+ *       …`, `isArray = …`), `this`, a call's result, a literal: refused;
+ *   (b) every computed member access `o[k]` whose key is not a plain literal (a string or number literal written with
+ *       no escape) is rooted at a declared binding (`Array["proto" + "type"]` refused; `xs[i]` on a local admitted);
+ *   (c) the value of an undeclared name never enters the program's own values: it may stand only as the root of a
+ *       callee (`Math.max(…)`, `console.log(…)`, `new Date()`, `document.getElementById(…)` — non-computed steps) or
+ *       under `typeof`. `const A = Array`, `f(window)`, `Object.assign(Array, …)`, `x = Math.PI`: refused;
+ *   (d) no code from text: a call of `eval` / `Function`, `setTimeout` / `setInterval` with no function literal first,
+ *       a dynamic `import(…)` of a specifier that is not a plain string literal, a `with` statement: refused.
+ * The runtime's own names (`_scrml_*`) are declared by impl#1's runtime — a program cannot spell one (impl#1:
+ * E-NAME-COLLIDES-RESERVED-PREFIX, and the tape rule requires a compile with ZERO errors); `undefined` / `NaN` /
+ * `Infinity` are immutable. Returns null (admitted) or `{ at, why }` (the offset in `code` and what it is).
+ * ⚠ INTERIM (g-fix-s66-prototype-scan-runtime-keys-s490): an object a HOST CALL returns, navigated to the global object
+ * through declared bindings (`const el = document.getElementById("a"); el.ownerDocument.defaultView.Array.isArray = …`),
+ * and code built at run time into an HTML / URL sink (`el.innerHTML = s`) are not refused by this rule.
+ */
+const JS_IMMUTABLE_GLOBALS = new Set(["undefined", "NaN", "Infinity"]);
+const RUNTIME_NAME = /^_scrml_/;
+const CODE_FROM_TEXT_CALLEES = new Set(["eval", "Function"]);
+const TIMER_CALLEES = new Set(["setTimeout", "setInterval", "setImmediate"]);
+const JS_SKIP_KEYS = new Set(["type", "start", "end", "loc", "range"]);
+export function hostRebindSiteJs(code) {
+  let ast = null;
+  const base = { ecmaVersion: "latest", allowReturnOutsideFunction: true, allowHashBang: true, allowAwaitOutsideFunction: true, allowImportExportEverywhere: true };
+  try { ast = acornParse(code, { ...base, sourceType: "script" }); } catch {
+    try { ast = acornParse(code, { ...base, sourceType: "module" }); } catch (e) {
+      return { at: typeof e?.pos === "number" ? e.pos : 0, why: "JS the tool cannot parse (its writes are unread)" };
+    }
+  }
+  // ---- pass 1: scopes and their declared names (hoisting: a name is in scope anywhere in its scope) ----
+  const scopeOf = new Map(); // scope-creating node → { parent, fn, names }
+  const mk = (parent, fn) => ({ parent, fn, names: new Set() });
+  const fnScope = (sc) => { let s = sc; while (s && !s.fn) s = s.parent; return s; };
+  const declarePattern = (p, sc) => {
+    if (!p) return;
+    switch (p.type) {
+      case "Identifier": sc.names.add(p.name); return;
+      case "ObjectPattern": for (const q of p.properties) declarePattern(q.type === "RestElement" ? q.argument : q.value, sc); return;
+      case "ArrayPattern": for (const q of p.elements) declarePattern(q, sc); return;
+      case "AssignmentPattern": declarePattern(p.left, sc); return;
+      case "RestElement": declarePattern(p.argument, sc); return;
+      default: return;
+    }
+  };
+  const children = (n) => {
+    const out = [];
+    for (const k of Object.keys(n)) {
+      if (JS_SKIP_KEYS.has(k)) continue;
+      const v = n[k];
+      if (Array.isArray(v)) { for (const x of v) if (x && typeof x.type === "string") out.push([k, x]); } else if (v && typeof v.type === "string") out.push([k, v]);
+    }
+    return out;
+  };
+  // iterative (a deep program must not overflow the tool's stack): [node, scope]
+  const stack1 = [[ast, null]];
+  while (stack1.length) {
+    const [n, outer] = stack1.pop();
+    let sc = outer;
+    switch (n.type) {
+      case "Program": sc = mk(null, true); scopeOf.set(n, sc); break;
+      case "FunctionDeclaration":
+        if (n.id) outer.names.add(n.id.name);
+        sc = mk(outer, true); scopeOf.set(n, sc);
+        sc.names.add("arguments");
+        for (const p of n.params) declarePattern(p, sc);
+        break;
+      case "FunctionExpression": case "ArrowFunctionExpression":
+        sc = mk(outer, true); scopeOf.set(n, sc);
+        if (n.id) sc.names.add(n.id.name);
+        if (n.type === "FunctionExpression") sc.names.add("arguments");
+        for (const p of n.params) declarePattern(p, sc);
+        break;
+      case "ClassDeclaration": if (n.id) outer.names.add(n.id.name); sc = mk(outer, false); scopeOf.set(n, sc); break;
+      case "ClassExpression": sc = mk(outer, false); scopeOf.set(n, sc); if (n.id) sc.names.add(n.id.name); break;
+      case "StaticBlock": sc = mk(outer, true); scopeOf.set(n, sc); break;
+      case "CatchClause": sc = mk(outer, false); scopeOf.set(n, sc); declarePattern(n.param, sc); break;
+      case "BlockStatement": case "ForStatement": case "ForInStatement": case "ForOfStatement": case "SwitchStatement":
+        sc = mk(outer, false); scopeOf.set(n, sc); break;
+      case "VariableDeclaration":
+        for (const d of n.declarations) declarePattern(d.id, n.kind === "var" ? fnScope(outer) : outer);
+        break;
+      case "ImportDeclaration":
+        for (const s of n.specifiers) if (s.local) fnScope(outer).names.add(s.local.name);
+        break;
+      default: break;
+    }
+    for (const [, c] of children(n)) stack1.push([c, sc]);
+  }
+  const resolves = (name, sc) => { for (let s = sc; s; s = s.parent) if (s.names.has(name)) return true; return false; };
+  const plainKey = (p) => p && p.type === "Literal" && (typeof p.value === "string" || typeof p.value === "number") && typeof p.raw === "string" && !p.raw.includes("\\");
+  const unwrapChain = (e) => (e && e.type === "ChainExpression" ? e.expression : e);
+  // the root of a member path (`a.b[c].d` → `a`), or the non-member node that ends it
+  const memberRoot = (e) => { let x = unwrapChain(e); while (x && x.type === "MemberExpression") x = unwrapChain(x.object); return x; };
+  // a member path's root a write / computed access may stand on: a declared binding, the runtime's own name, or what a
+  // call of the runtime's own function returns (`_scrml_cs_reactive_get("users").sortedBy = …` — a cell's value: impl#1's
+  // lowering of `@users.sortedBy = …`)
+  const rootDeclared = (root, sc) => {
+    const r = root && root.type === "CallExpression" ? unwrapChain(root.callee) : root;
+    if (root && root.type === "CallExpression" && !(r && r.type === "Identifier" && RUNTIME_NAME.test(r.name))) return false;
+    return !!r && r.type === "Identifier" && (resolves(r.name, sc) || RUNTIME_NAME.test(r.name));
+  };
+  // ---- pass 2: references, writes, computed accesses — with each node's parent chain (iterative) ----
+  let hit = null;
+  const fail = (node, why) => { if (!hit || node.start < hit.at) hit = { at: node.start, why }; };
+  const checkTarget = (t, sc) => {
+    if (!t) return;
+    switch (t.type) {
+      case "Identifier":
+        if (!resolves(t.name, sc) && !RUNTIME_NAME.test(t.name)) fail(t, `a write of \`${t.name}\`, a name the program does not declare`);
+        return;
+      case "MemberExpression": case "ChainExpression": {
+        const r = memberRoot(t);
+        if (!rootDeclared(r, sc)) fail(t, `a write into ${r?.type === "Identifier" ? `\`${r.name}\`, a name the program does not declare` : r?.type === "ThisExpression" ? "`this`" : "a value no declared binding holds"}`);
+        return;
+      }
+      case "ObjectPattern": for (const q of t.properties) checkTarget(q.type === "RestElement" ? q.argument : q.value, sc); return;
+      case "ArrayPattern": for (const q of t.elements) checkTarget(q, sc); return;
+      case "AssignmentPattern": checkTarget(t.left, sc); return;
+      case "RestElement": checkTarget(t.argument, sc); return;
+      default: fail(t, "a write into a value no declared binding holds"); return;
+    }
+  };
+  // [node, scope, parent, key, grandparent-chain] — the chain is the list of [node, key] above, kept as a linked list
+  const stack2 = [[ast, null, null]];
+  while (stack2.length) {
+    const [n, outer, up] = stack2.pop(); // up: { node, key, up } — the parent link
+    const sc = scopeOf.get(n) ?? outer;
+    switch (n.type) {
+      case "WithStatement": fail(n, "a `with` statement (its names resolve at run time)"); break;
+      // a dynamic `import(…)` of a specifier built at run time; a plain string literal names a module, as a static import
+      // does (impl#1's server driver load: `import("pg")`)
+      case "ImportExpression": if (!plainKey(n.source) || typeof n.source.value !== "string") fail(n, "a dynamic `import(…)` of a specifier built at run time (code from text)"); break;
+      case "AssignmentExpression": checkTarget(n.left, sc); break;
+      case "UpdateExpression": checkTarget(n.argument, sc); break;
+      case "UnaryExpression": if (n.operator === "delete") checkTarget(n.argument, sc); break;
+      case "ForInStatement": case "ForOfStatement": if (n.left.type !== "VariableDeclaration") checkTarget(n.left, sc); break;
+      case "MemberExpression":
+        if (n.computed && !plainKey(n.property)) {
+          // the root through calls too (`f()[k]` stands on `f`): a host value entering it is (c)'s refusal
+          let r = unwrapChain(n.object);
+          for (;;) {
+            if (r && r.type === "MemberExpression") r = unwrapChain(r.object);
+            else if (r && r.type === "CallExpression") r = unwrapChain(r.callee);
+            else break;
+          }
+          if (!rootDeclared(r, sc)) fail(n, `a computed member access \`[…]\` with a key built at run time on ${r?.type === "Identifier" ? `\`${r.name}\`, a name the program does not declare` : "a value no declared binding holds"}`);
+        }
+        break;
+      case "CallExpression": case "NewExpression": {
+        const c = unwrapChain(n.callee);
+        if (c && c.type === "Identifier" && !resolves(c.name, sc)) {
+          if (CODE_FROM_TEXT_CALLEES.has(c.name)) fail(n, `a call of \`${c.name}\` (code from text)`);
+          if (TIMER_CALLEES.has(c.name)) {
+            const a0 = n.arguments[0];
+            if (!a0 || (a0.type !== "FunctionExpression" && a0.type !== "ArrowFunctionExpression")) fail(n, `\`${c.name}\` with no function literal first (a string argument is code from text)`);
+          }
+        }
+        break;
+      }
+      case "Identifier": {
+        if (!up) break;
+        const p = up.node, k = up.key;
+        // not a reference: a property name, an object key, a label, a declaration's / import's / export's own name
+        if ((p.type === "MemberExpression" && k === "property" && !p.computed)
+          || ((p.type === "Property" || p.type === "MethodDefinition" || p.type === "PropertyDefinition") && k === "key" && !p.computed)
+          || ((p.type === "LabeledStatement" || p.type === "BreakStatement" || p.type === "ContinueStatement") && k === "label")
+          || p.type === "ImportSpecifier" || p.type === "ImportDefaultSpecifier" || p.type === "ImportNamespaceSpecifier" || p.type === "ExportSpecifier"
+          || p.type === "MetaProperty"
+          || ((p.type === "FunctionDeclaration" || p.type === "FunctionExpression" || p.type === "ClassDeclaration" || p.type === "ClassExpression") && k === "id")) break;
+        if (resolves(n.name, sc) || RUNTIME_NAME.test(n.name) || JS_IMMUTABLE_GLOBALS.has(n.name)) break;
+        // a declaration pattern's own name is declared in its scope (pass 1), so it resolved above; an assignment
+        // target is checked by checkTarget. Here: the VALUE of an undeclared name — admitted only as a callee root
+        if (p.type === "UnaryExpression" && p.operator === "typeof") break;
+        let cur = n, link = up;
+        while (link && ((link.node.type === "MemberExpression" && link.key === "object" && (!link.node.computed || plainKey(link.node.property))) || link.node.type === "ChainExpression")) { cur = link.node; link = link.up; }
+        if (link && (((link.node.type === "CallExpression" || link.node.type === "NewExpression") && link.key === "callee") || (link.node.type === "TaggedTemplateExpression" && link.key === "tag"))) break;
+        // an assignment / update / delete target is (a)'s finding, not this one
+        if (link && ((link.node.type === "AssignmentExpression" && link.key === "left") || link.node.type === "UpdateExpression" || (link.node.type === "UnaryExpression" && link.node.operator === "delete"))) break;
+        // the runtime's own binding of a host value (`var _scrml_g = globalThis;` — a program cannot declare a `_scrml_` name)
+        if (cur === n && p.type === "VariableDeclarator" && k === "init" && p.id?.type === "Identifier" && RUNTIME_NAME.test(p.id.name)) break;
+        fail(n, `the value of \`${n.name}\`, a name the program does not declare (a host binding), enters the program's values${cur !== n ? " (a member read of it)" : ""}`);
+        break;
+      }
+      case "ThisExpression": {
+        // `this` outside a method is the global object (a sloppy function, the top level): only as a callee root
+        let link = up;
+        while (link && ((link.node.type === "MemberExpression" && link.key === "object" && (!link.node.computed || plainKey(link.node.property))) || link.node.type === "ChainExpression")) link = link.up;
+        if (link && (link.node.type === "CallExpression" || link.node.type === "NewExpression") && link.key === "callee") break;
+        if (link && ((link.node.type === "AssignmentExpression" && link.key === "left") || link.node.type === "UpdateExpression" || (link.node.type === "UnaryExpression" && link.node.operator === "delete"))) break;
+        // forwarded as the receiver of `f.call(this, …)` / `f.apply(this, …)` — the callee's own uses of `this` are read
+        // where they stand (impl#1's handler wrappers: `}).call(this, _scrml_event)`, `handler.apply(this, args)`)
+        if (up && up.node.type === "CallExpression" && up.key === "arguments" && up.node.arguments[0] === n) {
+          const c = unwrapChain(up.node.callee);
+          if (c && c.type === "MemberExpression" && !c.computed && c.property.type === "Identifier" && (c.property.name === "call" || c.property.name === "apply")) break;
+        }
+        fail(n, "the value of `this` (the global object outside a method) enters the program's values");
+        break;
+      }
+      default: break;
+    }
+    for (const [k, c] of children(n)) stack2.push([c, sc, { node: n, key: k, up }]);
+  }
+  return hit;
 }
 const INPLACE_WRITE = /[\w$)\]]\s*\??\.\s*[A-Za-z_$][\w$]*\s*(?:(?:\*\*|<<|>>>|>>|&&|\|\||\?\?|[-+*/%&|^])?=(?![=>])|\+\+|--)|(?:\+\+|--)\s*@?[A-Za-z_$][\w$]*\s*(?:\??\.|\[)|\bdelete\b|\bbind:|\bref\s*=|[\^_]=?\{/g;
 /** An assignment operator or `++` / `--`, at a position (sticky — tested right after a closing bracket). */
@@ -6519,6 +6799,9 @@ const INPLACE_NOT_VALUE_WORD = new RegExp(`^(?:${INPLACE_NOT_VALUE})$`);
 /** A `for (… of / in …)` head: group 1 is its binder text (`;` / `(` / `)` bound the head — linear). */
 const INPLACE_FOR_HEAD = /\bfor\s*(?:await\s*)?\(([^;()]*?)\b(?:of|in)\b/g;
 const INPLACE_CALL = /([\w$)\]}@])\s*\??\.\s*([A-Za-z_$][\w$]*)\s*\(/g;
+/** s490-fix-s66-grants-r5 F1: a BARE call `f(…)` / `f?.(…)` (group 1 the name; a declaration's or a keyword's `(` is no call) or a call of a call's / a group's result `)(…)`. */
+const INPLACE_BARE_CALL = /(?<![\w$.@])([A-Za-z_$][\w$]*)\s*(?:\?\.\s*)?\(|\)\s*(?:\?\.\s*)?\(/g;
+const INPLACE_CALL_NOT_CALLEE = new Set(["if", "for", "while", "switch", "catch", "with", "function", "fn", "return", "typeof", "void", "delete", "await", "yield", "in", "of", "instanceof", "case", "do", "else", "throw", "new", "class", "extends", "const", "let", "var"]);
 const QUERY_TERMINALS = new Set(["all", "get", "run", "first", "prepare"]);
 export function inPlaceMutationSite(src) {
   const s = String(src ?? "");
@@ -6580,12 +6863,23 @@ export function inPlaceMutationSite(src) {
   for (const m of s.matchAll(INPLACE_FOR_HEAD)) {
     if (holdsPath(m.index + m[0].indexOf("(") + 1, m.index + m[0].length - 2)) { take(m.index); break; }
   }
+  // s490-fix-s66-grants-r5 F1 (r4 review v1–v3, mutant O7): ANY call is a possible in-place write of what it is handed — a
+  // method's NAME (`map`, `join` — PURE_METHODS) and a receiver's NAME (`Math`, `console`, `JSON`, `Number`, `String`) say
+  // nothing about the function a program bound to it (`const Math = Object; Math.assign(p, …)`, `const A = Object.assign;
+  // A(p, …)`, `{ map: (a) => a.push(1) }.map(xs)`). Only a `?{}` query's terminal (`}.all()` — impl#1 syntax, no JS
+  // binding) is no call of program code.
   for (const m of s.matchAll(INPLACE_CALL)) {
-    const prop = m[2];
-    if (PURE_METHODS.has(prop)) continue;
-    if (m[1] === "}" && QUERY_TERMINALS.has(prop)) continue;
-    const before = s.slice(Math.max(0, m.index - 12), m.index + 1);
-    if (/(?:^|[^\w$.])(?:Math|console|JSON|Number|String)$/.test(before)) continue;
+    if (m[1] === "}" && QUERY_TERMINALS.has(m[2])) continue;
+    take(m.index);
+    break;
+  }
+  for (const m of s.matchAll(INPLACE_BARE_CALL)) {
+    const nm = m[1];
+    if (nm !== undefined) {
+      if (INPLACE_CALL_NOT_CALLEE.has(nm)) continue;
+      // a declaration's name: `function f(` / `fn f(`
+      if (/(?:^|[^\w$])(?:function|fn)\s*\*?\s*$/.test(s.slice(Math.max(0, m.index - 12), m.index))) continue;
+    }
     take(m.index);
     break;
   }
@@ -7603,7 +7897,7 @@ function fixS66Unguarded(source, opts = {}) {
   const applied = [];
   const blockers = [];
   // impl#1's full compile of a text of this file (compiledReading), once per text: the tape grants' compile check
-  // (tapeCompileThrew) and the structural rules' verify read the same final text
+  // (tapeProgramRefusal) and the structural rules' verify read the same final text
   const readingMemo = new Map();
   const compiledReadingOf = (text) => {
     if (!readingMemo.has(text)) readingMemo.set(text, compiledReading(filePath, text, opts.auxSources));
@@ -8760,25 +9054,43 @@ function fixS66Unguarded(source, opts = {}) {
    * write this walk classifies refuses (the lock decision did not read it); a `when … changes` subscription is no use
    * of the value. `{ type }` (no grants) or `{ refused }`.
    *
-   * s490-fix-s66-grants-r4 F-B: a tape the uses admit is rewritten only where impl#1 COMPILES the file — when its compile
-   * throws (any exception: a RangeError on input nested past its recursion, measured at 4,000 nested `if`s) the legacy
-   * program's meaning is unread, and so is whether the rewrite keeps it. Checked once per file (tapeCompileThrew), with
-   * verification on only (`verify: false` opts out of every compile, as for the structural rules).
+   * s490-fix-s66-grants-r4 F-B → r5 (r4 review F4, F2): a tape the uses admit is rewritten only where impl#1 COMPILES
+   * the file CLEANLY — its compile of the final text returns with ZERO error-severity diagnostics (the compiler's own
+   * fatal predicate). A compile that throws (a RangeError on input nested past its recursion, measured at 4,000 nested
+   * `if`s) or reports an error leaves the legacy program's meaning unread, and so whether the rewrite keeps it. Then the
+   * program impl#1 compiled — every JS artifact, and every non-`.scrml` file of the import closure (`auxSources`) — must
+   * pass hostRebindSiteJs (no write rooted at a binding the program does not declare, no run-time key on one, no host
+   * value entering the program's values, no code from text). Checked once per file (tapeProgramRefusal). Run whatever
+   * `verify` says: it is the reading the rewrite rests on, not a verification of it (r5 — `verify: false` no longer opts
+   * out; fail closed).
    */
   const tapeGrantsFor = (node, typeText, writeAttr, inChannel, unwritten = false) => {
     const g = tapeGrantsUnverified(node, typeText, writeAttr, inChannel, unwritten);
     if (g.refused) return g;
-    const threw = tapeCompileThrew();
-    return threw ? { refused: `impl#1's compile of the file threw (${threw}) — the legacy program's meaning is unread` } : g;
+    const why = tapeProgramRefusal();
+    return why ? { refused: why } : g;
   };
-  let tapeCompileMemo; // null (impl#1 compiles the file) | the reason it threw
-  const tapeCompileThrew = () => {
-    if (tapeCompileMemo === undefined) {
-      // the text the rewrite is made in (after the chained rules) — whether a chained rule's own verify compile threw on
-      // some other text decides nothing here
-      tapeCompileMemo = opts.verify !== false && compiledReadingOf(src) === null ? "a verify compile of the file" : null;
+  let tapeProgramMemo; // null (admitted) | the refusal
+  const tapeProgramRefusal = () => {
+    if (tapeProgramMemo !== undefined) return tapeProgramMemo;
+    // the text the rewrite is made in (after the chained rules) — a chained rule's own verify compile of some other text
+    // decides nothing here
+    const rd = compiledReadingOf(src);
+    if (rd === null) return (tapeProgramMemo = "impl#1's compile of the file threw — the legacy program's meaning is unread");
+    if (rd.errs.length > 0) return (tapeProgramMemo = `impl#1's compile of the file reports ${rd.errs.length === 1 ? "an error" : "errors"} (${rd.errs.join(", ")}) — the legacy program's meaning is unread`);
+    // the import closure's non-`.scrml` files (a `.js` / `.ts` host module) are not compiled: their own text is read with
+    // the same rule (one acorn cannot parse — TypeScript, say — refuses); one absent from `auxSources` is unresolved
+    // (`usesUnknown`, above)
+    const hostFiles = Object.entries(opts.auxSources ?? {}).filter(([p]) => !/\.scrml$/i.test(p)).map(([p, s]) => ({ label: relative(dirname(resolve(filePath)), absKey(filePath, p)) || basename(p), code: String(s ?? "") }));
+    for (const { label, code } of [...rd.js, ...hostFiles]) {
+      const h = hostRebindSiteJs(code);
+      if (!h) continue;
+      const ls = code.lastIndexOf("\n", h.at - 1) + 1;
+      const le = code.indexOf("\n", h.at);
+      const snippet = code.slice(ls, le === -1 ? code.length : le).trim().slice(0, 100);
+      return (tapeProgramMemo = `the program impl#1 compiles may rebind a host binding — ${h.why} (${label}, line ${lineOf(code, h.at)}: \`${snippet}\`); a tape's used-up reads and impl#1's runtime call host bindings with the value`);
     }
-    return tapeCompileMemo;
+    return (tapeProgramMemo = null);
   };
   const tapeGrantsUnverified = (node, typeText, writeAttr, inChannel, unwritten = false) => {
     const name = node.name;
@@ -8807,6 +9119,12 @@ function fixS66Unguarded(source, opts = {}) {
     const scalar = TAPE_SCALAR_ELEMS.has(isMap ? mapValue : elem.replace(/\(.*\)$/s, ""));
     let shareable = null; // a written value that may be held elsewhere (the first one, for the message)
     let escape = null; // an element leaves the tape (the first one)
+    // s490-fix-s66-grants-r5 (r4 review rt4/sc1): impl#1 does not check a tape's ELEMENT type — `<xs>: string[]` takes
+    // `@xs = [...@xs, o]` with `o` an object, and `o.n = 9` then mutates the tape's element. A scalar element type is
+    // trusted only where every value written in is a primitive by construction (freshElement / freshLiteral); the first
+    // write that is not one makes the tape's elements possibly shared objects (sharing, escape and compare read it so)
+    let scalarLie = null;
+    let compare = null; // `.includes` / `.indexOf` … on elements (the first one) — decided once the writes are read
     for (let fi = 0; fi < cellFiles.length; fi++) {
       const r = resolver.resolveCell(fi, name);
       if (r && !(r.file === 0 && r.decls.length === 1 && r.decls[0] === node)) {
@@ -8839,7 +9157,7 @@ function fixS66Unguarded(source, opts = {}) {
           return no(isMap ? `a map read \`@${name}[k]\` whose value is held${at}` : `an index read \`@${name}[i]\`${at} (out of range JS reads \`undefined\`; §66.12.8 traps)`);
         }
         if (e.cls === "compare") {
-          if (!isMap && TAPE_SCALAR_ELEMS.has(elem.replace(/\(.*\)$/s, ""))) continue;
+          if (!isMap && TAPE_SCALAR_ELEMS.has(elem.replace(/\(.*\)$/s, ""))) { compare ??= `\`.${e.method}(…)\` compares elements${at} (JS by reference, §45 by value)`; continue; }
           return no(`\`.${e.method}(…)\` compares elements${at} (JS by reference, §45 by value)`);
         }
         if (unwritten && isMap && e.cls === "elem") { escape ??= `${e.why}${at}`; continue; }
@@ -8847,9 +9165,13 @@ function fixS66Unguarded(source, opts = {}) {
         if (e.cls === "elem") { escape ??= `${e.why}${at}`; continue; }
         if (e.cls === "write") {
           grants.add(e.grant);
-          // a whole value that may be held elsewhere (`@x = v`), or an element written in that may be (`[...@x, t]`
-          // on a tape of non-scalar elements — a JS primitive cannot be shared)
-          if (!e.fresh && (e.grant === "replace" || ((e.grant === "append" || e.grant === "prepend") && !scalar))) shareable ??= `${e.why}${at}`;
+          // a whole value that may be held elsewhere (`@x = v`), or an element written in that may be (`[...@x, t]`) —
+          // on a scalar tape too: impl#1 does not check that `t` is a primitive (r5, scalarLie above)
+          if (!e.fresh) {
+            if (e.grant === "replace" || e.grant === "append" || e.grant === "prepend") shareable ??= `${e.why}${at}${scalar && e.grant !== "replace" ? ` (a \`${elem}\` tape — but impl#1 does not check a tape's element type: the value written in may be an object)` : ""}`;
+            // a write that puts a value in (not `pop` / `shift` / `filter` / `reverse`, which keep the tape's own elements)
+            if (scalar && (e.grant === "replace" || e.grant === "append" || e.grant === "prepend" || (e.grant === "write" && !e.keeps))) scalarLie ??= `${e.why}${at}`;
+          }
           continue;
         }
         return no(`an unclassified use${at}`);
@@ -8866,10 +9188,13 @@ function fixS66Unguarded(source, opts = {}) {
         return no(`impl#1's write events read a write of \`@${name}\` (${tapeWhere(fi, unmatched.span?.start ?? 0)}) that this rule's reading of the tree does not classify`);
       }
     }
-    if (shareable || (escape && !scalar)) {
+    const scalarElems = scalar && !scalarLie;
+    if (compare && !scalarElems) return no(`${compare} — and a value written in may not be a ${elem} (impl#1 does not check a tape's element type: ${scalarLie})`);
+    if (shareable || (escape && !scalarElems)) {
       const ip = inPlaceSite();
       if (ip) {
-        const what = shareable ? `a written value that may also be held elsewhere — ${shareable}` : `an element of the \`${isMap ? t : elem}\` ${isMap ? "map" : "tape"} leaves it — ${escape}`;
+        const lie = !shareable && scalar ? ` (a \`${elem}\` tape — but a value written in may not be one: impl#1 does not check a tape's element type, ${scalarLie})` : "";
+        const what = shareable ? `a written value that may also be held elsewhere — ${shareable}` : `an element of the \`${isMap ? t : elem}\` ${isMap ? "map" : "tape"} leaves it — ${escape}${lie}`;
         return no(`${what}; and the project may mutate a value in place (${tapeWhere(ip.fi, ip.at)}), which under §66 value semantics would no longer reach the cell`);
       }
     }
