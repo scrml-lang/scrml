@@ -567,8 +567,9 @@ describe("r3 LOW-1 — a generator refused fail-closed never ends past its head'
     one("function* g(a: int; b) -> int { yield 1; }");
     one("function* g(\n  a: int,\n  b: int\n) -> int");
   });
-  test("B04 / B05: a group crossing lines from the head's line that holds the next declaration is cut at that line — even one the reader took", () => {
-    headOnly("function* g() -> int x = {\n" + OKE + "\n}", "function* g() -> int x = {");
+  test("B05: a `(` / `[` group crossing lines from the head's line that holds the next declaration is cut at that line — even one the reader took", () => {
+    // (B04, the same inside a `{` the author opened, is refused whole since r4 — pa-ruled
+    // S490-gen-refusal-extent-own-braces, pinned in the r4 MED-1 describe below)
     headOnly("function* g() -> int[\n" + OKE + "\n]", "function* g() -> int[");
     // r4 (#2423 r3 review MED-1): B03's group closes, holding no declaration — the balanced statement is the
     // author's own and is refused whole (r3 cut it at `Foo(` and read `x) bar` as code); and a `{` on the head's
@@ -703,13 +704,22 @@ describe("r4 MED-1 — a generator refused fail-closed covers its BALANCED state
     const src = R("function* g() -> int x; const bad2: int = \"t\";");
     expect(shown(src).sort()).toEqual([UNS + "@function* g() -> int x", "E-TYPE-031@\"t\"", Q, T031].sort());
   });
-  test("the balanced extent is NOT taken: a group left open, the next declaration inside it (r3's cut stands)", () => {
+  test("the balanced extent is NOT taken: a group left open, a declaration line inside a `(` / `[` (r3's cut stands)", () => {
     const first = (src) => { const e = errs(src)[0]; return src.slice(e.span.start, e.span.end); };
     expect(first(R("function* g() -> (int"))).toBe("function* g() -> (int");                         // F1
-    expect(first(R("function* g() -> int x = {\n" + OKE + "\n}"))).toBe("function* g() -> int x = {");   // B04
     expect(first(R("function* g() -> int[\n" + OKE + "\n]"))).toBe("function* g() -> int[");            // B05
-    // a declaration beginning a line inside an otherwise balanced body: the body is not proven the author's
-    expect(first(R("function* g() -> Iterator<int> {\n  type T = int\n  yield 1;\n}"))).toBe("function* g() -> Iterator<int> {");
+    expect(first(R("function* g() -> Foo(\n" + OKE + "\n)"))).toBe("function* g() -> Foo(");            // a `(` alike
+  });
+  test("pa-ruled S490-gen-refusal-extent-own-braces: a declaration line INSIDE a `{ … }` the author opened is the author's construct", () => {
+    // D1: a nested generator / function in the body of a generator whose head the reader does not take — the body is
+    // refused whole and every later error in the enclosing block is reported (r4 before the ruling cut it at the head's
+    // line, and the body's `}` closed the enclosing block)
+    whole("function* g() -> Iterator<int> {\n  function* h() { yield 1; }\n  yield 2;\n}");
+    whole("function* g() -> Iterator<int> {\n  function helper() -> int { return 1; }\n  type T = int\n  yield helper();\n}");
+    // B04: the declarations inside the author's own `{` after `x =` are refused with it (r2's behaviour); nothing
+    // outside the braces is hidden — the next declaration's error and the markup's are reported
+    const b04 = P(`\${\nfunction* g() -> int x = {\n${OKE}\n}\nfunction okF() -> int { const bad: int = "s"; return 1; }\n}\n<p>\${undeclaredQ}</p>`);
+    expect(shown(b04).sort()).toEqual([UNS + "@function* g() -> int x = {\n" + OKE + "\n}", T031, Q].sort());
   });
 });
 

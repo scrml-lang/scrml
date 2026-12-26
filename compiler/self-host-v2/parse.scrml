@@ -12315,8 +12315,10 @@ ${
     // refusal covers the declaration's BALANCED statement extent (genStmtExtent: refusedEnd's statement form, every
     // group closed by its own kind) when that extent closes before the enclosing block's `}` and no line inside it
     // begins an ITEM declaration (itemStartAt: `function`, `type`, `export`, `import`, … — not a statement keyword:
-    // a generator's body holds statements; not a record field named like one, `function: int`). Only otherwise
-    // — a group left open (F1 `-> (int`⏎`function okE …`), the next declaration inside the author's `{` (B04), a
+    // a generator's body holds statements; not a record field named like one, `function: int`) outside a `{ … }`
+    // the author opened (pa-ruled S490-gen-refusal-extent-own-braces: a declaration inside the author's own braces
+    // is the author's construct — a body's nested `function`, or B04's `x = {`⏎`function okE …`⏎`}`). Only
+    // otherwise — a group left open (F1 `-> (int`⏎`function okE …`), a declaration line inside a `(` / `[` (B05), a
     // stray or mixed-kind closer — is it cut at the head's line as r3 did (stmtOnLine / headLineEnd). A parameter
     // list paramListClose CLOSES is proven head text: the refusal runs at least through its `)` (a lambda default
     // the head reader does not take). (r3 review LOW-2) no cut ends inside a template or a multi-line token: each
@@ -12442,6 +12444,7 @@ ${
     // block of them stays linear). A template is one unit (unitEnd).
     fn genStmtExtent(tp: TP, from: int) -> int {
         let open: string[] = [];
+        let typed: boolean[] = [];                                // per open group: a `{` in a TYPE position
         let lastLine: int = -1;
         let j: int = from;
         for (; j < tp.toks.length; ) {
@@ -12452,12 +12455,21 @@ ${
             }
             if (open.length == 0 && lastLine >= 0 && x.line > lastLine) return j;
             if (j > from) {
-                if (genFnAhead(tpAtTok(tp, j))) return -1;
-                if (x.line > tokEndLine(tp.toks[j - 1]) && itemStartAt(tpAtTok(tp, j))) return -1;
+                // pa-ruled S490-gen-refusal-extent-own-braces: a declaration (or a nested generator's head) beginning
+                // a line INSIDE a `{ … }` the author opened is the author's construct — a body's own nested
+                // declaration, or B04's `x = {`⏎`function okE …`⏎`}`, whose errors stay inside the author's braces.
+                // Inside a `(` / `[` group (F1, B05) or a record TYPE's `{` (`-> {a: int`⏎`function okE …`: a record
+                // holds fields, never a declaration) it is the next declaration; a `{` left unclosed rejects the
+                // extent at its end. Outside the author's braces a later generator's head ends the scan (its own
+                // scan reads it: a block of them stays linear).
+                const inBrace: boolean = open.length > 0 && open[open.length - 1] == "{" && !typed[typed.length - 1];
+                if (!inBrace && genFnAhead(tpAtTok(tp, j))) return -1;
+                if (!inBrace && x.line > tokEndLine(tp.toks[j - 1]) && itemStartAt(tpAtTok(tp, j))) return -1;
             }
             const k: int = unitEnd(tp, j);
             if (x.cls == TC.Punct && (tk(x, "{") || tk(x, "(") || tk(x, "["))) {
                 open = open.concat([x.text]);
+                typed = typed.concat([tk(x, "{") && j > from && typeBraceAt(tp, j)]);
             } else if (x.cls == TC.Punct && (tk(x, "}") || tk(x, ")") || tk(x, "]"))) {
                 const at: int = open.lastIndexOf(openerOf(x.text));
                 if (at < 0) {
@@ -12467,6 +12479,7 @@ ${
                 }
                 if (at != open.length - 1) return -1;
                 open = open.slice(0, at);
+                typed = typed.slice(0, at);
             } else if (open.length == 0 && x.cls == TC.Punct && tk(x, ";")) {
                 return j;
             }
@@ -12474,6 +12487,16 @@ ${
             j = k + 1;
         }
         return -1;
+    }
+
+    // The `{` at toks[j] opens a record TYPE: it stands where a type is read — after a `:` (a parameter's or a
+    // field's type) or a `->` (a return type).
+    fn typeBraceAt(tp: TP, j: int) -> boolean {
+        const p: PTok = tp.toks[j - 1];
+        if (p.cls == TC.Punct && tk(p, ":")) return true;
+        if (j < 2) return false;
+        const q: PTok = tp.toks[j - 2];
+        return p.cls == TC.Punct && tk(p, ">") && q.cls == TC.Punct && tk(q, "-") && touching(q, p);
     }
 
     // An ITEM declaration begins here — `function` / `fn name` / `server function` / a generator's head, `type`,
