@@ -542,8 +542,14 @@ ${
     // `AsIs` (s490 r1, pa-ruled:S490-asis-typed-sink-refused): a value the author SIGNED as `asIs`
     // (§14.7) — a read of a local written `: asIs`, and whatever carries it on: an untyped alias
     // (`const b = a`), a join one of whose branches is it, an untyped function's inferred return, a
-    // `??` over it. Every consumer that does not take a value into a declared type reads it as
-    // Unknown. Where the value would take a declared type — a typed parameter, a return, an annotated
+    // `??` over it. s490 r2 (close the class): it is STICKY — any value derived from it is it: a member
+    // or element of it (derivedAsIs), a built-in / host / method call with it as receiver or argument,
+    // or through a local holding it (typeCall, asIsArgOrRecv — so a `.map` / `.filter` over it, or with
+    // a callback giving it), a callback whose value is it (typeLambda / typeBlockLambda), the row of
+    // `<each in=…>` over it (typeEach), a function one of whose returns is it (inferReturn); and it is
+    // never the same type as another (sameVT), so the fixed point never settles it as Unknown
+    // (typeProgram, unknownWhereChanged). Every consumer that does not take a value into a declared type
+    // reads it as Unknown. Where the value would take a declared type — a typed parameter, a return, an annotated
     // local, a field, a tape element, a cell, an operand of an arithmetic / relational / `+` / unary
     // operator, a `!` / `&&` / `||` operand outside a condition, an index, a spread — it is refused
     // by name (asIsSink): §14.7's resolution obligation (E-TYPE-030) is unbuilt, so the bootstrap
@@ -2204,6 +2210,15 @@ ${
                         for (const e of tableEntries(exps, target, n.orig, n.name)) {
                             if ((e.kind == NameKind.KType && reservedTypeName(n.name)) || (e.kind == NameKind.KDecl && reservedTypeWord(n.name))) {
                                 st = addDiag(st, f.path, n.span, "E-NAME-COLLIDES-RESERVED", "`import { " + n.orig + importAsShown(n) + " }` binds `" + n.name + "` in this file — " + reservedTypeWhy(n.name) + ", a reserved name (§4.15): an imported type or declaration is a type in scope, so " + reservedTypeEffect(n.name) + " here. Import it under another name (`import { " + n.orig + " as " + n.orig + "T }`)");
+                                break;
+                            }
+                            // s490 r2 (review LOW-2) — an import that binds a TYPE or a user DECLARATION under the local
+                            // name `asIs` (`import { T as asIs }`, or a type exported as `asIs`) puts a type of that name in
+                            // this file's scope, as `type asIs` / `<asIs …>` would (O1, asIsNamedWhy): refused at the
+                            // import, by name (INTERIM, g-boot-asis-type-unbuilt-s490). A function or constant so bound is
+                            // no type: not covered.
+                            if ((e.kind == NameKind.KType || e.kind == NameKind.KDecl) && n.name == "asIs") {
+                                st = addDiag(st, f.path, n.span, "E-BOOTSTRAP-UNSUPPORTED", asIsNamedWhy("`import { " + n.orig + importAsShown(n) + " }`, which binds `asIs` in this file,") + " Import it under another name (`import { " + n.orig + " as " + n.orig + "T }`)");
                                 break;
                             }
                         }
@@ -50571,9 +50586,8 @@ ${
         const isFilter: boolean = o == SeqFn.Filter || o == SeqFn.SortBy;
         const obj: AExpr | not = memberObj(callee);
         if (obj is not) return VType.Unknown;
-        // s490 r2 (HIGH-2) — a tape derived from an `asIs` receiver is `asIs` (its elements are the
-        // receiver's, unresolved); see also typeCall's builtin branch (asIsArgOrRecv)
-        if (exprType0(ts, obj.nid) == VType.AsIs) return VType.AsIs;
+        // (s490 r2: an `asIs` receiver, or a callback whose value is `asIs`, never reaches here — typeCall's
+        // builtin branch makes the call `asIs` first, asIsArgOrRecv)
         const rt: Type | not = knownOf(exprType0(ts, obj.nid));
         if (rt is not) return VType.Unknown;
         // s475 r1 (#1812 review F4): a map is a NEW tape of its body's type, the receiver's length
@@ -50581,10 +50595,6 @@ ${
         if (o == SeqFn.Map) {
             if (args.length != 1) return VType.Unknown;
             if (!isLambda(args[0])) return VType.Unknown;
-            // s490 r2 (HIGH-2) — a map whose callback gives an `asIs` value is a tape of `asIs` elements:
-            // the whole value is `asIs` (lambdaValuesVT joins its values; a join with `asIs` is `asIs`), so a
-            // declared-type sink refuses it, as a tape literal holding one (typeArray)
-            if (lambdaValuesVT(ts, args[0]) == VType.AsIs) return VType.AsIs;
             const mt: Type | not = mappedType(rt, lambdaValueType(ts, args[0]));   // s478: a block body's returns
             if (mt is not) return VType.Unknown;
             return known(mt);
@@ -52435,7 +52445,7 @@ ${
         // value fact (VToEnum / VAt / VMethod or a SortBy comparator) and the identity otherwise
         if (s is not) {
             // s490 r2 (HIGH-2, close the class) — a built-in, host or method call whose receiver or argument is
-            // `asIs`, or a call through a local holding an `asIs` value, gives an `asIs` value: what it computes
+            // `asIs` (a `.map` / `.filter` over it, or with a callback giving it) gives an `asIs` value: what it computes
             // from an unresolved value is unresolved (pa-ruled:S490-asis-typed-sink-refused — any type derived
             // from an `asIs` input is `asIs`, so the sink it reaches refuses it). The argument checks still run.
             const bts: TypeState = methodArgCheck(env, e, args, atArgCheck(env, e, args, toEnumArgCheck(env, e, args, ts)));
@@ -52465,10 +52475,9 @@ ${
         return rvt(VType.Unknown, ts);
     }
 
-    // s490 r2 — is the callee itself (a local holding an `asIs` value), its receiver (`x.m(…)`) or one of
-    // its arguments typed `asIs`?
+    // s490 r2 — is the receiver (`x.m(…)`) or one of the arguments typed `asIs`? (A call THROUGH a local
+    // holding an `asIs` value never gets here: the binder refuses calling a value with no function type.)
     fn asIsArgOrRecv(ts: TypeState, callee: AExpr, args: AExpr[]) -> boolean {
-        if (exprType0(ts, callee.nid) == VType.AsIs) return true;
         const obj: AExpr | not = memberObj(callee);
         if (obj is given) {
             if (exprType0(ts, obj.nid) == VType.AsIs) return true;
@@ -71258,6 +71267,10 @@ ${
 
     fn reservedReexport(st0: AS, file: string, exps: ExpTable[], target: string, from: string, n: AImportName) -> AS {
         for (const e of tableEntries(exps, target, n.orig, n.name)) {
+            // s490 r2 (LOW-2) — a type or declaration re-exported as `asIs`: refused, as its import is
+            if ((e.kind == NameKind.KType || e.kind == NameKind.KDecl) && n.name == "asIs") {
+                return addDiag(st0, file, n.span, "E-BOOTSTRAP-UNSUPPORTED", asIsNamedWhy("`export { " + n.orig + importAsShown(n) + " } from \"" + from + "\"`, which exports `asIs` to every importer,") + " Re-export it under another name");
+            }
             if ((e.kind == NameKind.KType && reservedTypeName(n.name)) || (e.kind == NameKind.KDecl && reservedTypeWord(n.name))) {
                 return addDiag(st0, file, n.span, "E-NAME-COLLIDES-RESERVED", "`export { " + n.orig + importAsShown(n) + " } from \"" + from + "\"` exports `" + n.name + "` from this file — " + reservedTypeWhy(n.name) + ", a reserved name (§4.15): a re-exported type or declaration is a type in scope in every file that imports it, so " + reservedTypeEffect(n.name) + " there. Re-export it under another name (`export { " + n.orig + " as " + n.orig + "T } from \"" + from + "\"`)");
             }
