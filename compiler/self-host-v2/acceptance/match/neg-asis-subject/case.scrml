@@ -1,0 +1,13 @@
+// §18.8.2 / §7.5.2: a match over an `asIs`-typed value is E-TYPE-025.
+<program>
+    function label() -> string {
+        const x: asIs = "a";
+        match x {
+            "a" :> { return "a"; },
+            else :> { return "b"; }
+        }
+    }
+    <main>
+        <p>${label()}</p>
+    </main>
+</program>
