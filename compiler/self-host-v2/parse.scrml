@@ -12329,10 +12329,10 @@ ${
     // s490-parse-hygiene-r5 (#2423 r4 review MED-1 / MED-2, PA direction) — the ruling's exemption is the BODY's, not the
     // innermost group's: the scan is in the head until the author opens a `{` (a record type's `{` is head text), and
     // from there to that `{`'s `}` nothing cuts — an arm's `-> {`, a labeled block's `: {`, a `(` / `[` holding a
-    // line-start function expression are all the body's (genStmtExtent `body`). A later generator's head on the head's
-    // line ends the line cut (headLineEnd) BEFORE it: that generator's own scan refuses it (r4's cut ran to the line's
-    // end and took the later head's own `{` — `-> int x function* h() … {`⏎…⏎`}`: h's body was read as code and its `}`
-    // closed the enclosing block).
+    // line-start function expression are all the body's (genStmtExtent `body`). A later generator's head in the head
+    // ends the balanced extent (no group open) or the line cut (headLineEnd) BEFORE it: that generator's own scan
+    // refuses it (r4 rejected the extent there and its line cut ran to the line's end, taking the later head's own `{`
+    // — `-> int x function* h() … {`⏎…⏎`}`: h's body was read as code and its `}` closed the enclosing block).
     type GenEnd:struct = { r: RefusedEnd, note: string }
 
     fn refuseGenFn(tp: TP, start: int) -> TP {
@@ -12474,9 +12474,15 @@ ${
                 // pa-ruled S490-gen-refusal-extent-own-braces: in the HEAD (no author `{` open) a declaration beginning a
                 // line, inside a `(` / `[` group (F1, B05) or a record TYPE's `{` (`-> {a: int`⏎`function okE …`: a
                 // record holds fields, never a declaration) or none, is the next declaration; a group left unclosed
-                // rejects the extent at its end. A later generator's head rejects the extent (its own scan reads it),
-                // and the line cut (headLineEnd) ends before it.
-                if (genFnAhead(tpAtTok(tp, j))) return -1;
+                // rejects the extent at its end. A later generator's head ends the scan (its own scan reads it): with
+                // no group open the extent ends BEFORE it — on a line after a group that closed too (`x = {`⏎`a: 1`⏎`}
+                // function* h() …`: r4 rejected the extent and cut at the head's line, leaving the `}` to close the
+                // enclosing block); inside a group left open the extent is rejected (the line cut, headLineEnd, ends
+                // before it).
+                if (genFnAhead(tpAtTok(tp, j))) {
+                    if (open.length == 0) return j;
+                    return -1;
+                }
                 if (x.line > tokEndLine(tp.toks[j - 1]) && itemStartAt(tpAtTok(tp, j))) return -1;
             }
             const k: int = unitEnd(tp, j);
