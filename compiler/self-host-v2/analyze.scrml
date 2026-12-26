@@ -539,7 +539,17 @@ ${
     // swallowed the join, so a provably wrong branch landed unchecked. A typed
     // position checks every PROVEN member (checkPartial); every other consumer
     // reads it as Unknown (provable-or-silent for the unproven branch).
-    export type VType:enum = { Known(t: Type), Absent, Unknown, OneOf(ts: Type[]), Partial(ts: Type[]) }
+    // `AsIs` (s490 r1, pa-ruled:S490-asis-typed-sink-refused): a value the author SIGNED as `asIs`
+    // (§14.7) — a read of a local written `: asIs`, and whatever carries it on: an untyped alias
+    // (`const b = a`), a join one of whose branches is it, an untyped function's inferred return, a
+    // `??` over it. Every consumer that does not take a value into a declared type reads it as
+    // Unknown. Where the value would take a declared type — a typed parameter, a return, an annotated
+    // local, a field, a tape element, a cell, an operand of an arithmetic / relational / `+` / unary
+    // operator, a `!` / `&&` / `||` operand outside a condition, an index, a spread — it is refused
+    // by name (asIsSink): §14.7's resolution obligation (E-TYPE-030) is unbuilt, so the bootstrap
+    // cannot show the value was resolved (INTERIM, g-boot-asis-type-unbuilt-s490). A join with it is
+    // it (fail closed: asIs-ness is never lost by joining).
+    export type VType:enum = { Known(t: Type), Absent, Unknown, OneOf(ts: Type[]), Partial(ts: Type[]), AsIs }
     export type ExprType:struct = { nid: int, vt: VType }
     // `presence`: the condition nodes (`if`, `if=`, a ternary test) whose
     // value is a `T | not` — a PRESENCE TEST (RULED S440, truthiness Q1: "a
@@ -2728,8 +2738,10 @@ ${
 
     // s490 (s490-analyze-asis) — is the written type `at` the built-in `asIs` (§14.7), bare? As
     // resolveTypeName reads a name: a user type or declaration of the name in scope wins over the
-    // built-in (both are refused where they are declared — the name is reserved — but the order is
-    // resolveTypeName's, so a reader here never disagrees with it).
+    // built-in, so a reader here never disagrees with it. s490 r1 (review O1): a `type asIs` or a
+    // declaration named `asIs` is refused where it is written (asIsNamedWhy — §14.7 makes `asIs` a
+    // keyword), so a program that reaches this order compiles nothing; an imported type bound to the
+    // name (`import { T as asIs }`) is not refused yet and still wins here (g-boot-asis-type-unbuilt-s490).
     fn isAsIsAnnot(te: TypeEnv, at: AType) -> boolean {
         const k: ATypeK = at.k;
         const n: string = match k {
@@ -3321,6 +3333,9 @@ ${
         } else if (reservedTypeWord(d.name)) {
             // s489 (ruling:user-voice-scrml.md-S489-reserve-struct / -reserve-int / -reserve-number-string-bool)
             st = addDiag(st, file, d.span, "E-NAME-COLLIDES-RESERVED", "a declaration named `" + d.name + "` takes a reserved name — " + reservedTypeWhy(d.name) + " (§4.15, compared lowercase per §24.4: a user declaration, a cell or a component may not be named `struct`, `int`, `number`, `string`, `bool` or `Promise`): a declaration is a type in scope, so " + reservedTypeEffect(d.name) + " in a type position. Rename the declaration");
+        } else if (d.name == "asIs") {
+            // s490 r1 (review O1) — fail closed: a declaration is a type in scope (declTypeNamed)
+            st = addDiag(st, file, d.span, "E-BOOTSTRAP-UNSUPPORTED", asIsNamedWhy("a declaration named `asIs`") + " Rename the declaration");
         } else if (reservedElementName(d.name)) {
             st = addDiag(st, file, d.span, "E-NAME-COLLIDES-RESERVED", "`<" + d.name + ">` is a reserved scrml structural-element name (§4.15, §24.4: a user declaration named `engine`, `match`, `each`, `errors`, `render`, `page`, `onMount`, `md`, `schema`, `db`, … is E-NAME-COLLIDES-RESERVED) — a use `<" + d.name + ">` names the structural element, not this declaration. Rename the declaration");
         }
@@ -3395,6 +3410,15 @@ ${
     // pa-ruled:S489-reserve-type-case-as-written).
     fn reservedTypeName(name: string) -> boolean {
         return name == "struct" || name == "int" || name == "number" || name == "string" || name == "bool" || name == "Promise";
+    }
+
+    // s490 r1 (review O1) — §14.7: "`asIs` is a keyword meaning 'accept any type, but resolve before scope exit
+    // or return.'" A user type or declaration of that name would be a type in scope, and a type in scope wins in
+    // a type position (resolveTypeName, isAsIsAnnot), so `x: asIs` would stop meaning the keyword wherever it is
+    // in scope. §4.15 does not list the name (no ruling reserves it; E-NAME-COLLIDES-RESERVED is §4.15's code),
+    // so the bootstrap refuses it by name, fail closed (INTERIM, g-boot-asis-type-unbuilt-s490).
+    fn asIsNamedWhy(what: string) -> string {
+        return what + " takes the name of the keyword `asIs` (§14.7) — a user type or declaration of that name would be a type in scope, and a type in scope wins in a type position, so `x: asIs` would stop meaning the keyword wherever it is in scope; the bootstrap refuses it (INTERIM, g-boot-asis-type-unbuilt-s490).";
     }
 
     fn reservedTypeWhy(name: string) -> string {
@@ -15147,7 +15171,8 @@ ${
             .OneOf(ts: xs) :> xs,
             .Partial(ts: xs) :> [],
             .Absent :> [],
-            .Unknown :> []
+            .Unknown :> [],
+            .AsIs :> []
         };
         if (ms.length == 0) return false;
         for (const m of ms) {
@@ -18054,7 +18079,7 @@ ${
     fn asIsMethodCall(env: Env, e: AExpr, m: MethodCall, l: LocalB, args: AExpr[], st0: AS) -> RX {
         const call: string = "`" + l.name + "." + m.method + "(…)`";
         if (hostMutatingMethod(m.method)) return diagX(env, e, "E-WRITE-NOT-GRANTED", asIsMutationMsg(l.name, call), resolveExprs(env, args, not, st0));
-        return diagX(env, e, "E-BOOTSTRAP-UNSUPPORTED", call + " on `" + l.name + "`, whose type is `asIs` — a method of an `asIs` value is a host call (§66.12.6 rule 2), which the bootstrap does not build; narrow it first (bind it to a local of a declared type, `const t: string = " + l.name + ";`)", resolveExprs(env, args, not, st0));
+        return diagX(env, e, "E-BOOTSTRAP-UNSUPPORTED", call + " on `" + l.name + "`, whose type is `asIs` — a method of an `asIs` value is a host call (§66.12.6 rule 2), which the bootstrap does not build. " + asIsUnresolvedHint(), resolveExprs(env, args, not, st0));
     }
 
     fn resolveMethod(env: Env, e: AExpr, m: MethodCall, args: AExpr[], st0: AS) -> RX {
@@ -18072,11 +18097,8 @@ ${
             // s478 r1 (review LOW-2): a receiver holding a parse error (a refused `given` arm's
             // match, …) is blamed on that report — "a refused head is the site's one diagnostic"
             if (hasErrIn(envParseErrs(env), m.obj.span)) return plain(not, st);
-            // s490 — an `asIs` local (§14.7): §66.12.6 rule 2 (asIsMethodCall)
-            const sl: LocalB | not = lookupLocal(env, exprName(m.obj));
-            if (sl is given) {
-                if (signedSym(st, sl.s)) return asIsMethodCall(env, e, m, sl, args, st);
-            }
+            // (s490 r1, review O2: a method of an `asIs` local never reaches here — resolveCall, this function's
+            // one caller, answers it first, asIsMethodCall)
             return refuseMethod(env, e, "E-BOOTSTRAP-UNSUPPORTED", call + " on a value whose type the compiler cannot resolve — a built-in method needs a receiver of a known type (a `string` or a tape); give it one (`: string`, `: T[…]`)", args, st);
         }
         const fix: string = tapeJsFix(m.method);
@@ -19245,7 +19267,7 @@ ${
         let structural: boolean = isStructural(env, et);
         if ((op == BinOp.Eq || op == BinOp.Ne) && (signedRead(env, l, st) || signedRead(env, r, st))) {
             structural = false;
-            st = addDiag(st, env.file, e.span, "W-EQ-001", "`" + binOpText(op) + "` on an `asIs` value compares with JavaScript's `===` (§45.2): the compiler cannot check that the two sides are of one type, nor compare them structurally. Narrow the value to a declared type first for a checked comparison");
+            st = addDiag(st, env.file, e.span, "W-EQ-001", "`" + binOpText(op) + "` on an `asIs` value compares with JavaScript's `===` (§45.2): the compiler cannot check that the two sides are of one type, nor compare them structurally. For a checked comparison, " + asIsUnresolvedHintLower());
         }
         return match op {
             .Eq :> plain(Type.Bool, addValue(st, e.nid, ValueFact.VOp(eqOp(structural, true)))),
@@ -25250,7 +25272,7 @@ ${
         // field write is a write to a part whose type is not known (below)
         if (signedSym(st, l.s) && ps.length > 0) {
             if (ps[0].index is given || (ps.length == 1 && ps[0].field == "length")) return partRefused(env, value, e.span, "E-WRITE-NOT-GRANTED", asIsMutationMsg(l.name, "`" + label + " = …`"), st);
-            return partRefused(env, value, target.span, "E-BOOTSTRAP-UNSUPPORTED", "`" + label + " = …` writes a part of `" + l.name + "`, whose type is `asIs` — a part write needs the part's type, which an `asIs` value does not carry; narrow it first (bind it to a local of a declared type)", st);
+            return partRefused(env, value, target.span, "E-BOOTSTRAP-UNSUPPORTED", "`" + label + " = …` writes a part of `" + l.name + "`, whose type is `asIs` — a part write needs the part's type, which an `asIs` value does not carry. " + asIsUnresolvedHint(), st);
         }
         // a position of the local's OWN tape, its type inferred: whatever that type
         // is, inference gives it no grant (§66.12.6 rule 1) — refused as ungranted
@@ -33545,12 +33567,12 @@ ${
         for (const k of env.narrowed) {
             if (k.indexOf(gateMark("")) == 0 && keep.indexOf(k.substring(gateMark("").length)) >= 0 && keep.indexOf(k) < 0) keep = keep.concat([k]);
         }
-        return { t: env.t, file: env.file, errs: env.errs, locals: env.locals, settled: env.settled, narrowed: keep, fnw: env.fnw, rows: env.rows, fret: env.fret, blame: env.blame };
+        return { t: env.t, file: env.file, errs: env.errs, locals: env.locals, settled: env.settled, narrowed: keep, fnw: env.fnw, rows: env.rows, fret: env.fret, blame: env.blame, cond: env.cond };
     }
 
     fn typeLoopCond(env0: TEnv, c: AExpr, body: ABlock, ts0: TypeState) -> TypeState {
         const env: TEnv = tKeptUnnarrow(env0, c);      // s474 (§50, D10)
-        const rc: RVT = typeExpr(env, c, quietCond(env, c, ts0));
+        const rc: RVT = typeExpr(tCond(env, true), c, quietCond(env, c, ts0));
         const ts: TypeState = checkCond(env, c, rc.vt, "a `for` condition", rc.ts);
         const n: Narrowing = condNarrowing(env, c);
         return typeBlock(tCallUnnarrow(tNarrow(env, n.yes), c), body, ts);
@@ -33563,7 +33585,7 @@ ${
         let ts: TypeState = ri.ts;
         let benv: TEnv = env;
         if (cond is given) {
-            const rc: RVT = typeExpr(env, cond, quietCond(env, cond, ts));
+            const rc: RVT = typeExpr(tCond(env, true), cond, quietCond(env, cond, ts));
             ts = checkCond(env, cond, rc.vt, "a `for` condition", rc.ts);
             benv = tCallUnnarrow(tNarrow(env, condNarrowing(env, cond).yes), cond);
         }
@@ -33585,7 +33607,7 @@ ${
         for (const k of afterInit.narrowed) {
             if (k.indexOf("#") != 0 && entry.narrowed.indexOf(k) >= 0 && keep.indexOf(k) < 0) keep = keep.concat([k]);
         }
-        return { t: d.t, file: d.file, errs: d.errs, locals: d.locals, settled: d.settled, narrowed: keep, fnw: d.fnw, rows: d.rows, fret: d.fret, blame: d.blame };
+        return { t: d.t, file: d.file, errs: d.errs, locals: d.locals, settled: d.settled, narrowed: keep, fnw: d.fnw, rows: d.rows, fret: d.fret, blame: d.blame, cond: d.cond };
     }
 
     fn typeIter(env: TEnv, b: ABind, src: AIterSrc, key: AExpr | not, body: ABlock, ts0: TypeState) -> TypeState {
@@ -33596,7 +33618,11 @@ ${
         // the binder's type is the element's — and an assignment to a `let`
         // binder joins with it (contribute), never replaces it
         ts = contribute(ts, sym, r.vt);
-        const benv: TEnv = tWithLocal(env, sym, r.vt);
+        let benv: TEnv = tWithLocal(env, sym, r.vt);
+        // s490 r1 (review LOW-2) — an iterable already refused (an undeclared cell, a value that is not
+        // provably a tape or a string): a `match` / `is` over the binder is blamed on that report — no
+        // follow-on E-TYPE-025 / E-TYPE-062 (Blame.subj; the condition rule is unchanged)
+        if (iterSrcBlamed(env, src, ts)) benv = tWithSubjBlamed(benv, sym);
         if (key is given) ts = typeLoopKey(benv, key, ts);
         return typeBlock(benv, body, ts);
     }
@@ -33639,7 +33665,8 @@ ${
             .Partial(ts: xs) :> [],
             .Known(t: x) :> [x],
             .Absent :> [],
-            .Unknown :> []
+            .Unknown :> [],
+            .AsIs :> []
         };
         let out: string[] = [];
         for (const t of ts) { out = out.concat([typeName(t)]); }
@@ -33652,7 +33679,16 @@ ${
             .Partial(ts: x) :> false,
             .Known(t: x) :> false,
             .Absent :> false,
-            .Unknown :> false
+            .Unknown :> false,
+            .AsIs :> false
+        };
+    }
+
+    // s490 r1 — does an Error already lie within the iterable `for (x of e)` reads (condBlamed)?
+    fn iterSrcBlamed(env: TEnv, src: AIterSrc, ts: TypeState) -> boolean {
+        return match src {
+            .IterOf(e: x) :> condBlamed(env, x, ts),
+            .IterRange(lo: lo, hi: hi) :> false
         };
     }
 
@@ -46409,6 +46445,8 @@ ${
             for (const td of typeItems(f.items)) {
                 if (reservedTypeName(td.name)) {
                     out = out.concat([mkDiag(f.path, td.span, "E-NAME-COLLIDES-RESERVED", "`type " + td.name + "` — " + reservedTypeWhy(td.name) + ", a reserved name a `type` may not take (§4.15): a user type in scope wins in a type position, so " + reservedTypeEffect(td.name) + " wherever it is in scope. Rename the type")]);
+                } else if (td.name == "asIs") {
+                    out = out.concat([mkDiag(f.path, td.span, "E-BOOTSTRAP-UNSUPPORTED", asIsNamedWhy("`type asIs`") + " Rename the type")]);
                 }
             }
         }
@@ -46961,8 +46999,13 @@ ${
     // through its calls) — a call drops the narrowing of what its callee writes.
     // `blame`: what has already been reported (see Blame) — read only by the
     // condition rule (checkCond), never by another check.
+    // `cond` (s490 r1): the expression being typed IS a condition's value, or an operand in its
+    // `!` / `&&` / `||` chain, or an arm of a ternary that is one (§42.4 statement 10's walk,
+    // condOperands) — there an `asIs` operand of `!` / `&&` / `||` is the condition rule's
+    // (E-COND-NOT-BOOLEAN), not an operand sink (asIsBoolOperand). Set where a condition is typed
+    // (tCond); cleared at every other node (typeExprK), so `f(!v)` inside a condition is a value.
     type TEnv:struct = { t: Tables, file: string, errs: ASpan[], locals: LocalT[], settled: LocalT[], narrowed: string[],
-                         fnw: FnWIx, rows: Alias[], fret: Type | not, blame: Blame }
+                         fnw: FnWIx, rows: Alias[], fret: Type | not, blame: Blame, cond: boolean }
     // s460 — §42.4 statement 6 ("no second report"): a CONDITION whose type is
     // unresolved BECAUSE of an error already reported is not reported again.
     // `spans`: the Error diagnostics the passes before the typer (binder, scope,
@@ -46970,19 +47013,31 @@ ${
     // WRITTEN type was refused (a parameter annotation that failed to parse or
     // to resolve, E-TYPE-UNKNOWN — Rule C for names, r8); `fns`: the functions
     // (by Sym id) whose written return type was refused.
-    type Blame:struct = { spans: ASpan[], syms: int[], fns: int[] }
+    // `subj` (s490 r1, PR #2450 review LOW-2): the locals whose UNWRITTEN type an error already reported
+    // accounts for — an untyped parameter (E-PARAM-TYPE-REQUIRED, or a parameter form the bootstrap does not
+    // read) and the binder of a refused iterable. Read by the `match` / `is` subject rule only
+    // (subjectBlamed: no follow-on E-TYPE-025 / E-TYPE-062 stacks on that report); the condition rule still
+    // reports them (S460: "the slice refuses the parameter, and the condition is still reported").
+    type Blame:struct = { spans: ASpan[], syms: int[], fns: int[], subj: int[] }
     type RVT:struct = { vt: VType, ts: TypeState }
     type RTEnv:struct = { env: TEnv, ts: TypeState }
 
     fn tWithRefused(env: TEnv, s: Sym) -> TEnv {
-        const b: Blame = { spans: env.blame.spans, syms: env.blame.syms.concat([s.id]), fns: env.blame.fns };
+        const b: Blame = { spans: env.blame.spans, syms: env.blame.syms.concat([s.id]), fns: env.blame.fns, subj: env.blame.subj };
         return { t: env.t, file: env.file, errs: env.errs, locals: env.locals, settled: env.settled,
-                 narrowed: env.narrowed, fnw: env.fnw, rows: env.rows, fret: env.fret, blame: b };
+                 narrowed: env.narrowed, fnw: env.fnw, rows: env.rows, fret: env.fret, blame: b, cond: env.cond };
+    }
+
+    // s490 r1 (review LOW-2) — `s`'s unwritten type is accounted for by an error already reported (Blame.subj).
+    fn tWithSubjBlamed(env: TEnv, s: Sym) -> TEnv {
+        const b: Blame = { spans: env.blame.spans, syms: env.blame.syms, fns: env.blame.fns, subj: env.blame.subj.concat([s.id]) };
+        return { t: env.t, file: env.file, errs: env.errs, locals: env.locals, settled: env.settled,
+                 narrowed: env.narrowed, fnw: env.fnw, rows: env.rows, fret: env.fret, blame: b, cond: env.cond };
     }
 
     fn tWithLocal(env: TEnv, s: Sym, vt: VType) -> TEnv {
         return { t: env.t, file: env.file, errs: env.errs, locals: env.locals.concat([{ id: s.id, vt: vt }]), settled: env.settled,
-                 narrowed: env.narrowed, fnw: env.fnw, rows: env.rows, fret: env.fret, blame: env.blame };
+                 narrowed: env.narrowed, fnw: env.fnw, rows: env.rows, fret: env.fret, blame: env.blame, cond: env.cond };
     }
 
     // ---- NARROWING (for the S440 `T | not` operand rule) ------------------------
@@ -47022,7 +47077,7 @@ ${
         for (const k of env.narrowed) {
             if (k.indexOf("#") == 0 && k.indexOf(".") < 0 && !reboundLocal(env.t, k.substring(1))) keep = keep.concat([k]);
         }
-        return { t: env.t, file: env.file, errs: env.errs, locals: env.locals, settled: env.settled, narrowed: keep, fnw: env.fnw, rows: env.rows, fret: env.fret, blame: env.blame };
+        return { t: env.t, file: env.file, errs: env.errs, locals: env.locals, settled: env.settled, narrowed: keep, fnw: env.fnw, rows: env.rows, fret: env.fret, blame: env.blame, cond: env.cond };
     }
 
     // Is the local with Sym id `id` rebound (`x = …`) anywhere?
@@ -47052,7 +47107,7 @@ ${
         for (const k of keys) {
             if (k != "") out = out.concat([k]);
         }
-        return { t: env.t, file: env.file, errs: env.errs, locals: env.locals, settled: env.settled, narrowed: out, fnw: env.fnw, rows: env.rows, fret: env.fret, blame: env.blame };
+        return { t: env.t, file: env.file, errs: env.errs, locals: env.locals, settled: env.settled, narrowed: out, fnw: env.fnw, rows: env.rows, fret: env.fret, blame: env.blame, cond: env.cond };
     }
 
     // Drop the narrowing of `key` and of every place under it.
@@ -47073,7 +47128,7 @@ ${
         for (const k of env.narrowed) {
             if (!underAny(k, drop)) out = out.concat([k]);
         }
-        return { t: env.t, file: env.file, errs: env.errs, locals: env.locals, settled: env.settled, narrowed: out, fnw: env.fnw, rows: env.rows, fret: env.fret, blame: env.blame };
+        return { t: env.t, file: env.file, errs: env.errs, locals: env.locals, settled: env.settled, narrowed: out, fnw: env.fnw, rows: env.rows, fret: env.fret, blame: env.blame, cond: env.cond };
     }
 
     // Is `k` one of `keys`, or a place under one?
@@ -47086,7 +47141,7 @@ ${
 
     fn tWithRow(env: TEnv, bind: Sym, src: string) -> TEnv {
         return { t: env.t, file: env.file, errs: env.errs, locals: env.locals, settled: env.settled, narrowed: env.narrowed,
-                 fnw: env.fnw, rows: env.rows.concat([{ name: "#" + bind.id, key: src }]), fret: env.fret, blame: env.blame };
+                 fnw: env.fnw, rows: env.rows.concat([{ name: "#" + bind.id, key: src }]), fret: env.fret, blame: env.blame, cond: env.cond };
     }
 
     // A place's key ("" — not a place the typer narrows).
@@ -47711,7 +47766,7 @@ ${
                 keep = keep.concat([k]);
             }
         }
-        return { t: env.t, file: env.file, errs: env.errs, locals: env.locals, settled: env.settled, narrowed: keep, fnw: env.fnw, rows: env.rows, fret: env.fret, blame: env.blame };
+        return { t: env.t, file: env.file, errs: env.errs, locals: env.locals, settled: env.settled, narrowed: keep, fnw: env.fnw, rows: env.rows, fret: env.fret, blame: env.blame, cond: env.cond };
     }
 
     // s462 — drop every CELL narrowing (`@…`), and every `<each>` row binding
@@ -48707,7 +48762,8 @@ ${
             .Partial(ts: xs) :> [],          // s475 r1: not a choice — an unproven branch rides along
             .Known(t: x) :> [],
             .Absent :> [],
-            .Unknown :> []
+            .Unknown :> [],
+            .AsIs :> []
         };
     }
 
@@ -48718,6 +48774,7 @@ ${
             .Absent :> true,
             .Known(t: x) :> maybeInner(x) is given,
             .Unknown :> false,
+            .AsIs :> false,
             .OneOf(ts: xs) :> anyMaybe(xs),
             .Partial(ts: xs) :> anyMaybe(xs)
         };
@@ -48735,6 +48792,7 @@ ${
             .Absent :> true,
             .Known(t: x) :> false,
             .Unknown :> false,
+            .AsIs :> false,
             .OneOf(ts: xs) :> false,
             .Partial(ts: xs) :> false
         };
@@ -48993,6 +49051,7 @@ ${
             .Known(t: x) :> joinKnown(x, b),
             .Absent :> joinAbsent(b),
             .Unknown :> joinUnknown(b),
+            .AsIs :> VType.AsIs,
             .OneOf(ts: xs) :> joinOneOf(xs, b),
             .Partial(ts: xs) :> joinPartial(xs, b)
         };
@@ -49003,6 +49062,7 @@ ${
             .Known(t: y) :> joinTypes(x, y),
             .Absent :> known(optional(x)),
             .Unknown :> VType.Partial([x]),
+            .AsIs :> VType.AsIs,
             .OneOf(ts: ys) :> joinOneOf(ys, known(x)),
             .Partial(ts: ys) :> VType.Partial(addMember(ys, x))
         };
@@ -49013,6 +49073,7 @@ ${
             .Known(t: y) :> known(optional(y)),
             .Absent :> VType.Absent,
             .Unknown :> VType.Unknown,
+            .AsIs :> VType.AsIs,
             .OneOf(ts: ys) :> VType.OneOf(optionalAll(ys)),
             .Partial(ts: ys) :> VType.Partial(optionalAll(ys))
         };
@@ -49023,6 +49084,7 @@ ${
             .Known(t: y) :> oneOfVT(addMember(xs, y)),
             .Absent :> VType.OneOf(optionalAll(xs)),
             .Unknown :> VType.Partial(xs),
+            .AsIs :> VType.AsIs,
             .OneOf(ts: ys) :> oneOfVT(addMembers(xs, ys)),
             .Partial(ts: ys) :> VType.Partial(addMembers(ys, xs))
         };
@@ -49034,6 +49096,7 @@ ${
             .Known(t: y) :> VType.Partial([y]),
             .Absent :> VType.Unknown,
             .Unknown :> VType.Unknown,
+            .AsIs :> VType.AsIs,
             .OneOf(ts: ys) :> VType.Partial(ys),
             .Partial(ts: ys) :> VType.Partial(ys)
         };
@@ -49045,6 +49108,7 @@ ${
             .Known(t: y) :> VType.Partial(addMember(xs, y)),
             .Absent :> VType.Partial(optionalAll(xs)),
             .Unknown :> VType.Partial(xs),
+            .AsIs :> VType.AsIs,
             .OneOf(ts: ys) :> VType.Partial(addMembers(xs, ys)),
             .Partial(ts: ys) :> VType.Partial(addMembers(xs, ys))
         };
@@ -49056,6 +49120,7 @@ ${
             .Known(t: x) :> false,
             .Absent :> false,
             .Unknown :> false,
+            .AsIs :> false,
             .OneOf(ts: xs) :> false
         };
     }
@@ -49066,6 +49131,7 @@ ${
             .Known(t: x) :> [],
             .Absent :> [],
             .Unknown :> [],
+            .AsIs :> [],
             .OneOf(ts: xs) :> []
         };
     }
@@ -49163,6 +49229,7 @@ ${
             .Known(t: x) :> x,
             .Absent :> not,
             .Unknown :> not,
+            .AsIs :> not,
             .OneOf(ts: xs) :> not,
             .Partial(ts: xs) :> not
         };
@@ -49581,9 +49648,67 @@ ${
             .Known(t: x) :> checkKnown(env, x, target, span, what, ts),
             .Absent :> checkAbsent(env, target, span, what, ts),
             .Unknown :> ts,
+            .AsIs :> asIsSink(env, span, what + " expects " + shownT(env, target) + ", and this value", ts),
             .OneOf(ts: xs) :> checkOneOf(env, xs, target, span, what, ts),
             .Partial(ts: xs) :> checkPartial(env, xs, target, span, what, ts)
         };
+    }
+
+    // s490 r1 (pa-ruled:S490-asis-typed-sink-refused) — an `asIs` value (VType.AsIs) where it would
+    // take a declared type. §14.7: "A value of type `asIs` SHALL be resolved (narrowed to a concrete
+    // type) before it is returned from a function or goes out of scope"; "Using an `asIs` value past
+    // the point where resolution is required, without resolving it, SHALL be a compile error
+    // (E-TYPE-030)" — and that obligation is unbuilt (§34 books E-TYPE-030 spec-ahead, no fire site).
+    // The bootstrap cannot show such a value was resolved, so it refuses it by name, INTERIM
+    // (g-boot-asis-type-unbuilt-s490): fail closed — loosening later breaks no program. Not where the
+    // value's own site already holds an error (Rule C). `what`: the sink, as a message names it.
+    fn asIsSink(env: TEnv, span: ASpan, what: string, ts: TypeState) -> TypeState {
+        if (hasErrIn(env.errs, span)) return ts;
+        return report(ts, env, span, "E-BOOTSTRAP-UNSUPPORTED", asIsSinkMsg(what));
+    }
+
+    // s490 r1 (MED-1; pa-ruled:S490-asis-typed-sink-refused: "Refusal messages SHALL NOT teach binding to a
+    // typed local as narrowing") — the one fix an `asIs` refusal names: the value cannot be resolved in the
+    // bootstrap yet, so declare its type where it comes from. (Binding it to a typed local is itself a
+    // declared-type sink, refused: asIsSink.)
+    fn asIsUnresolvedHint() -> string {
+        return "The bootstrap cannot resolve an `asIs` value yet (§14.7's resolution check, E-TYPE-030, is unbuilt — INTERIM, g-boot-asis-type-unbuilt-s490): give the value a declared type where it comes from instead of `asIs`";
+    }
+
+    fn asIsUnresolvedHintLower() -> string {
+        return "give the value a declared type where it comes from instead of `asIs` — the bootstrap cannot resolve an `asIs` value yet (§14.7's resolution check, E-TYPE-030, is unbuilt — INTERIM, g-boot-asis-type-unbuilt-s490)";
+    }
+
+    // s490 r1 (MED-1) — E-TYPE-025 / E-TYPE-062's fix, for an `asIs` value or one whose type the compiler could
+    // not determine: declare the type where the value comes from (an `asIs` value cannot be resolved in the
+    // bootstrap yet).
+    fn unresolvedHint() -> string {
+        return "Declare the value's type where it comes from (a parameter's or a function's return type, a local's annotation); an `asIs` value cannot be resolved in the bootstrap yet (§14.7's resolution check, E-TYPE-030, is unbuilt — INTERIM, g-boot-asis-type-unbuilt-s490), so give it a declared type instead of `asIs`";
+    }
+
+    fn asIsSinkMsg(what: string) -> string {
+        return what + " is (or holds) an `asIs` value (§14.7) — an `asIs` value SHALL be resolved to a concrete type before it is used as one, and the bootstrap does not build that resolution check (E-TYPE-030 is unbuilt; INTERIM, g-boot-asis-type-unbuilt-s490), so it cannot be used where a declared type is needed. Give it a declared type where the value comes from instead of `asIs`";
+    }
+
+    // s490 r1 — an `asIs` value as an operand of an arithmetic, relational or `+` operator, or of
+    // unary `-` (pa-ruled:S490-asis-typed-sink-refused: "an arithmetic or relational or unary operand").
+    fn asIsOperand(env: TEnv, x: AExpr, what: string, ts: TypeState) -> TypeState {
+        return asIsSink(env, x.span, "this operand of " + what, ts);
+    }
+
+    // s490 r1 — an `asIs` value as an operand of `!` / `&&` / `||`. Inside a condition's chain (TEnv.cond)
+    // it is the condition rule's (§42.4 statement 10, E-COND-NOT-BOOLEAN, condOperands): "conditions stay
+    // accepted" by the ruling as the condition rule judges them. Anywhere else it is an operand sink.
+    fn asIsBoolOperand(env: TEnv, x: AExpr, what: string, ts: TypeState) -> TypeState {
+        if (env.cond) return ts;
+        return asIsOperand(env, x, what, ts);
+    }
+
+    // s490 r1 — the typer's view with TEnv.cond set (`on`) or cleared.
+    fn tCond(env: TEnv, on: boolean) -> TEnv {
+        if (env.cond == on) return env;
+        return { t: env.t, file: env.file, errs: env.errs, locals: env.locals, settled: env.settled, narrowed: env.narrowed,
+                 fnw: env.fnw, rows: env.rows, fret: env.fret, blame: env.blame, cond: on };
     }
 
     // s475 r1 (#1777 review F2) — a join with an unproven branch: each PROVEN
@@ -49866,7 +49991,10 @@ ${
         return ts;
     }
 
-    fn typeExprK(env: TEnv, e: AExpr, ts: TypeState) -> RVT {
+    fn typeExprK(env0: TEnv, e: AExpr, ts: TypeState) -> RVT {
+        // s490 r1: a condition's chain runs through `!` / `&&` / `||` and a ternary's arms only
+        // (condOperands) — any other node's operands are values (TEnv.cond)
+        const env: TEnv = condChainEnv(env0, e);
         const nf: NameFact | not = nameFact(env.t.names, e.nid);
         const vf: ValueFact | not = valueFact(env.t.values, e.nid);
         const k: AExprK = e.k;
@@ -49888,7 +50016,7 @@ ${
             .Assign(target: x, value: v, kept: kp) :> typeAssignValue(env, e, x, v, kp, ts),   // s474 (§50, D10)
             .ArrayLit(elems: es) :> typeArray(env, es, ts),
             .ObjectLit(props: ps) :> rvt(valueType(vf), typePropValues(env, ps, ts)),
-            .Spread(e: x) :> rvt(VType.Unknown, typeExpr(env, x, ts).ts),
+            .Spread(e: x) :> typeSpread(env, e, x, ts),
             .Index(obj: o, idx: i) :> typeIndexRead(env, vf, o, i, ts),   // s469 (§49.13)
             .Lambda(params: ps2, body: b) :> typeLambda(env, e, b, ts),
             .BlockLambda(params: ps2, body: b) :> typeBlockLambda(env, e, b, ts),   // s478
@@ -49898,6 +50026,37 @@ ${
             .Foreign(f: fb0) :> typeForeign(env, fb0, ts),                  // s473 (§23.2.4a)
             .Sql(q: q) :> rvt(sqlVType(env, e), typeExprList(env, q.params, ts))   // s478-boot-sql-row-types: the row type (§14.8.7), else Unknown
         };
+    }
+
+    // s490 r1 — the view an expression's operands are typed in: TEnv.cond kept through a
+    // condition's `!` / `&&` / `||` chain and a ternary (typeTernary types its arms in it and its
+    // test as a condition of its own), cleared at every other node.
+    fn condChainEnv(env: TEnv, e: AExpr) -> TEnv {
+        if (!env.cond) return env;
+        const k: AExprK = e.k;
+        const keep: boolean = match k {
+            .Unary(op: o) :> o == UnOp.Not,
+            .Binary(op: o) :> o == BinOp.And || o == BinOp.Or,
+            .Ternary(test: t) :> true,
+            // no-default-arm: one question of an expression — is it a link of a condition's chain
+            _ :> false
+        };
+        if (keep) return env;
+        return tCond(env, false);
+    }
+
+    // s490 r1 — `...x`: the spread of an `asIs` value is a sink (pa-ruled:S490-asis-typed-sink-refused,
+    // "a spread") — its elements or fields would be used as values of the literal / call it spreads into,
+    // and nothing resolved them (§14.7). Any other spread is Unknown here, as before (the literal or call
+    // it stands in judges it).
+    fn typeSpread(env: TEnv, e: AExpr, x: AExpr, ts: TypeState) -> RVT {
+        const r: RVT = typeExpr(env, x, ts);
+        if (r.vt == VType.AsIs) {
+            let what: string = "the value this spread (`...`) spreads";
+            if (exprName(x) != "") what = "`" + exprName(x) + "`, spread (`..." + exprName(x) + "`),";
+            return rvt(VType.Unknown, asIsSink(env, e.span, what, r.ts));
+        }
+        return rvt(VType.Unknown, r.ts);
     }
 
     // s478-boot-sql-row-types — a `?{}`'s type: its row type where rowTypes proved one.
@@ -50435,6 +50594,7 @@ ${
             .OneOf(ts: xs) :> xs,
             .Absent :> [],
             .Unknown :> [],
+            .AsIs :> [],
             .Partial(ts: xs) :> []
         };
         if (ts.length == 0) return vtName(vt);
@@ -50640,6 +50800,7 @@ ${
             .Known(t: x) :> joinVT(known(unMaybe(x)), b),
             .Absent :> b,
             .Unknown :> joinVT(VType.Unknown, b),
+            .AsIs :> VType.AsIs,
             .OneOf(ts: xs) :> joinVT(VType.OneOf(unMaybeAll(xs)), b),
             .Partial(ts: xs) :> joinVT(VType.Partial(unMaybeAll(xs)), b)
         };
@@ -50847,6 +51008,7 @@ ${
             .Known(t: t) :> numKnown(env, x, t, what, ts),
             .Absent :> operandType(env, x, "not", what, "numbers", ts),
             .Unknown :> ts,
+            .AsIs :> asIsOperand(env, x, what, ts),
             .OneOf(ts: xs) :> numOneOf(env, x, xs, what, ts),
             // s475 (#1777 review r1 residual iv): each PROVEN member is the operand
             // when its branch is taken (`(@ok ? "s" : u(1)) * 2` landed NaN); the
@@ -50889,6 +51051,7 @@ ${
             .Known(t: t) :> boolKnown(env, x, t, what, ts),
             .Absent :> operandType(env, x, "not", what, "booleans", ts),
             .Unknown :> ts,
+            .AsIs :> asIsBoolOperand(env, x, what, ts),
             .OneOf(ts: xs) :> boolOneOf(env, x, xs, what, ts),
             .Partial(ts: xs) :> boolOneOf(env, x, xs, what, ts)       // s475 r1 iv: as checkNumOperand
         };
@@ -51231,7 +51394,8 @@ ${
             .OneOf(ts: xs) :> xs,
             .Partial(ts: xs) :> xs,
             .Absent :> [],
-            .Unknown :> []
+            .Unknown :> [],
+            .AsIs :> []
         };
     }
 
@@ -51240,6 +51404,7 @@ ${
             .Known(t: t) :> plusKnown(env, x, t, ts),
             .Absent :> operandType(env, x, "not", "`+`", "two numbers or two strings", ts),
             .Unknown :> ts,
+            .AsIs :> asIsOperand(env, x, "`+`", ts),
             .OneOf(ts: xs) :> plusOneOf(env, x, xs, ts),
             .Partial(ts: xs) :> plusOneOf(env, x, xs, ts)     // s475 r1 iv: as checkNumOperand
         };
@@ -51309,6 +51474,7 @@ ${
             .Known(t: t) :> condKnown(env, c, t, what, ts),
             .Absent :> markPresence(ts, c.nid),      // `not` as a condition: a presence test that is always false
             .Unknown :> condUnresolvedWhole(env, c, what, ts, v),
+            .AsIs :> condUnresolvedWhole(env, c, what, ts, v),
             // s472: a choice is judged as an unresolved condition was (S460 N1's
             // arm-by-arm rule — strict-direction: it admits nothing more)
             .OneOf(ts: xs) :> condUnresolvedWhole(env, c, what, ts, v),
@@ -51472,7 +51638,7 @@ ${
             ts = condOperand(env, arm, opName, armWhat(what), ts);
             // not a second report of an arm the operand rule already judged (checkBoolOperand
             // walks the arms of a `&&` / `||` operand that did not resolve to one type)
-            if (whole && !reportedAt(env, ts, arm.span, ["E-OPERATOR-OPERAND-TYPE", "E-OPERAND-NOT-NARROWED"])) ts = checkBoolOperand(env, arm, exprType0(ts, arm.nid), opName, ts);
+            if (whole && !reportedAt(env, ts, arm.span, ["E-OPERATOR-OPERAND-TYPE", "E-OPERAND-NOT-NARROWED"])) ts = checkBoolOperand(tCond(env, true), arm, exprType0(ts, arm.nid), opName, ts);   // s490 r1: inside the condition (asIsBoolOperand)
         }
         // strict-direction only: an unresolved ternary operand none of whose
         // arms was reported is refused whole, as before
@@ -51495,6 +51661,7 @@ ${
             .Known(t: x) :> false,
             .Absent :> false,
             .Unknown :> true,
+            .AsIs :> true,
             .OneOf(ts: xs) :> true,        // s472: no one type — a condition operand is refused as before
             .Partial(ts: xs) :> true
         };
@@ -51578,6 +51745,17 @@ ${
             if (d.file == env.file && d.severity == Severity.Error && d.span.start >= c.span.start && d.span.end <= c.span.end) return true;
         }
         return refusedRead(env, c);
+    }
+
+    // s490 r1 (review LOW-2) — a `match` / `is` subject that reads a local in Blame.subj (an untyped parameter
+    // already reported, a refused iterable's binder).
+    fn subjectBlamed(env: TEnv, c: AExpr) -> boolean {
+        const f: NameFact | not = nameFact(env.t.names, c.nid);
+        return match f {
+            .NLocal(sym: s) :> env.blame.subj.indexOf(s.id) >= 0,
+            // no-default-arm: one question of a name — is it a local the subject rule already blamed
+            _ :> false
+        };
     }
 
     fn refusedRead(env: TEnv, c: AExpr) -> boolean {
@@ -51786,7 +51964,7 @@ ${
     // against its own receiver", §42.3.5 "`?.` guards ONLY its immediate receiver" — so a bare
     // `@user.i` in `@user?.name.slice(@user.i)` is E-TYPE-046, as it is without the `?.`.
     fn typeTernary(env: TEnv, test: AExpr, yes: AExpr, no: AExpr, viaIf: boolean, optChain: boolean, ts: TypeState) -> RVT {
-        const rt: RVT = typeExpr(env, test, quietCond(env, test, ts));
+        const rt: RVT = typeExpr(tCond(env, true), test, quietCond(env, test, ts));     // s490 r1: a condition (TEnv.cond)
         const n: Narrowing = condNarrowing(env, test);
         let what = "a ternary test";
         if (viaIf) what = "an `if` condition";
@@ -51925,6 +52103,7 @@ ${
             .Known(t: t) :> printKnown(env, s, t, ts),
             .Absent :> notPrint(env, s, "`not` (an absent value has no text)", ts),
             .Unknown :> printUnresolved(env, s, ts),
+            .AsIs :> printUnresolved(env, s, ts),
             .OneOf(ts: xs) :> printOneOf(env, s, xs, ts),
             .Partial(ts: xs) :> printUnresolved(env, s, ts)
         };
@@ -51960,6 +52139,7 @@ ${
             .Known(t: t) :> textKnown(env, s, t, ts),
             .Absent :> notText(env, s, "`not` (an absent value has no text)", ts),
             .Unknown :> textUnresolved(env, s, ts),
+            .AsIs :> textUnresolved(env, s, ts),
             .OneOf(ts: xs) :> textOneOf(env, s, xs, ts),
             .Partial(ts: xs) :> textUnresolved(env, s, ts)
         };
@@ -52098,6 +52278,9 @@ ${
         }
         const et: Type | not = knownOf(elem);
         if (et is given) return rvt(known(Type.Seq(et, anySeqGrants())), ts);
+        // s490 r1: a tape literal holding an `asIs` value carries it on (VType.AsIs — an untyped local
+        // bound to it is no laundering; a declared-type sink refuses it whole, checkNotElems)
+        if (elem == VType.AsIs) return rvt(VType.AsIs, ts);
         return rvt(VType.Unknown, ts);
     }
 
@@ -52369,6 +52552,8 @@ ${
         const es: AExpr[] = arrayElems(e);
         if (es.length == 0) return ts;
         if (knownOf(exprType0(ts, e.nid)) is given) return ts;
+        // s490 r1: a literal holding an `asIs` value was refused whole where it took the type (checkValue → asIsSink)
+        if (exprType0(ts, e.nid) == VType.AsIs) return ts;
         const te: Type | not = seqElem(unMaybe(target));
         if (te is not) return ts;
         let out: TypeState = ts;
@@ -52539,7 +52724,7 @@ ${
     }
 
     fn tNoNarrow(env: TEnv) -> TEnv {
-        return { t: env.t, file: env.file, errs: env.errs, locals: env.locals, settled: env.settled, narrowed: [], fnw: env.fnw, rows: env.rows, fret: env.fret, blame: env.blame };
+        return { t: env.t, file: env.file, errs: env.errs, locals: env.locals, settled: env.settled, narrowed: [], fnw: env.fnw, rows: env.rows, fret: env.fret, blame: env.blame, cond: env.cond };
     }
 
     fn keepTEnv(env: TEnv, ts: TypeState) -> RTEnv { return { env: env, ts: ts }; }
@@ -52634,6 +52819,7 @@ ${
     fn isUnknownVT(v: VType) -> boolean {
         return match v {
             .Unknown :> true,
+            .AsIs :> true,
             // no-default-arm: one question of the type — is it unproven
             _ :> false
         };
@@ -52837,6 +53023,7 @@ ${
             .Known(t: x) :> 1,
             .Absent :> 0,
             .Unknown :> 0,
+            .AsIs :> 0,
             .OneOf(ts: xs) :> xs.length,
             .Partial(ts: xs) :> xs.length
         };
@@ -52857,6 +53044,7 @@ ${
             .Known(t: x) :> typeName(x),
             .Absent :> "not",
             .Unknown :> "unresolved",
+            .AsIs :> "asIs",
             .OneOf(ts: xs) :> typeName(xs[0]),
             .Partial(ts: xs) :> "unresolved"
         };
@@ -52919,9 +53107,9 @@ ${
     fn plainSubjectCheck(env: TEnv, e: AExpr, subj: AExpr, h: AHandled, m: PlainMatch, v: VType, ts: TypeState) -> TypeState {
         const t: Type | not = knownOf(v);
         if (t is not) {
-            if (!isUnknownVT(v) || condBlamed(env, subj, ts)) return ts;
-            if (handledIsTest(h)) return report(ts, env, subj.span, "E-TYPE-062", "`is " + testVariantName(h) + "` requires an enum-typed left-hand operand, and this one's type is unresolved — `asIs`, or a type the compiler could not determine (§18.17, §14.7). Resolve its type first: bind it to a local of the enum type");
-            return report(ts, env, subj.span, "E-TYPE-025", "a `match` over a value whose type is unresolved — `asIs`, or a type the compiler could not determine (§18.8.2: a `match` is valid over an enum, a `T | not` or a string, number or bool, and an unresolved subject carries none of them; §7.5.2). Resolve its type first: bind it to a local of a declared type, or declare the type where the value comes from");
+            if (!isUnknownVT(v) || condBlamed(env, subj, ts) || subjectBlamed(env, subj)) return ts;
+            if (handledIsTest(h)) return report(ts, env, subj.span, "E-TYPE-062", "`is " + testVariantName(h) + "` requires an enum-typed left-hand operand, and this one's type is unresolved — `asIs`, or a type the compiler could not determine (§18.17, §14.7). " + unresolvedHint());
+            return report(ts, env, subj.span, "E-TYPE-025", "a `match` over a value whose type is unresolved — `asIs`, or a type the compiler could not determine (§18.8.2: a `match` is valid over an enum, a `T | not` or a string, number or bool, and an unresolved subject carries none of them; §7.5.2). " + unresolvedHint());
         }
         const inner: Type = unMaybe(t);
         const k: int = kindOf(inner);
@@ -53276,7 +53464,7 @@ ${
 
     fn withNarrowed(env: TEnv, keys: string[]) -> TEnv {
         return { t: env.t, file: env.file, errs: env.errs, locals: env.locals, settled: env.settled, narrowed: keys,
-                 fnw: env.fnw, rows: env.rows, fret: env.fret, blame: env.blame };
+                 fnw: env.fnw, rows: env.rows, fret: env.fret, blame: env.blame, cond: env.cond };
     }
 
     fn typeMaybeExpr(env: TEnv, e: AExpr | not, ts: TypeState) -> TypeState {
@@ -53310,10 +53498,12 @@ ${
             return keepTEnv(tWithLocal(env, sym, known(annot)), ts2);
         }
         // s490 (s490-analyze-asis) — a local written `: asIs` (§14.7): its initializer is typed (its own
-        // rules hold) but gives the local no type — it is Unknown whatever it holds, never joined from
+        // rules hold) but gives the local no type — it is unresolved whatever it holds, never joined from
         // its writes (signedLocal), so every rule that judges an unresolved value judges it (§14.7: "Both
-        // kinds are UNRESOLVED"; §42.4 statement 5: "a value typed `asIs`")
-        if (signedLocal(env.t, sym)) return keepTEnv(tWithLocal(env, sym, VType.Unknown), r.ts);
+        // kinds are UNRESOLVED"; §42.4 statement 5: "a value typed `asIs`"). s490 r1: typed VType.AsIs, so
+        // what it flows into carries it on (an untyped alias, a join, an untyped return) and a declared-type
+        // sink refuses it (asIsSink; pa-ruled:S490-asis-typed-sink-refused)
+        if (signedLocal(env.t, sym)) return keepTEnv(tWithLocal(env, sym, VType.AsIs), r.ts);
         return keepTEnv(tWithLocal(env, sym, r.vt), contribute(sqlArmsCheck(env, init, r.ts), sym, r.vt));
     }
 
@@ -53410,7 +53600,7 @@ ${
         const ci: ConstInfo | not = constByNid(env0.t, c.nid);
         if (ci is not) return ts0;
         if (!ci.ok) return ts0;
-        const env: TEnv = { t: env0.t, file: env0.file, errs: env0.errs, locals: [], settled: env0.settled, narrowed: [], fnw: env0.fnw, rows: [], fret: not, blame: env0.blame };
+        const env: TEnv = { t: env0.t, file: env0.file, errs: env0.errs, locals: [], settled: env0.settled, narrowed: [], fnw: env0.fnw, rows: [], fret: not, blame: env0.blame, cond: false };
         const r: RVT = typeExpr(env, c.init, ts0);
         const annot: Type | not = ci.annot;
         if (annot is not) return r.ts;
@@ -53423,7 +53613,7 @@ ${
     // calls may undo); the statement leaves the join of both paths.
     fn typeIf(env0: TEnv, c: AExpr, tb: ABlock, el: ABlock | not, ts0: TypeState) -> RTEnv {
         const env: TEnv = tKeptUnnarrow(env0, c);      // s474 (§50, D10): the head rebinds its kept locals
-        const rc: RVT = typeExpr(env, c, quietCond(env, c, ts0));
+        const rc: RVT = typeExpr(tCond(env, true), c, quietCond(env, c, ts0));
         let ts: TypeState = checkCond(env, c, rc.vt, "an `if` condition", rc.ts);
         const n: Narrowing = condNarrowing(env, c);
         const rt: RTEnv = typeBlockEnv(tCallUnnarrow(tNarrow(env, n.yes), c), tb, ts);
@@ -53794,6 +53984,7 @@ ${
             .Known(t: x) :> checkIndexKnown(env, x, span, ts),
             .Absent :> report(ts, env, span, "E-TYPE-031", "a sequence index is an `int` position, and this index is `not` (§66.12.2 positions; `int` enforced, ruled S440 JS-WAT 7(a))"),
             .Unknown :> ts,
+            .AsIs :> asIsSink(env, span, "a sequence index (an `int` position, §66.12.2)", ts),
             .OneOf(ts: xs) :> checkOneOf(env, xs, Type.Int, span, "a sequence index (an `int` position, §66.12.2)", ts),
             .Partial(ts: xs) :> checkPartial(env, xs, Type.Int, span, "a sequence index (an `int` position, §66.12.2)", ts)
         };
@@ -54455,7 +54646,7 @@ ${
     }
 
     fn tWithLocals(env: TEnv, locals: LocalT[]) -> TEnv {
-        return { t: env.t, file: env.file, errs: env.errs, locals: locals, settled: env.settled, narrowed: env.narrowed, fnw: env.fnw, rows: env.rows, fret: env.fret, blame: env.blame };
+        return { t: env.t, file: env.file, errs: env.errs, locals: locals, settled: env.settled, narrowed: env.narrowed, fnw: env.fnw, rows: env.rows, fret: env.fret, blame: env.blame, cond: env.cond };
     }
 
     fn nodeElem(n: ANode) -> AElem | not {
@@ -54554,6 +54745,7 @@ ${
             // whose type §66.3 infers and the bootstrap typer does not yet. A gap of
             // the typer's inference, not a value it resolved: deferred (filed).
             .Unknown :> ts,
+            .AsIs :> ts,
             .OneOf(ts: xs) :> markupTextOneOf(env, x, xs, ts),
             // s475 (#1777 review r1 F2): each PROVEN member is the text when its
             // branch is taken (`${@ok ? @pt : u(1)}` rendered "[object Object]");
@@ -54671,7 +54863,7 @@ ${
         if (a is not) return keepTEnv(env, ts);
         const x: AExpr | not = valueExpr(a.value);
         if (x is not) return keepTEnv(env, ts);
-        const r: RVT = typeExpr(env, x, quietCond(env, x, ts));
+        const r: RVT = typeExpr(tCond(env, true), x, quietCond(env, x, ts));
         // s460 N3 — name the attribute the condition stands in (`if=` / `else-if=`)
         // s462 Q18 — the gate also marks the cells it narrows (`gateMark`), so an
         // event handler in the gated subtree keeps them (`tDropCellNarrowing`).
@@ -54682,7 +54874,7 @@ ${
     fn typeShowAttr(env: TEnv, a: AAttr, ts: TypeState) -> TypeState {
         const x: AExpr | not = valueExpr(a.value);
         if (x is not) return ts;
-        const r: RVT = typeExpr(env, x, quietCond(env, x, ts));
+        const r: RVT = typeExpr(tCond(env, true), x, quietCond(env, x, ts));
         return checkCond(env, x, r.vt, "`show=`", r.ts);
     }
 
@@ -54701,7 +54893,7 @@ ${
                 // s480: §5.5.2 — a `class:` directive's value is a condition, as `show=`'s
                 const cx: AExpr | not = valueExpr(a.value);
                 if (cx is given) {
-                    const cr: RVT = typeExpr(renv, cx, quietCond(renv, cx, ts));
+                    const cr: RVT = typeExpr(tCond(renv, true), cx, quietCond(renv, cx, ts));
                     ts = checkCond(renv, cx, cr.vt, "`" + a.name + "=`", cr.ts);
                 }
             } else if (eventName(a.name) != "") {
@@ -54992,8 +55184,8 @@ ${
         const fnw: FnW[] = fnWrites(files, lk);
         const fns: int[] = refusedReturns(files, t);
         for (const f of files) {
-            const blame: Blame = { spans: errorSpansIn(prior, f.path), syms: [], fns: fns };
-            const env: TEnv = { t: t, file: f.path, errs: f.errs, locals: [], settled: settled, narrowed: [], fnw: fnwIx(fnwIn(fnw, lk, f.path)), rows: [], fret: not, blame: blame };
+            const blame: Blame = { spans: errorSpansIn(prior, f.path), syms: [], fns: fns, subj: [] };
+            const env: TEnv = { t: t, file: f.path, errs: f.errs, locals: [], settled: settled, narrowed: [], fnw: fnwIx(fnwIn(fnw, lk, f.path)), rows: [], fret: not, blame: blame, cond: false };
             for (const it of f.items) { ts = typeItem(env, it, ts); }
             // s483 (Q21 lane 1): this file's `type X:struct` invariants (§66.13.5)
             for (const ti of t.types) {
@@ -55121,7 +55313,7 @@ ${
                             if (bs is given) aenv = tWithLocal(aenv, bs, bvt);
                             if (gb.idx < 0) refusedBind = true;
                         }
-                        const r: RVT = typeExpr(aenv, gs.e, ts);
+                        const r: RVT = typeExpr(tCond(aenv, true), gs.e, ts);     // s490 r1: a condition (TEnv.cond)
                         const n0: int = r.ts.diags.length;
                         const kt: Type | not = knownOf(r.vt);
                         // s487 r2 (#2281 r1 review NIT L1): a guard whose type does not resolve BECAUSE it
@@ -55348,6 +55540,10 @@ ${
                 // an unannotated parameter is not blamed — its type is simply
                 // unresolved, which is what the condition rule reports (§42.4 5)
                 if (!trusted && p.ty is given) fenv = tWithRefused(fenv, s);
+                // s490 r1 (review LOW-2) — an UNWRITTEN type already reported at the parameter (E-PARAM-TYPE-REQUIRED,
+                // or a parameter form the bootstrap does not read): a `match` / `is` over it is blamed on that
+                // report — no follow-on E-TYPE-025 / E-TYPE-062 (Blame.subj; the condition rule is unchanged)
+                if (p.ty is not && hasErrIn(env.blame.spans, p.span)) fenv = tWithSubjBlamed(fenv, s);
             }
         }
         return inferReturn(env, af, typeBlock(withRet(fenv, fnRet(env.t, af)), af.body, ts));
@@ -55514,7 +55710,7 @@ ${
 
     fn withRet(env: TEnv, r: Type | not) -> TEnv {
         return { t: env.t, file: env.file, errs: env.errs, locals: env.locals, settled: env.settled, narrowed: env.narrowed,
-                 fnw: env.fnw, rows: env.rows, fret: r, blame: env.blame };
+                 fnw: env.fnw, rows: env.rows, fret: r, blame: env.blame, cond: env.cond };
     }
 
     // =========================================================================
@@ -65872,6 +66068,7 @@ ${
             .Known(t: t) :> t,
             .Absent :> not,
             .Unknown :> not,
+            .AsIs :> not,
             .OneOf(ts: xs) :> not,
             .Partial(ts: xs) :> not
         };
@@ -69767,8 +69964,8 @@ ${
         let ts: TypeState = { exprs: emptyExprLog(), diags: prior, contribs: [], presence: [], quiet: [], bounds: [], refines: [], takes: [] };
         const fns: int[] = refusedReturns(files, t);
         for (const di of t.decls) {
-            const blame: Blame = { spans: errorSpansIn(prior, di.file), syms: [], fns: fns };
-            const env: TEnv = { t: t, file: di.file, errs: fileErrs(files, di.file), locals: [], settled: [], narrowed: [], fnw: fnwIx([]), rows: [], fret: not, blame: blame };
+            const blame: Blame = { spans: errorSpansIn(prior, di.file), syms: [], fns: fns, subj: [] };
+            const env: TEnv = { t: t, file: di.file, errs: fileErrs(files, di.file), locals: [], settled: [], narrowed: [], fnw: fnwIx([]), rows: [], fret: not, blame: blame, cond: false };
             for (const f of di.fields) { ts = originReport(env, di, f, ts); }
         }
         return ts.diags.slice(prior.length);
