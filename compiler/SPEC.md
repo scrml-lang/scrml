@@ -36897,20 +36897,28 @@ ${ function handle(request, resolve) {
 
 *(S490 — respelled. The example used to set the header with `response.headers.set("X-Response-Time", …)` on the
 response `resolve` returned; that host call is now `E-MW-HEADERS-MUTATION`, and `addHeaders` (§41.23) appends the
-header without touching the ones the compiler owns. The parameters are unannotated: **INTERIM** — the annotations
-`request: Request` and `resolve: (req: Request) => Response` that §40.3.2's signature writes are not yet accepted by
-either implementation (impl#1: `E-TYPE-UNKNOWN-NAME`, *"'request' is annotated with an unrecognized type name
-'Request'"*; the bootstrap: `E-SCOPE-001`, `g-boot-handle-reserved-name-unchecked-s473`), and what `Request` /
-`Response` are as scrml types is a separate question no ruling decides. The examples in §40.3.5 and §41.23 still carry
-the annotations; the same note applies to them. **⚑ OPEN (not ruled — surfaced S490, lane s490-spec-reply-rulings):**
-written bare, the two parameters meet §7.5's S469 rule that every function parameter carries `: T` — the bootstrap
-reports `E-PARAM-TYPE-REQUIRED` for each (measured on the conformance cases `middleware/handle-headers-*`; impl#1
-does not), and no S469 position that lets a parameter go bare names `handle()` — so today `handle()` has no spelling
-the SPEC and both implementations accept. Either the reserved name's §40.3.2 signature fixes the parameter types (a
-fourth §7.5 position, the shape of the S469 lambda carve-out) or `Request` / `Response` become scrml types; the
-choice is the owner's. Gap `g-spec-handle-param-types-unspellable-s490`. Provenance:
-ruling:user-voice-scrml.md-S490-handle-examples-respell — *"respell the §40.3.1 / §40.4 examples with OQ-A; INTERIM
-note meanwhile"*; ruling:user-voice-scrml.md-S490-reply-add-headers.)*
+header without touching the ones the compiler owns. The parameters are unannotated: **INTERIM** — the annotated
+signature §40.3.2 writes (`request: Request`, `resolve: (req: Request) => Response`) is the accepted spelling and
+implementations SHALL accept it (§40.3.2; ruling:user-voice-scrml.md-S490-handle-params-annotated — owner: *"allow
+handle() params with type annotations"*), but neither implementation accepts it yet: impl#1 reports
+`E-TYPE-UNKNOWN-NAME`, *"'request' is annotated with an unrecognized type name 'Request'"* (carried,
+`g-impl1-handle-param-annotation-types-s490`); the bootstrap reports `E-TYPE-UNKNOWN` for each `Request` /
+`Response` (`g-boot-handle-param-annotation-types-s490`; it also builds no `handle()` at all,
+`g-boot-handle-reserved-name-unchecked-s473`). Measured S490 on the conformance case
+`middleware/handle-params-annotated-accept`. Per the ruling this note retires once the annotated form is built, and the
+§40.3.1 / §40.4 examples then return to it. The examples in §40.3.5 and §41.23 already carry the annotations — the
+ruled spelling. *(lane reading, owner veto — the PA reading recorded with the ruling: the bare spelling these two
+examples use meanwhile is NOT admitted by the ruling; bare `handle()` parameters fall under §7.5 like any parameter
+(`E-PARAM-TYPE-REQUIRED`, which the bootstrap reports for each — measured on `middleware/handle-headers-*`; impl#1
+does not).)* ~~**⚑ OPEN (not ruled — surfaced S490, lane s490-spec-reply-rulings):** written bare, the two parameters
+meet §7.5's S469 rule that every function parameter carries `: T` … and no S469 position that lets a parameter go bare
+names `handle()` — so today `handle()` has no spelling the SPEC and both implementations accept. Either the reserved
+name's §40.3.2 signature fixes the parameter types (a fourth §7.5 position, the shape of the S469 lambda carve-out) or
+`Request` / `Response` become scrml types; the choice is the owner's.~~ **Ruled S490:** the annotated signature
+(ruling:user-voice-scrml.md-S490-handle-params-annotated); gap `g-spec-handle-param-types-unspellable-s490` resolved.
+Provenance: ruling:user-voice-scrml.md-S490-handle-examples-respell — *"respell the §40.3.1 / §40.4 examples with OQ-A;
+INTERIM note meanwhile"*; ruling:user-voice-scrml.md-S490-reply-add-headers;
+ruling:user-voice-scrml.md-S490-handle-params-annotated.)*
 
 `resolve(request)` calls the remainder of the pipeline: all compiler-auto middleware that comes after the pre-middleware position, then the matched route handler, then all compiler-auto middleware in the post-middleware position.
 
@@ -36920,7 +36928,8 @@ note meanwhile"*; ruling:user-voice-scrml.md-S490-reply-add-headers.)*
 function handle(request: Request, resolve: (req: Request) => Response) -> Response
 ```
 
-- `request` is the raw Bun `Request` object. *(S490 — INTERIM: the annotations this signature writes are not yet accepted by either implementation; write the parameters unannotated, as the §40.3.1 / §40.4 examples do — the note under §40.3.1; ruling:user-voice-scrml.md-S490-handle-examples-respell.)*
+- **The signature as written is the accepted spelling of `handle()`'s parameters. An implementation SHALL accept `Request` and `Response` where this signature writes them** — `request: Request` and `resolve: (req: Request) => Response`. (S490, ruling:user-voice-scrml.md-S490-handle-params-annotated — owner: *"allow handle() params with type annotations"*.) *(lane reading, owner veto — the PA reading recorded with the ruling: unannotated `handle()` parameters are not admitted by this sentence; they fall under §7.5 like any parameter, `E-PARAM-TYPE-REQUIRED`. Nothing in the ruling widens `Request` / `Response` beyond this signature; other uses stay as this specification already says.)*
+- `request` is the raw Bun `Request` object. *(S490 — INTERIM: neither implementation accepts the annotated signature yet (impl#1 `g-impl1-handle-param-annotation-types-s490`, the bootstrap `g-boot-handle-param-annotation-types-s490`); the §40.3.1 / §40.4 examples are written unannotated until it is built — the note under §40.3.1; ruling:user-voice-scrml.md-S490-handle-examples-respell; ruling:user-voice-scrml.md-S490-handle-params-annotated.)*
 - `resolve(request)` invokes the rest of the pipeline and returns a Bun `Response`. It MUST be called exactly once. Calling `resolve` zero times or more than once is a compile error (E-MW-003).
 - The return type of `handle` is `Response`. Returning a non-`Response` value is a compile error (E-MW-004). *(S490)* A reply (`scrml:reply`, §41.23) is admitted as a `handle()` return, with any status §41.23 admits: the compiler builds the `Response` from it. (ruling:user-voice-scrml.md-S490-reply-form, A4 — PERMANENT.)
 - `handle` is always server-escalated, inferred by its reserved name joined with the §40.3.2 signature shape (§12.2 Trigger 8). The deprecated `server` keyword is no longer required (and SHALL surface `W-DEPRECATED-SERVER-MODIFIER` (§34) like any other escalating function once the body/name supplies the escalation reason — for `handle()`, the reserved name itself supplies it). A keyword-less `function handle(request, resolve)` is recognized, server-escalated, AND woven into the request pipeline (§40.3) exactly as the keyword-bearing form was. (Amended 2026-06-10 — change-id `server-keyword-eliminate-2026-06-10` D2; supersedes the prior "the `server` keyword before `function` is required and is not implied".)
@@ -36997,8 +37006,9 @@ ${ function handle(request, resolve) {
 ```
 
 *(S490 — respelled with `addHeaders` in place of `response.headers.set("X-Request-Id", reqId)`, and without the
-parameter annotations, which are not yet accepted (INTERIM — the note under §40.3.1). Provenance:
-ruling:user-voice-scrml.md-S490-handle-examples-respell.)*
+parameter annotations, which are the ruled spelling but not yet accepted by either implementation (INTERIM — the note
+under §40.3.1; the example returns to the annotated form once it is built). Provenance:
+ruling:user-voice-scrml.md-S490-handle-examples-respell; ruling:user-voice-scrml.md-S490-handle-params-annotated.)*
 
 The compiler generates: CORS → rate limit (absent) → `handle()` → CSRF (absent) → route dispatch → `handle()` post → security headers → logging. The developer's `handle()` adds a request ID without replacing CORS or security headers.
 
