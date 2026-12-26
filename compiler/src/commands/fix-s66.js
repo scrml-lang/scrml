@@ -5481,7 +5481,7 @@ function inLineComment(src, at) {
  * `...@name` IS one (s490-fix-s66-grants-r2 1(c): skipping every `.`-preceded mention dropped it, so a span's
  * mention count fell short by one per spread and a statement impl#1's reading never saw could hide behind it).
  */
-function lexicalMentions(src, name) {
+export function lexicalMentions(src, name) {
   const s = String(src ?? "");
   const re = new RegExp(`@${name.replace(/\$/g, "\\$")}(?![\\w$])`, "g");
   const member = (at) => s[at - 1] === "." && s.slice(Math.max(0, at - 3), at) !== "...";

@@ -7741,6 +7741,8 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
       r8: `<button id="b" onclick=\${() => { @xs = [...@xs, (() => { setTimeout(() => { @xs = ["q"]; }, 10); return "a"; })()]; }}>go</button>`,
     };
     for (const [k, h] of Object.entries(nested)) refused(`F3 ${k}`, A(h));
+    // the coverage count itself: a spread is a mention; a member `.@x` / `x@x` is not
+    expect(FIX_S66.lexicalMentions("[...@xs, @xs.length, x.@xs, a@xs]", "xs")).toEqual([4, 9]);
     // r7: the nested write is in a named function this rule reads — both writes classified
     grants("F3 r7", A(`\${ function later() { setTimeout(() => { @xs = ["q"]; }, 10); return "a"; } }\n<button id="b" onclick=\${() => { @xs = [...@xs, later()]; }}>go</button>`), `<xs:string[free, replace]=(["i"])/>`);
   });
@@ -7753,6 +7755,9 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     // two equal `=` events need two classified writes (r1 grouped them into one)
     expect(m([W("assign", sp(10, 20)), W("assign", sp(10, 20))], [C("append", sp(0, 30))])).not.toBe(null);
     expect(m([W("assign", sp(10, 20)), W("assign", sp(10, 20))], [C("append", sp(0, 30)), C("replace", sp(0, 30))])).toBe(null);
+    // a re-reading still needs a classified write of a kind it can be (here an `=` re-read beside a mutation read as a pop)
+    expect(m([W("unknown", sp(10, 20)), W("assign", sp(10, 20), { reread: true })], [C("pop", sp(0, 30))])).not.toBe(null);
+    expect(m([W("unknown", sp(10, 20)), W("unknown", sp(10, 20), { reread: true })], [C("pop", sp(0, 30))])).toBe(null);
     // impl#1's events of a `when` body: `bodyExpr` (its first statement) is a re-reading; `bodyRaw`, which impl#1's
     // statement parser reads in full, is the primary — one event per write
     const sites = (src) => FIX_S66.writeEventSites(buildAST(splitBlocks("/x/app.scrml", src)).ast, "/x/app.scrml", src).filter((e) => e.name === "xs");
@@ -7769,6 +7774,10 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     // an exported function: its `export-decl` raw re-reads the `function-decl` impl#1 synthesizes from it
     const exported = P(`<xs>: string[] = []\n\${ export function f() { @xs = [...@xs, "a"]; } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}</p>`);
     expect(sites(exported).filter((e) => !e.reread).length).toBe(1);
+    // an arrow held by a local: the escape hatch's `bodyRaw` is a piece of its `raw`, which parses in full — a re-reading
+    const local = P(`<xs>: string[] = []\n\${ const g = () => { @xs = [...@xs, "a"]; } }\n<button onclick=g()>go</button>\n<p>\${@xs.length}</p>`);
+    expect(sites(local).filter((e) => !e.reread).length).toBe(1);
+    grants("an arrow held by a local", local, "<xs:string[free, append]=[]/>");
   });
 
   test("(20) r2 2: a value that may hold the tape, as a method's receiver, is held unless the method uses it up — repro F2", () => {
@@ -7801,6 +7810,14 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
       field: `const v = (true ? @xs : []).foo;`,
     };
     for (const [k, b] of Object.entries(held)) refused(`F2 ${k}`, S(b));
+    // displayed (a used-up position): a position / a property other than `.length` of a holder still hands out the tape or
+    // its element (an index read: out of range JS reads `undefined`, §66.12.8 traps)
+    const shown = (e) => P(`<xs>: string[] = ["i", "j"]\n\${ function f() { @xs = []; } }\n<button onclick=f()>go</button>\n<p>\${${e}}</p>`);
+    refused("a position of a holder, displayed", shown("(true ? @xs : @xs)[5]"));
+    refused("a property of a holder, displayed", shown("(true ? @xs : @xs).foo"));
+    grants("the length of a holder, displayed", shown("(true ? @xs : @xs).length"), `<xs:string[replace]=(["i", "j"])/>`);
+    // an iteration through `||` / `??`: the tape itself flows on, not its elements (r1 mutant O05: the operand kept the iteration's reading)
+    refused("iteration through `||`", S(`@xs = []; for (const q of @xs || []) { console.log(q); }`, `@n = 0;`), "the tape itself flows into");
     refused("u9", P(`<xs>: string[] = ["i", "j"]\n<n>: int = 0\n\${ function popit(v: string[]) { const p = v.pop(); } }\n\${ function pp() { const w = [@xs].filter((q) => true); for (const v of w) { popit(v); } } }\n<button onclick=pp()>go</button>\n<p>\${@xs.length}</p>`));
     const TD = "type Task:struct = { id: int, text: string, done: bool }\n";
     refused("v6", P(`${TD}<xs>: Task[] = [{ id: 1, text: "a", done: false }]\n<n>: string = "-"\n\${ function pp() { const w: Task[] = (true ? @xs : []).filter((t) => true); for (const t of w) { t.done = true; } } }\n<button onclick=pp()>go</button>\n<p>\${@xs.length}\${@n}</p>`));
@@ -7828,6 +7845,13 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     expect(m([W("reset", sp(20, 30)), W("reset", sp(10, 50))], [C("replace", sp(20, 30)), C("replace", sp(0, 60))])).toBe(null);
     // and a real shortage still refuses
     expect(m([W("reset", sp(20, 30)), W("reset", sp(20, 30))], [C("replace", sp(20, 30)), C("append", sp(0, 60))])).not.toBe(null);
+    // the look-around reaches past nearer spans that do not meet (MATCH_REACH distinct spans, not one)
+    expect(m([W("assign", sp(50, 60))], [C("append", sp(0, 100)), C("pop", sp(10, 20)), C("pop", sp(20, 30)), C("pop", sp(30, 40))])).toBe(null);
+    // greedy fails here — the smaller event takes its own span's write, the one the larger can meet; a path re-pairs it
+    expect(m([W("assign", sp(10, 20)), W("assign", sp(10, 30))], [C("append", sp(10, 20)), C("append", sp(5, 25))])).toBe(null);
+    // a classified `@x = @x.reverse()` excuses ONE call event at its span, not every one (a `when` body: one span for all)
+    refused("reverse beside an impl#1-only write in one `when` body", P(`<xs>: string[] = ["i"]\n<n>: int = 0\n<button onclick={ @n = @n + 1; }>n</button>\n\${ when @n changes { @xs = @xs.reverse(); const k = @xs.length.toLocaleString(); } }\n<p>\${@xs.length}</p>`), "write events read a write of `@xs`");
+    grants("reverse alone in a `when` body", P(`<xs>: string[] = ["i"]\n<n>: int = 0\n<button onclick={ @n = @n + 1; }>n</button>\n\${ when @n changes { @xs = @xs.reverse(); } }\n<p>\${@xs.length}</p>`), `<xs:string[write]=(["i"])/>`);
     // many equal writes in one handler: the look-around spans distinct SPANS (not single writes), each shared list keeps a
     // cursor — 100 appends in one arrow handler are 100 events at the attribute's span against 100 at the element's
     grants("100 appends in one arrow handler", P(`<xs>: string[] = []\n<button onclick=\${() => { ${'@xs = [...@xs, "a"]; '.repeat(100)}}}>go</button>\n<p>\${@xs.length}</p>`), "<xs:string[free, append]=[]/>");
@@ -7845,6 +7869,10 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     const f = (body) => P(`<xs>: string[] = ["i", "j", "k"]\n\${ function f() { ${body} } }\n<button onclick=f()>go</button>\n<p>\${@xs.join(",")}</p>`);
     refused("x1 operator before the break", f(`const v = "a" +\n@xs.pop();`), "continues an expression");
     refused("x2 member after the break", f(`@xs.pop()\n.length;`), "continues an expression");
+    // the spelling / continued-expression reading is one per owned text AND cell AND method: two cells in one braced handler
+    const two = run(P(`<xs>: string[] = ["i"]\n<ys>: string[] = ["i"]\n<button onclick={ const v = "a" +\n@ys.pop(); @xs.pop(); }>go</button>\n<p>\${@xs.length}\${@ys.length}</p>`));
+    expect(two.output).toContain(`<xs:string[free, pop]=(["i"])/>`);
+    expect(two.output).not.toContain("<ys:");
     refused("x3 in a braced handler", P(`<xs>: string[] = ["i", "j", "k"]\n<button onclick={ const v = "a" +\n@xs.pop(); }>go</button>\n<p>\${@xs.join(",")}</p>`), "continues an expression");
     refused("same line, member after", f(`@xs.pop().length;`), "continues an expression");
     refused("`return` before the break", f(`return\n@xs.pop();`));
@@ -7856,6 +7884,11 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     const shared = (el) => P(`${TD}<xs>: Task[] = []\n\${ function add() { let t: Task = { id: 1, text: "a", done: false }; const b = { length: t }; @xs = [...@xs, ${el}]; t.done = true; } }\n<button onclick=add()>go</button>\n<p>\${@xs.length}</p>`);
     refused("P05 `.length` of another value", shared("b.length"), "a written value that may also be held elsewhere");
     refused("P06 a ternary", shared("@xs.length > 0 ? t : t"), "a written value that may also be held elsewhere");
+    // r1 mutant O03 (any `.slice` position admitted): a negative position counts from the end in JS, is refused under §66.12.8
+    refused("O03 a negative slice position", f(`const v = @xs.slice(-1); @xs = [];`), "`.slice(…)` with a position that is not a non-negative integer literal");
+    grants("O03 a literal slice position", f(`const v = @xs.slice(1); @xs = [];`), `<xs:string[replace]=(["i", "j", "k"])/>`);
+    // r1 mutant O07 (a spread anywhere counted as the last element): a spread in the middle is no append / prepend — a `replace`
+    grants("O07 a spread in the middle", P(`<xs>: string[] = []\n\${ function f() { @xs = ["a", ...@xs, "b"]; } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}</p>`), "<xs:string[replace]=[]/>");
     // P07: a quoted `on:` handler
     refused("P07 quoted on: handler", P(`<xs>: string[] = ["a"]\n<button on:click="@xs.pop()">pop</button>\n<p>\${@xs.length}</p>`), "the quoted handler `on:click=\"…\"`");
   });
