@@ -799,6 +799,9 @@ describe("r4 NIT-1 / NIT-2 — pins for the r3 review's surviving mutants, and a
   test("X15: a declaration that does not BEGIN a line inside the balanced extent is the body's own", () => {
     const decl = "function* g() -> Iterator<int> {\n  const t: int = 1; function h() -> int { return t; }\n  yield 1;\n}";
     expect(shown(L(decl + "\n" + OKE))).toEqual([UNS + "@" + decl, "E-TYPE-031@\"s\""]);
+    // inside a `(` too (where a LINE-START declaration still cuts — B05)
+    const paren = "function* g() -> Foo(\n  a, function h() -> int { return 1; }\n)";
+    expect(shown(L(paren + "\n" + OKE))).toEqual([UNS + "@" + paren, "E-TYPE-031@\"s\""]);
   });
   test("a9 (NIT-2): a line-start `fn(` inside a parameter's type is no declaration — the generator is refused whole", () => {
     const decl = "function* g(cb:\n  fn(int) -> int) {\n  yield 1;\n}";
