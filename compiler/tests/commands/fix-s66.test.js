@@ -8204,6 +8204,7 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     refused("compare", S(`@xs = [...@xs, v]`, `<p>\${@xs.includes("a")}</p>`), "impl#1 does not check a tape's element type");
     // a write that keeps the tape's own elements (`filter`, `reverse`, `pop`) or puts a primitive in: still scalar
     grants("filter + escape", S(`@xs = @xs.filter((x) => x != v)`, `<ul><each in=@xs as t><li>\${t}</li></each></ul>`), "<xs:string[free, remove]=[]/>");
+    grants("reverse + escape", S(`@xs = @xs.reverse()`, `<ul><each in=@xs as t><li>\${t}</li></each></ul>`), "<xs:string[write]=[]/>");
     grants("map to a template + compare", S(`@xs = @xs.map((x) => \`\${x}!\`)`, `<p>\${@xs.includes("a")}</p>`), "<xs:string[write]=[]/>");
     grants("map to its own element + compare", S(`@xs = @xs.map((x) => x)`, `<p>\${@xs.includes("a")}</p>`), "<xs:string[write]=[]/>");
     refused("map to a value that may be an object + compare", S(`@xs = @xs.map((x) => v)`, `<p>\${@xs.includes("a")}</p>`), "impl#1 does not check a tape's element type");
