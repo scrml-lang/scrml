@@ -1,61 +1,59 @@
-# scrml — Session 489 (bryan · theRog) — WRAPPED 2026-12-20
+# scrml — Session 490 (bryan · theRog) — WRAPPED 2026-12-29
 
-> S488 + S489 ran 2026-12-10 → 12-20 as one long PA session. Profile A. The previous hand-off (S487 continuation) is `handOffs/hand-off-487-cont.md`. At the next wrap, rotate this file to `handOffs/hand-off-489.md`.
+> S490 ran 2026-12-20 → 12-29 as one long PA session (machine suspended twice, ~36 h and ~40 h). Profile A. The previous hand-off (S489) is `handOffs/hand-off-489.md`; Peter's S491 (ran beside S490) is `handOffs/hand-off-491.md`. At the next wrap, rotate this file to `handOffs/hand-off-490.md`.
 >
-> - Rulings + PA-ruled veto list, verbatim: `scrml-support/user-voice-scrml.md` §S488 and §S489 ("PA-RULED (veto list) — S489").
-> - Backlog: **`handOffs/s487-folded-next.md`** (in-repo; every S489 review's LOW/NIT residue is a dated OPEN section near the end).
-> - Briefs: `~/.cache/scrml/review/s489-briefs/` (lane `*-full.md`, review `rev-*.md`, `common-rules.md`). Lane/review artifacts: `~/.cache/scrml/review/s489-*/`.
-> - Delta-log through [4380]-ish: `handOffs/delta-log.md` (`bun scripts/delta-lint.ts`).
+> - Rulings + PA-ruled veto list, verbatim: `scrml-support/user-voice-scrml.md` §S490 (and the S491 entries ruled by bryan).
+> - Session board (event log): `scrml-support/handOffs/active-sessions/S490-bryan.md`.
+> - Carried review residue (LOW/NIT per PR, r6 direction for #2423): **`handOffs/s490-carry.md`** (in-repo copy of `~/.cache/scrml/review/s490-briefs/nits-carry.md`). Older backlog: `handOffs/s487-folded-next.md`.
+> - Briefs: `~/.cache/scrml/review/s490-briefs/` (lane `*-full.md`, review `items-s490-*rev*.md`, `startup.tpl`, `common-rules.md`). Lane/review artifacts: `~/.cache/scrml/review/s490-*/`.
+> - Delta-log through [4406]: `handOffs/delta-log.md`.
 
 ## ⏭ NEXT-SESSION PICKUP
-
-- **peter:** S491 wrapped 2026-12-25 beside a live S490. Start from `handOffs/hand-off-491.md` (its own PICKUP block): finish #2436, then the raw typed-map reads, then #2437; #2441 follows #2436.
-- **bryan:** S490 was live at this edit and writes its own hand-off. Until then this file is the S489 text below; the S490 board entry in scrml-support is newer.
+- **bryan:** (1) S239 review of **#2447 r5** (head 3c8136c36) — needs the owner's answer to §3 Q1 first or in parallel; (2) **#2423 r6** per the class direction in `handOffs/s490-carry.md` (or narrow the PR); (3) §5 queue.
+- **peter:** S491 pickup unchanged (`handOffs/hand-off-491.md`): #2436 → raw typed-map reads → #2437; #2441 after #2436; #2425 waits on bryan's answers (answered S490 — see user-voice S491 entries). New for Peter from S490 rulings (gaps filed by #2453): impl#1 accepts the annotated `handle()` signature (g-impl1-handle-param-annotation-types-s490), unequal-payload self-write on the legacy `<engine>` path (g-impl1-self-write-new-payload-dropped-s491), type-only engine import (g-impl1-engine-type-only-import-brings-engine-s491), U+2028/2029 (g-impl1-line-terminators-u2028-s490). Outbox: `scrml-support/handOffs/active-sessions/2026-12-26-from-S490-bryan-to-peter-handle-params-annotated.md`.
 
 ## 0. Where things stand
-- **Policy holds.** Bootstrap only (`compiler/self-host-v2/`). impl#1 frozen except ruled carve-outs; `scrml fix` (`compiler/src/commands/fix-s66.js`) under S480 Track M. No `--no-verify` (S485 grant expired 12-10). S239 adversarial review on every compiler-source round.
-- **Bootstrap conformance:** PASS 1032 · FAIL 44 · NOT-TWINNED 557 · UNSUPPORTED 469 · CRASH 0 (post-#2391). Exact number: bot-regenerated `docs/bootstrap-conformance.md`.
-- **Merged S488–S489 (~45 lane PRs + bot regens), #2319 → #2394.** Highlights:
-  - S488 rulings: health route GET/HEAD, E-BIGINT-NOT-IN-SCRML, engine-scope text, §63.4 (#2319, #2323); analyzer name-collision family / own-type graph / O19 (#2321).
-  - fix-s66: S488 rulings (#2320), component bodies fail-closed (#2325), follow-ups (#2356), opt-in `--boot-reads` bootstrap reading of §66 declarations (#2346, ruled "adopt the spike as opt-in").
-  - Reserved type words `struct int number string bool` incl. re-exports and local export aliases (#2342, #2358); single-in-single → E-DECL-SINGLE-REDUNDANT (#2337).
-  - **S489 "not scrml" rulings:** `new`, `Promise` as a type, run-time-keyed objects — SPEC (#2369, #2378), retired-forms ledger + SPEC examples (#2388), bootstrap parse E-NEW / E-PROMISE / §7.2.1 codes (#2375, #2386), analyzer E-DYNAMIC-KEY-NOT-IN-SCRML (#2380, #2385, #2391, #2394).
-  - Conformance migrations: 116 `<db>`-body cases, stale cases (#2347, #2350, #2362, #2371, #2382); grader order (#2343).
-  - Parse: multiplicity through markup, unary/delete/void/new/regex/spreads read (#2351, #2353, #2359, #2366).
+- **Policy holds.** Bootstrap only (`compiler/self-host-v2/`). impl#1 frozen except ruled carve-outs; `scrml fix --s66` (`compiler/src/commands/fix-s66.js`) under S480 Track M. No `--no-verify`. S239 adversarial review on every compiler-source round; SPEC/docs-only PRs merge on green CI.
+- **Bootstrap conformance (main after #2453):** about PASS 1078 · FAIL 50 · UNSUPPORTED 488 · CRASH 0 (lane-measured after merging main; #2453 added 40 cases). Exact: bot-regenerated `docs/bootstrap-conformance.md`.
+- **Merged S490 (21 PRs):**
+  - Reviews carried in from S489: #2393 (parse-i, `new` in `^{}`), #2368 (fix-s66 fu3 r6, impl#1 AST arm binders), #2399 (analyze-m, #2394 LOWs).
+  - SPEC/docs: #2398 (S489 Q rulings 1–5), #2402 (§18 strike `~`), #2404 (scrml:reply design), #2407 (response-form findings → known-gaps), #2409 (adopter issues #2333–#2336 triage), #2414 (UNSUPPORTED-by-feature measure + ranked lanes), #2416 (SPEC scrml:reply, sliding sessions, logic-string escapes), #2419 (session expiry, malformed escapes), #2444 (addHeaders, redirect origin, reply replay, handle() respell, §6.7.4 known set), #2453 (nine rulings: handle() params, self-pass, §66.15 siblings ×29, line terminators, fix-s66 `^{}` closure, slice shapes, self-write payload, type-only engine import, Bun ≥1.4.3).
+  - Bootstrap: #2401 / #2406 (parse-j/k, `new` follow-ups), #2413 (analyze-n objCut / inertEscape), #2418 (corpus param types, §7.5), #2422 (Promise reserved, `arguments`, `log()`), #2446 (§6.7.4 rule 4 known set of a function-typed parameter), #2450 (`asIs` as a written local type — allow-list of six uses).
+  - fix-s66: #2411 (fu4 — split arrows, product arms, front-end-error backstop).
 
-## 1. In flight at wrap
-- **#2393** (s489-parse-i, #2386 follow-ups) — S239 **FIX-ROUND**, HIGH-1: `new` in a template slot inside `^{}` loses its only report (3 programs compile CLEAN). r1 DONE, pushed @ d7a70b5e3 (S239 r1 re-review OWED — see §1a). Direction: the parser's E-NEW is never dropped on token evidence; meta's fNew replaces it only when it actually visits the `^new` node. Brief: `s489-briefs/parse-i-r1-full.md`. **Do not arm until an r1 S239 re-review is CLEAN.**
-- **#2368** (s489-fix-s66-fu3) — r5 S239 **FIX-ROUND**: two HIGH, both pre-existing on every base (not new writes): regex after a control `)` (`if (s) /"/…`) misread by every text reading; `~{ test }` bodies are code outside every region. Five rounds of text readings each lost to one more misread. r6 direction: add impl#1's own AST as the authoritative binder reading (union, fail-closed; parse failure/timeout refuses), plus a regex-anywhere reading and test bodies as regions. Brief: `s489-briefs/fu3-r6-full.md`. r6 status: SEE §1a. **Do not arm until an r6 S239 re-review is CLEAN.**
-- **s489-analyze-m** (#2394 LOWs L1–L6/N1/N2, message-level) — stopped at wrap before any item began; no branch kept. Re-dispatch from `s489-briefs/analyze-m-full.md` (base origin/main once #2394 merged); items in folded-next "#2394 review LOWs". Lane note: a bailed hook leaves untracked `compiler/tests/**/_tmp_*` dirs that break the next run (s466-server-param-defaults "table t already exists") — delete them.
-- Old open PRs left untouched: #1448, #580.
+## 1. In flight at wrap (none armed)
+- **#2447** (s490-fix-s66-grants — `scrml fix --s66` gives a written legacy sequence cell its least §66.12 grants) — r5 pushed @ **3c8136c36**, CI to confirm. r0–r4 S239 each FIX-ROUND, every one a new door of one class (trusting that a name means its host binding). r5 closes the class by allow-list over the JS impl#1 emits (`hostRebindSiteJs`: every write rooted at a declared binding; no non-literal computed key on an undeclared root; a host name's value never enters program values; no code-from-text), any call = possible in-place write, scalar trust only for primitives by construction, zero-error compile required. Measured: 0 new writes vs r4 and base on every sweep; conformance PASS 1045→1038 vs base (all → NOT-TWINNED); corpus 54 newly refused (33 already refused by the CLI gate). **Owed: owner Q1 (§3), then a fresh S239 r5 review** (brief pattern `items-s490-2447rev-r4.md`; lane artifacts `~/.cache/scrml/review/s490-fix-s66-grants-r5/`).
+- **#2423** (s490-parse-hygiene — refused construct consumed whole; `function*` refused once; `<md>` body; keptStmt) — r5 @ 0a5bdec59, CI green, S239 r5 **FIX-ROUND**: three whole-PR MEDs on well-formed input, all pre-existing in r4 (multi-line head cut at line 1; same-line code after the refused body swallowed; param-default lambda brace cut). Six rounds of the same class. **Direction in `handOffs/s490-carry.md`:** the refused generator's extent = the ordinary function-declaration parser's extent, else narrow the PR to the parts that hold.
+- Peter's drafts #2425 #2436 #2437 #2441 — his lane. Old: #1448, #580.
 
-### 1a. Lane checkpoints at wrap
-- **#2368 r6 — PARTIAL, pushed** (origin/s489-fix-s66-fu3 @ 844dd19e9, hook PASS 61353/0). Built: `astArmBinders(ast)` (impl#1's own tree — every identifier in any arm pattern/binding, misparsed match bodies, rawArms via impl#1's own splitters, masked `__scrml_match_*` strings, markup `<match>`, `given` rebinds, raw-held text from the first `match`/`!{`), `~{ }` test groups as code regions, `regexAnywhereStarts` in maybeLit. No new parse. On the reviewer's 81 files: 0 new writes vs all 5 bases; all 25 h1-* + n-TZ / nb-TB / nb-TT refused; controls still write. **Owed before S239 r6:** (1) tests pinning h1-* (N,B,T,L,S × twin), p-ml-cont-crlf, p-linelit-tick, n-TZ/nb-TB/nb-TT + controls, and an AST-only shape; (2) full 429×14 sweep boot 0/1 on an exact-commit tree; (3) corpus dry-runs vs 5 bases — the AST reading may over-refuse (words in pattern strings, guard names, `<Some(v)>`); (4) linearity; (5) ≥8 mutants incl. item-1-alone; (6) `}` regex-start in blankCodeText; (7) PR body "r6" section. Lane notes: `~/.cache/scrml/review/s489-fix-s66-fu3-r6/progress.md`. Resume with a fresh lane from that branch; brief `s489-briefs/fu3-r6-full.md` + this list.
-- **#2393 r1 — DONE, pushed** (origin/s489-parse-i @ d7a70b5e3, main merged in; hook PASS 61949/0). Design (a): the parser's E-NEW is made for every `new` and never removed by the parser; meta fNew, only on visiting a `^new` mark, reports E-META-001 at the callee; the driver (`slice-m2/lowered.js` → `parse.withoutMetaJudgedNew`) drops an E-NEW only when an E-META-001 stands at that construction's callee — so a mark meta never visits keeps its E-NEW. Closes HIGH-1, LOW-1, LOW-2. Lane: 0 newly accepted vs main on 315 probes + corpus 5603; conformance identical; mutants: R10/R13/R16/R4/R8/R9/R12/R14 + 16/17 new killed, R15/R11/N9 argued equivalent. **Watch in the S239 r1 re-review:** the driver drop is a TEXT match between two reports (callee right after `new`, only whitespace/`(` between) — the clean channel (meta hands back replaced offsets) needs analyze.scrml's TypedProgram; attack that match (a different construction whose callee starts at the same text offset? multi-file?). Residual: E-COMPONENT-035 not reported when a child's `new` is replaced (same as main). Freeze d7a70b5e3, brief from `s489-briefs/rev-2393.md` pattern.
-
-## 2. Rulings this session (verbatim in user-voice §S488 / §S489)
-- S489 owner: "adopt the spike as opt-in; single-in-single per your rec"; "reserve struct, per your rec"; "int too, same rule"; "number, string and bool too, same rule"; "refuse re-exports"; "close it, and local aliases too, per your rec"; "I gotta say, I don't like any of these questions. new, promise, these are javascript messes" → `new` / `Promise` types / dynamic keys OUT; "yes, and rewrite the rest as scrml examples"; "all per your rec" (A–F).
-- **PA-RULED (veto list, S489):** fix-s66-superset; engine-owner-revert; single-redundant-any-depth; fix-s66-at-exempt; fix-s66-boot-reads-keeps-superset; reserve-type-case-as-written; notin-eval; new-host-target; dynamic-key-code; meta-locals-runtime; **engine-under-program-cell-state-child** (new at wrap: #2380 LOW-4 derivation). (RETRACTED: not-signed-operand.)
+## 2. Rulings this session (verbatim in user-voice §S490)
+- S489 §3 Qs "all per your rec"; scrml:reply A1–A8, sliding sessions B1–B3, logic-string escapes C1 ("all your recs"); #2416 items ("your recs. go"); #2419 OQ-A–D + session residue ("your recs"); §6.7.4 known set ("your rec").
+- **"allow handle() params with type annotations"** → `-S490-handle-params-annotated`.
+- **"your recs on the rest"** → `-S490-fn-param-recursive-self-pass`, `-component-migration-siblings`, `-line-terminators`, `-fix-s66-meta-closure`, `-slice-shapes`.
+- **"your recs on peter's too"** → `-S491-self-write-new-payload`, `-S491-engine-type-only-import`, `-S491-bun-floor`.
+- **PA-RULED (veto list):** `-S490-asis-typed-sink-refused` (INTERIM) amended to `-S490-asis-allowed-uses-only` (allow-list of six uses); `-S490-gen-refusal-extent-own-braces`; log-arg-server-call-refused; arguments-reexport.
+- "we should wrap this session once appropriate" → this wrap.
 
 ## 3. OWNER QUESTIONS (open, each with a PA rec)
-1. **`arguments` as a binding name.** Rec: ban it.
-2. **`~` operator** — §32 owns it. Rec: strike it from §14.8.9.
-3. **Typed arrays with `new` out** (no constructor). Rec: INTERIM `from`/`of` statics; PERMANENT a fixed-width numeric tape.
-4. **A user type named `Promise`.** Rec: refuse it (the parser already reports E-PROMISE on it in union / `waiting` positions — #2393 residual).
-5. **`arguments` directly in an inline-handler block** (E-SCOPE-001 today; an arrow in the same handler gets E-ARGUMENTS-NOT-IN-SCRML). Rec: E-ARGUMENTS-NOT-IN-SCRML.
-6. **HTTP response with status/headers once `new Response` is out** (§34 E-PROTECT-005 / §40.3.5 / 11 protect conformance cases) **+ a regex form** (§50.10.1 `new RegExp`). Rec: a scrml response form; INTERIM a `<host>` binding.
-- Older: S487 §3 Qs — see `handOffs/hand-off-487-cont.md` §3 and user-voice §S488 for which were ruled (Q2/Q5/Q8/Q10 S488).
+1. **#2447 r5 decision 1 — the PR's headline shape is now refused.** `@items = load()` into a struct tape is refused wherever the program makes any call (F1: any call may write in place), and `load()` is itself a call. Cost: 17 conformance moves (4 PASS twins), 19 corpus files. **Rec:** a call of a *server-placed* function returns a fresh value (decoded off the wire, no other holder) — exempt it from F1. Sound because r5's class rule already guarantees the name is the program's own function. PERMANENT answer later: value-flow over the compiled JS.
+2. **#2447 r5 decision 2 — F4 (zero-error compile) costs the twin generator** 13 PASS twins vs r4 (7 vs base) on error-expecting conformance cases that hold a tape. **Rec:** keep F4 (as directed); no carve-out.
+3. **#2453 ruling-7 reading:** an unequal-payload self-write (`Busy(3)` → `Busy(4)`) is judged by `rule=` (commits only where the state lists its own variant; else E-ENGINE-INVALID-TRANSITION), vs always permitted. **Rec:** keep the lane's reading (same as any transition; author keeps control). Pin a case either way.
+4. **§51.0.F.1 ⚑ OPEN (from #2453):** once `.X → .X` is a real transition, what do history capture, timer re-arm, the idle-watchdog reset, and a self-target `<onTransition>` do? **Rec:** treat it exactly as a transition between distinct variants (capture, re-arm, reset, fire) — no special case.
+5. **#2453 deferral:** `raw-content/component-prop-displays-as-text` — in §66 the prop sits in a raw `<pre>` where §4.17 makes `${t}` literal, but impl#1's legacy expansion substitutes it. **Rec:** §4.17 wins (literal); the legacy case documents legacy behaviour only.
 
 ## 4. PA misses (lessons)
-- **Lane measurements were false three times** (#2368 r3 sweep imported HEAD from its own worktree; r4 "0 NEW-WRITE" false; #2386 "24/24 mutants" and #2393 "41/41" did not reproduce — reviewer killed 6/16). Fix: every review brief says "re-measure on exact commits; verify each harness import path is that tree's own".
-- **Whack-a-mole on #2368** (fix-s66 arm binders): r1–r5 each closed one instance of "a misread hides a binder". The PA should have redirected to impl#1's own AST after the second sibling, not the fifth.
-- **Removed a frozen review tree too early** (s489-2393rev) — harmless (the r1 review re-freezes), but remove review trees only after the PR merges.
-- Auto-merge sometimes did not register on the first `--auto` call — always confirm with `gh pr view N --json autoMergeRequest`.
+- **CI not checked per round:** #2423's required `gate` was red r0–r4 (a claim-gate pin) until the r4 reviewer read it. Now in memory: `gh pr checks N` at every hand-back; briefs require green CI before hand-back.
+- **Took a lane's trade as a default** (#2423 r3 D1 head-line cut) that hid every later error on ordinary code → ruled `-gen-refusal-extent-own-braces` after r4.
+- **Whack-a-mole again** on #2447 (5 rounds) and #2423 (6 rounds), despite the S489 lesson. Redirect to the class (allow-list / proven path) after the *second* sibling finding, not the fourth. #2450 did this at r3 and went CLEAN.
+- Recommended an impl#1 security carve-out without checking S471; a rec not checked against §21.3.3 rule 10 (#2398 item 6).
+- `git add -A` in a PA sync worktree committed the `node_modules` symlink (CI all-red) — stage named paths (memory updated).
+- A merge-queue watcher treated "auto-merge cleared on enqueue" as a drop — watch `mergeQueueEntry` instead.
 
 ## 5. NEXT QUEUE (one lane per compiler file; cap 3)
-- **Finish in flight first:** #2393 r1 → S239; #2368 r6 → S239; s489-analyze-m → resume from its branch/progress.md.
-- impl#1 buildAST hang (`return match s { .Pair(")", fn("x", v) :> 1 else :> 0 }`; also after a `\r` in a `//` comment) — check the impl#1 carve-out policy first.
-- Retired-forms detectors for new-expr / promise-value / this-expr / with-stmt (#2388 follow-ups); `bigint` ledger row.
-- fix-s66 timing pins → op counts; impl#1 / fix-s66 meta-local gaps; pre-existing `blankCodeText` quadratic on one line of unclosed quotes.
-- Remaining folded-next OPEN sections (#2380, #2382, #2385, #2386 residue, #2394 LOWs).
-- Apply owner answers to §3 when they come.
+- **Finish in flight first:** #2447 r5 → owner Q1 → S239; #2423 r6 (class direction) → S239.
+- **CI:** `slices (2/3)` runs 14–20 min against a 25-min job limit; it timed out twice this session (#2450, #2453). Split slices into 4 legs.
+- **Bootstrap analyze** (after nothing — #2450 is in): Request/Response in `handle()`; self-pass in knownSets; slice-shape classifier (§66.12.6 r4); foreign-value asIs gap (g-boot-foreign-value-asis-default-s490); #2423 D2 lift double report; #2450 r3 LOWs; #2422/#2446 carried pins (`handOffs/s490-carry.md`).
+- **parse/lex** (after #2423): U+2028/2029 line terminators (g-boot-line-terminators-u2028-s490).
+- **fix-s66 translator** (after #2447): O35 classifyInit literal; S485 struct synthesis; `;` insertion for the s437 cases; `<theme>` bodies (3 parked §66.15 siblings in `~/.cache/scrml/review/s490-spec-rulings2/park/`); #2411 r2 LOWs.
+- **Conformance:** §66.15 sibling checks unbuilt on the bootstrap (g-boot-s66-sibling-checks-unbuilt-s490).
+- Later: asIs Core-type lane (param/field/cell); element:md; refinement checks; element:api; cost lane (cubic call-chain cost, #2446 INFO).
