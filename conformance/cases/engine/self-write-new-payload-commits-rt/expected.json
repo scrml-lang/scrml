@@ -1,0 +1,30 @@
+{
+  "id": "engine-self-write-new-payload-commits-rt",
+  "description": "§51.0.F.1 / §51.0.B.1 (S491) — a write of the CURRENT variant with an UNEQUAL payload commits: in `.Busy(3)`, `@phase = .Busy(4)` (#bump; `.Busy`'s `rule=` lists `.Busy`, as §51.0.B.1's examples do) leaves the engine in `.Busy(4)`. The payload is never dropped silently.",
+  "language-version": "1.0",
+  "spec": "§51.0.F.1",
+  "provenance": "ruling:user-voice-scrml.md-S491-self-write-new-payload;lane:s490-spec-rulings2",
+  "rationale": "§51.0.F.1 (S491, ruling:user-voice-scrml.md-S491-self-write-new-payload — \"a write of the CURRENT variant with an UNEQUAL payload COMMITS (it is a transition to the same variant with new data; transition rules / `<onTransition>` / effects apply as for any permitted transition) … Data is never dropped silently\"). #start takes `.Idle` → `.Busy(3)`; #bump writes `.Busy(4)` while in `.Busy(3)`: the payloads are unequal (§45), so the write is a transition `.Busy` → `.Busy`, permitted by `.Busy`'s `rule=(.Busy | .Idle)`, and the cell holds `.Busy(4)`. Both implementations commit it on this §66 `single` form; impl#1's legacy `<engine>` path drops it (engine/self-write-new-payload-legacy-engine-rt, carried g-impl1-self-write-new-payload-dropped-s491).",
+  "expect": {
+    "codes": [],
+    "notCodes": [
+      "E-ENGINE-INVALID-TRANSITION"
+    ],
+    "input": [
+      {
+        "click": "#start"
+      },
+      {
+        "click": "#bump"
+      }
+    ],
+    "state": {
+      "phase": {
+        "variant": "Busy",
+        "data": {
+          "n": 4
+        }
+      }
+    }
+  }
+}

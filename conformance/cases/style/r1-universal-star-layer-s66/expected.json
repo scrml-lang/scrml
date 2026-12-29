@@ -1,0 +1,29 @@
+{
+  "id": "style-r1-universal-star-layer-s66",
+  "description": "§66.15 sibling of `style/r1-universal-star-layer` (S490): the same contract, with the component written in the §66.15 form — a declaration with typed attributes and `renders` (`<x:struct/>` + `renders` for a zero-prop one) — and the rest of the program in the §66 dialect. Added to the legacy contract: `notCodes` E-MARKUP-001 — the declaration is read as a declaration, not an unknown element. Legacy description: §65.2.4 R1 — a universal `*` rule is an author-reset FLOOR (a LOWER layer, §65.5), not a same-level conflict. `* { padding: 0 }` overlapping `.btn { padding: 16px }` on `<button class=\"btn\">` is a deterministic layer (the author expects the specific rule to win), NOT E-STYLE-CONFLICT. The commonest opening lines of a stylesheet must not false-fire — neither the hard error nor the soft warning.",
+  "language-version": "1.0",
+  "spec": "§65.2.4, §65.5",
+  "provenance": "ruling:user-voice-scrml.md-S490-component-migration-siblings;lane:s490-spec-rulings2",
+  "source-test": "compiler/tests/unit/css-conflict-check.test.js",
+  "rationale": "§65.2.4 R1 (ratified 2026-07-08): universal `*` / bare-root (`html`/`body`) rules resolve BELOW class/id/specific author rules in the §65.5 precedence order — an overlap between them and a specific rule is a deterministic LAYER, not a conflict. This carve-out removed 65% of would-be-hard findings in the §65.11 dry-run with zero loss of real signal. (§66.15 sibling — ruling:user-voice-scrml.md-S490-component-migration-siblings: the component is setup here, not the subject; §66.15.1: \"A declaration with typed attributes and a `renders` clause IS the component.\")",
+  "expect": {
+    "codes": [],
+    "notCodes": [
+      "E-STYLE-CONFLICT",
+      "W-STYLE-CONFLICT-POSSIBLE",
+      "E-MARKUP-001"
+    ]
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-s66-component-decl-unimplemented-s490",
+      "fails": {
+        "codes": [
+          "emitted:E-MARKUP-001=2",
+          "emitted:E-STMT-NO-EFFECT=1",
+          "forbidden:E-MARKUP-001"
+        ]
+      }
+    }
+  }
+}

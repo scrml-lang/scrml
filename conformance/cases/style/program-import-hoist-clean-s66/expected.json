@@ -1,0 +1,32 @@
+{
+  "id": "style-program-import-hoist-clean-s66",
+  "description": "§66.15 sibling of `style/program-import-hoist-clean` (S490): the same contract, with the component written in the §66.15 form — a declaration with typed attributes and `renders` (`<x:struct/>` + `renders` for a zero-prop one) — and the rest of the program in the §66 dialect. Added to the legacy contract: `notCodes` E-MARKUP-001 — the declaration is read as a declaration, not an unknown element. Legacy description: §65.8 — a program-global `#{}` carrying a top-level `@import` compiles clean. Program-global `#{}` is wrapped in `@layer global { … }`, but `@charset`/`@import` are INVALID inside a `@layer {}` block (the browser drops them). Wave-1 emission (emit-css.ts `hoistCharsetAndImports`) lifts the `@import` out of the wrapper to its legal stylesheet position (after the `@layer name;` order declaration, before any block) while the remaining program-global rules stay inside `@layer global`. The emitted ordering shape is asserted in the source unit test; here we prove the `@import`-bearing program-global block compiles clean.",
+  "language-version": "1.0",
+  "spec": "§65.8",
+  "provenance": "ruling:user-voice-scrml.md-S490-component-migration-siblings;lane:s490-spec-rulings2",
+  "source-test": "compiler/tests/unit/css-wave1-emission.test.js",
+  "rationale": "§65.8: a program-global `#{}` with an `@import` is valid input; the hoist is additive emission and must fire NO diagnostic. This guards the CSS-ordering-law hoist against re-introducing a compile error, complementing the unit test that asserts the emitted `@import`-above-`@layer global {}` shape. (§66.15 sibling — ruling:user-voice-scrml.md-S490-component-migration-siblings: the component is setup here, not the subject; §66.15.1: \"A declaration with typed attributes and a `renders` clause IS the component.\")",
+  "expect": {
+    "codes": [],
+    "notCodes": [
+      "E-STRUCTURAL-ELEMENT-MISPLACED",
+      "E-MARKUP-001"
+    ],
+    "notCodePrefixes": [
+      "E-THEME-",
+      "E-STYLE-"
+    ]
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-s66-component-decl-unimplemented-s490",
+      "fails": {
+        "codes": [
+          "emitted:E-MARKUP-001=2",
+          "emitted:E-STMT-NO-EFFECT=1",
+          "forbidden:E-MARKUP-001"
+        ]
+      }
+    }
+  }
+}

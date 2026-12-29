@@ -1,0 +1,35 @@
+{
+  "id": "defer-outside-function-component-handler-neg-s66",
+  "description": "§66.15 sibling of `defer/outside-function-component-handler-neg` (S490): the same contract, with the component written in the §66.15 form — a declaration with typed attributes and `renders` (`<x:struct/>` + `renders` for a zero-prop one) — and the rest of the program in the §66 dialect. Added to the legacy contract: `notCodes` E-MARKUP-001 — the declaration is read as a declaration, not an unknown element. Legacy description: §19.16.3 rule 4 — `defer` in an event-handler attribute inside a component definition (`const Btn = <button onclick=${ defer [1].forEach(f) }>`) is E-DEFER-OUTSIDE-FUNCTION, exactly once. A component body is carried as raw markup text until it is expanded at each use, and a handler attribute is not a function-declaration body. Before the S432 review fix the default front-end compiled this CLEAN and the button threw a ReferenceError (`defer` is not defined) at click.",
+  "language-version": "1.0",
+  "spec": "§19.16.3",
+  "provenance": "ruling:user-voice-scrml.md-S490-component-migration-siblings;lane:s490-spec-rulings2;ruling:user-voice-S430-P3",
+  "rationale": "§19.16.3 rule 4: `defer` SHALL appear only inside the body of a function DECLARATION; it is E-DEFER-OUTSIDE-FUNCTION in every other position — including a handler attribute of markup written in a component definition. (§66.15 sibling — ruling:user-voice-scrml.md-S490-component-migration-siblings: the component is setup here, not the subject; §66.15.1: \"A declaration with typed attributes and a `renders` clause IS the component.\")",
+  "expect": {
+    "codes": [
+      "E-DEFER-OUTSIDE-FUNCTION"
+    ],
+    "notCodes": [
+      "E-CODEGEN-INVALID-LOGIC",
+      "E-MARKUP-001"
+    ],
+    "codeCounts": {
+      "E-DEFER-OUTSIDE-FUNCTION": 1
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-s66-component-decl-unimplemented-s490",
+      "fails": {
+        "codes": [
+          "emitted:E-DEFER-OUTSIDE-FUNCTION=1",
+          "emitted:E-MARKUP-001=2",
+          "emitted:E-SCOPE-001=1",
+          "emitted:E-STATE-UNDECLARED=2",
+          "emitted:E-STMT-NO-EFFECT=1",
+          "forbidden:E-MARKUP-001"
+        ]
+      }
+    }
+  }
+}

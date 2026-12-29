@@ -1,0 +1,15 @@
+// §51.0.F.1 (S491) — in `.Busy(3)`, a write of `.Busy(3)` (an EQUAL payload) is the no-op, even though
+// `.Busy`'s `rule=` does not list `.Busy`.
+<program>
+    type Phase:enum = { Idle, Busy(n: int) }
+    <phase:Phase=.Idle single>
+        <Idle rule=.Busy/>
+        <Busy rule=.Idle/>
+    </>
+    function start() { @phase = .Busy(3); }
+    function again() { @phase = .Busy(3); }
+    <main>
+        <button id="start" onclick=start()>Start</button>
+        <button id="again" onclick=again()>Again</button>
+    </main>
+</program>

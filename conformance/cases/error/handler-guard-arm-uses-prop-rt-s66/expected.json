@@ -1,0 +1,43 @@
+{
+  "id": "error-handler-guard-arm-uses-prop-rt-s66",
+  "description": "§66.15 sibling of `error/handler-guard-arm-uses-prop-rt` (S490): the same contract, with the component written in the §66.15 form — a declaration with typed attributes and `renders` (`<x:struct/>` + `renders` for a zero-prop one) — and the rest of the program in the §66 dialect. Added to the legacy contract: `notCodes` E-MARKUP-001 — the declaration is read as a declaration, not an unknown element. Legacy description: A component-body handler whose `!{}` guard ARM reads a prop (RT). Clicking runs the .Empty arm with the prop substituted: @r = 9. Before the S440 final round, the component expander substituted props into the guarded call only, never into the arms, so the arm's `n` stayed unbound and the compile failed with E-SCOPE-001.",
+  "language-version": "1.0",
+  "spec": "§19.4.3",
+  "provenance": "ruling:user-voice-scrml.md-S490-component-migration-siblings;lane:s490-spec-rulings2;ruling:user-voice-scrml.md S439 #14 + S440 \"all recs\" (restore conformance); review:S440-final-round-N2",
+  "rationale": "§19.4.3 — a handler handles a failable call with `!{}`, and a component body's handler is no exception. A prop read inside an arm is a prop reference like any other (§15 component props), so it is substituted. (§66.15 sibling — ruling:user-voice-scrml.md-S490-component-migration-siblings: the component is setup here, not the subject; §66.15.1: \"A declaration with typed attributes and a `renders` clause IS the component.\")",
+  "expect": {
+    "codes": [],
+    "notCodes": [
+      "E-MARKUP-001"
+    ],
+    "notCodePrefixes": [
+      "E-ERROR-",
+      "E-CODEGEN-",
+      "E-SCOPE-"
+    ],
+    "input": [
+      {
+        "click": "#b"
+      }
+    ],
+    "state": {
+      "r": 9
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-s66-component-decl-unimplemented-s490",
+      "fails": {
+        "codes": [
+          "emitted:E-MARKUP-001=3",
+          "emitted:E-SCOPE-001=2",
+          "emitted:E-STATE-UNDECLARED=3",
+          "emitted:E-STMT-NO-EFFECT=1",
+          "forbidden:E-MARKUP-001",
+          "prefix:E-SCOPE-001 (matches forbidden E-SCOPE-*)"
+        ],
+        "runtime": "sha256:b7624df35ef5d3f8"
+      }
+    }
+  }
+}

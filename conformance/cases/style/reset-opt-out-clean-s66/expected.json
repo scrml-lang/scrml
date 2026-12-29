@@ -1,0 +1,32 @@
+{
+  "id": "style-reset-opt-out-clean-s66",
+  "description": "§66.15 sibling of `style/reset-opt-out-clean` (S490): the same contract, with the component written in the §66.15 form — a declaration with typed attributes and `renders` (`<x:struct/>` + `renders` for a zero-prop one) — and the rest of the program in the §66 dialect. Added to the legacy contract: `notCodes` E-MARKUP-001 — the declaration is read as a declaration, not an unknown element. Legacy description: §65.3.4 — `<program reset=\"none\">` opts out of the built-in reset. The `reset` attribute is a recognized scrml-specific `<program>` directive (attribute-registry.js), so it fires NO W-ATTR-001 unknown-attribute warning and is NOT forwarded to the rendered HTML as a plain attribute; emit-css.ts drops the whole `@layer reset` block (asserted in the source unit test).",
+  "language-version": "1.0",
+  "spec": "§65.3.4",
+  "provenance": "ruling:user-voice-scrml.md-S490-component-migration-siblings;lane:s490-spec-rulings2",
+  "source-test": "compiler/tests/unit/css-wave1-emission.test.js",
+  "rationale": "§65.3.4: the reset ships DEFAULT-ON; `reset=\"none\"` is the sole opt-out value. Registering `reset` on `<program>` (closed vocab `[\"none\"]`) suppresses the incidental W-ATTR-001 and marks it a compile-time directive. A clean opt-out compile fires no reset/style diagnostics. (§66.15 sibling — ruling:user-voice-scrml.md-S490-component-migration-siblings: the component is setup here, not the subject; §66.15.1: \"A declaration with typed attributes and a `renders` clause IS the component.\")",
+  "expect": {
+    "codes": [],
+    "notCodes": [
+      "W-ATTR-001",
+      "E-MARKUP-001"
+    ],
+    "notCodePrefixes": [
+      "E-STYLE-",
+      "E-THEME-"
+    ]
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-s66-component-decl-unimplemented-s490",
+      "fails": {
+        "codes": [
+          "emitted:E-MARKUP-001=2",
+          "emitted:E-STMT-NO-EFFECT=1",
+          "forbidden:E-MARKUP-001"
+        ]
+      }
+    }
+  }
+}

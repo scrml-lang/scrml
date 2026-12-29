@@ -1,0 +1,47 @@
+{
+  "id": "md-component-body-md-s66",
+  "description": "§66.15 sibling of `md/component-body-md` (S490): the same contract, with the component written in the §66.15 form — a declaration with typed attributes and `renders` (`<x:struct/>` + `renders` for a zero-prop one) — and the rest of the program in the §66 dialect. The legacy case's whole-tree `dom` (which carries impl#1's `data-scrml=\"Note\"` marker) is not carried; its `domAnchored` assertions are. Added to the legacy contract: `notCodes` E-MARKUP-001 — the declaration is read as a declaration, not an unknown element. Legacy description: A static `<md>` in a component body keeps its markdown lines (a `###` heading, a blank line) and renders once per instance; each instance's heading gets its own id.",
+  "language-version": "1.0",
+  "spec": "§67.6",
+  "provenance": "ruling:user-voice-scrml.md-S490-component-migration-siblings;lane:s490-spec-rulings2;ruling:user-voice-scrml.md S462 `<md>` F1 \"a\" (`${…}` inside `<md>` is TEXT-ONLY) · ruling:user-voice-scrml.md S462 `<md>` F2 \"yes a.\" (same closed element/attribute set, same §5.2 URL guard)",
+  "rationale": "§67.2: the body is read as written (dedent only); §67.6: heading ids are deduped page-wide — a slot contributes nothing to a slug, so `### ${title}` slugs to `section` and the second instance gets `section-1`. (§66.15 sibling — ruling:user-voice-scrml.md-S490-component-migration-siblings: the component is setup here, not the subject; §66.15.1: \"A declaration with typed attributes and a `renders` clause IS the component.\")",
+  "expect": {
+    "codes": [],
+    "notCodes": [
+      "E-MARKUP-001"
+    ],
+    "notCodePrefixes": [
+      "E-MD-"
+    ],
+    "domAnchored": [
+      {
+        "selector": "section.note h3",
+        "text": "First",
+        "attr": {
+          "id": "section"
+        }
+      },
+      {
+        "selector": "section.note + section.note h3",
+        "text": "Second",
+        "attr": {
+          "id": "section-1"
+        }
+      }
+    ]
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-s66-component-decl-unimplemented-s490",
+      "fails": {
+        "codes": [
+          "emitted:E-MARKUP-001=3",
+          "emitted:E-SCOPE-001=1",
+          "emitted:E-STMT-NO-EFFECT=1",
+          "forbidden:E-MARKUP-001"
+        ],
+        "runtime": "sha256:45dbb1b42590ce81"
+      }
+    }
+  }
+}

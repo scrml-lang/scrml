@@ -1,0 +1,27 @@
+{
+  "id": "engine-type-only-import-pos",
+  "description": "§21.8 (S491) — importing only an engine's TYPE (`import { Phase } from './engines.scrml'`) does not bring the engine: `<appPhase/>` names nothing in scope, so it is an unknown element, E-MARKUP-001.",
+  "language-version": "1.0",
+  "spec": "§21.8",
+  "provenance": "ruling:user-voice-scrml.md-S491-engine-type-only-import;lane:s490-spec-rulings2",
+  "rationale": "§21.8 (S491, ruling:user-voice-scrml.md-S491-engine-type-only-import — \"importing only an engine's TYPE does not bring the engine; a program that writes or reads the engine must import its name\"). `engines.scrml` exports the type `Phase` and the engine `appPhase`; `case.scrml` imports only `Phase`, so `appPhase` is not in scope and `<appPhase/>` is not a declaration in scope: E-MARKUP-001 (§4.1). The twin `engine/engine-name-import-neg` imports the name and is clean. impl#1 brings the engine in with its type (carried, g-impl1-engine-type-only-import-brings-engine-s491).",
+  "expect": {
+    "codes": [
+      "E-MARKUP-001"
+    ],
+    "severity": {
+      "E-MARKUP-001": "error"
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-engine-type-only-import-brings-engine-s491",
+      "fails": {
+        "codes": [
+          "missing:E-MARKUP-001",
+          "severity:code 'E-MARKUP-001' did not fire (expected severity error)"
+        ]
+      }
+    }
+  }
+}
