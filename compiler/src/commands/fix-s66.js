@@ -5764,10 +5764,32 @@ const PRIMITIVE_RETURNING_METHODS = new Set([
 function mapPrimitive(e, p, n) {
   if (!e || typeof e !== "object") return false;
   if (e.kind === "ident" && e.name === p) return true;
-  if (freshElement(e, n)) return true;
+  if (primitiveElement(e, n)) return true;
   if (e.kind === "call" && !e.optional && e.callee && e.callee.kind === "member" && !e.callee.computed && !e.callee.optional
     && PRIMITIVE_RETURNING_METHODS.has(e.callee.property)) return mapPrimitive(e.callee.object, p, n);
   return false;
+}
+
+/**
+ * s490-fix-s66-grants-r5 (scalarLie): is an ExprNode written INTO a tape a JS PRIMITIVE by construction — a literal (not an
+ * array / object literal: those are fresh, but objects), a value of a primitive-producing operator (a comparison,
+ * arithmetic, `+`, `!` / `typeof` …), a template string, the tape's own `.length`? `freshElement` asks whether no other
+ * holder can reach a value; this asks whether it is no object at all (an object a `string` tape holds can still be
+ * mutated through an `<each>` binder — impl#1 does not check a tape's element type).
+ */
+function primitiveElement(e, n) {
+  if (!e || typeof e !== "object") return false;
+  switch (e.kind) {
+    case "lit": return true;
+    case "binary": return TAPE_CONSUMING_BINARY.has(e.op);
+    case "unary": return TAPE_CONSUMING_UNARY.has(e.op);
+    case "member": return e.property === "length" && !!e.object && e.object.kind === "ident" && e.object.name === `@${n}`;
+    default: return false;
+  }
+}
+/** A whole value written into a tape whose elements are each a primitive by construction or the tape's own (`...@x`). */
+function primitiveArray(e, n, cellOf) {
+  return !!e && e.kind === "array" && Array.isArray(e.elements) && e.elements.every((z) => primitiveElement(z, n) || (z && z.kind === "spread" && cellOf(z.argument) === n));
 }
 
 /** A callback argument: a literal lambda (ExprNode or arrow escape hatch) and its parameter count, or null. */
@@ -5871,7 +5893,7 @@ export function tapeUseEvents(root, cx) {
         const added = first ? els.slice(1) : els.slice(0, -1);
         // `fresh`: every element written in is one no other holder can reach (freshElement) — else, on a tape of
         // non-scalar elements, the write is admitted only where the project mutates nothing in place
-        ev(n, "write", x, { grant: first ? "append" : "prepend", fresh: added.every((z) => freshElement(z, n)), why: first ? "`@x = [...@x, e]`" : "`@x = [e, ...@x]`" });
+        ev(n, "write", x, { grant: first ? "append" : "prepend", fresh: added.every((z) => freshElement(z, n)), prim: added.every((z) => primitiveElement(z, n)), why: first ? "`@x = [...@x, e]`" : "`@x = [e, ...@x]`" });
         ev(n, "safe", x, { why: "the tape read by its own edit shape" });
         for (const z of added) expr(z, tcAlias("an element written into a tape"), x);
         return;
@@ -5891,8 +5913,8 @@ export function tapeUseEvents(root, cx) {
         // the callback's own element back (`(x) => x`), a primitive by construction, or a primitive's own method on it
         // (`(x) => x.toUpperCase()` — mapPrimitive) keeps a scalar tape scalar
         const p0 = lam && Array.isArray(lam.params) && lam.params.length >= 1 ? lam.params[0]?.name : null;
-        const mapFresh = m === "map" && lb && (freshElement(lb, n) || (typeof p0 === "string" && mapPrimitive(lb, p0, n)));
-        ev(n, "write", x, { grant: m === "filter" ? "remove" : "write", keeps: m === "filter", fresh: !!mapFresh, why: `\`@x = @x.${m}(…)\`` });
+        const mapPrim = m === "map" && lb && typeof p0 === "string" && mapPrimitive(lb, p0, n);
+        ev(n, "write", x, { grant: m === "filter" ? "remove" : "write", keeps: m === "filter", prim: !!mapPrim, why: `\`@x = @x.${m}(…)\`` });
         return ev(n, "elem", x, { why: `the callback of \`@x = @x.${m}(…)\`` });
       }
       if (m === "reverse" && args.length === 0) {
@@ -5904,7 +5926,7 @@ export function tapeUseEvents(root, cx) {
       ev(n, "unsafe", x, { why: `\`@x = @x.${m}(…)\` (its §66.11.2 class is not mechanical: SPEC §66.12.6 rule 4 and the bootstrap's classifier differ, or §66 and JS disagree on its result)` });
       return expr(value, TC_CONSUMED, x);
     }
-    ev(n, "write", x, { grant: "replace", fresh: freshLiteral(value), why: "a whole-value write (§66.11.2: unclassified → `replace`)" });
+    ev(n, "write", x, { grant: "replace", fresh: freshLiteral(value), prim: primitiveArray(value, n, cellOf), why: "a whole-value write (§66.11.2: unclassified → `replace`)" });
     return expr(value, tcAlias("a value written into a tape cell"), x);
   };
 
@@ -5969,7 +5991,7 @@ export function tapeUseEvents(root, cx) {
           return expr(args, tcAlias(`an argument of \`.${c.property}(…)\``), x);
         }
         if (c && c.kind === "ident" && typeof c.name === "string" && !c.name.startsWith("@")) {
-          if (c.name === "reset" && args.length === 1 && cellOf(args[0])) return ev(cellOf(args[0]), "write", x, { grant: "replace", fresh: true, why: "`reset(@x)`" });
+          if (c.name === "reset" && args.length === 1 && cellOf(args[0])) return ev(cellOf(args[0]), "write", x, { grant: "replace", fresh: true, prim: true, why: "`reset(@x)`" });
           // any named function — a host one (`String`, `alert`, `parseInt` …) included — holds its arguments: a host
           // binding can be rebound by any program (`window.alert = (v) => v.pop()`; s490-fix-s66-grants-r4 F-A)
           return expr(args, tcAlias(`an argument of \`${c.name}(…)\``), x);
@@ -6027,7 +6049,7 @@ export function tapeUseEvents(root, cx) {
         return escape(e, tc, x);
       case "reset-expr": {
         const n = cellOf(e.target);
-        if (n) return ev(n, "write", x, { grant: "replace", fresh: true, why: "`reset(@x)`" });
+        if (n) return ev(n, "write", x, { grant: "replace", fresh: true, prim: true, why: "`reset(@x)`" });
         return unsafeAll(e, "a `reset(…)` target that is not one cell", x);
       }
       case "sql-ref":
@@ -9160,6 +9182,16 @@ function fixS66Unguarded(source, opts = {}) {
     // write that is not one makes the tape's elements possibly shared objects (sharing, escape and compare read it so)
     let scalarLie = null;
     let compare = null; // `.includes` / `.indexOf` … on elements (the first one) — decided once the writes are read
+    // the same for a never-written / DERIVED tape: its elements are what its initializer holds — a literal of primitives,
+    // or a `.map(…)` whose callback returns a primitive by construction; anything else may hold an object
+    // (`const <ys>: string[] = @xs.map((x) => ({ n: 1 }))`)
+    if (unwritten && scalar && !isMap) {
+      const ie = node.initExpr ?? null;
+      const lam = ie && ie.kind === "call" && ie.callee && ie.callee.kind === "member" && ie.callee.property === "map" && Array.isArray(ie.args) && ie.args.length === 1 ? tapeLambda(ie.args[0])?.node : null;
+      const lb = lam && lam.kind === "lambda" && lam.body && lam.body.kind === "expr" ? lam.body.value : null;
+      const cellOfIe = (z) => (z && z.kind === "ident" && typeof z.name === "string" && z.name.startsWith("@") ? z.name.slice(1) : null);
+      if (!(ie && (primitiveArray(ie, name, cellOfIe) || (lb && primitiveElement(lb, name))))) scalarLie = "its initializer (a derived value may hold an object)";
+    }
     for (let fi = 0; fi < cellFiles.length; fi++) {
       const r = resolver.resolveCell(fi, name);
       if (r && !(r.file === 0 && r.decls.length === 1 && r.decls[0] === node)) {
@@ -9202,11 +9234,10 @@ function fixS66Unguarded(source, opts = {}) {
           grants.add(e.grant);
           // a whole value that may be held elsewhere (`@x = v`), or an element written in that may be (`[...@x, t]`) —
           // on a scalar tape too: impl#1 does not check that `t` is a primitive (r5, scalarLie above)
-          if (!e.fresh) {
-            if (e.grant === "replace" || e.grant === "append" || e.grant === "prepend") shareable ??= `${e.why}${at}${scalar && e.grant !== "replace" ? ` (a \`${elem}\` tape — but impl#1 does not check a tape's element type: the value written in may be an object)` : ""}`;
-            // a write that puts a value in (not `pop` / `shift` / `filter` / `reverse`, which keep the tape's own elements)
-            if (scalar && (e.grant === "replace" || e.grant === "append" || e.grant === "prepend" || (e.grant === "write" && !e.keeps))) scalarLie ??= `${e.why}${at}`;
-          }
+          if (!e.fresh && (e.grant === "replace" || e.grant === "append" || e.grant === "prepend")) shareable ??= `${e.why}${at}${scalar && e.grant !== "replace" && !e.prim ? ` (a \`${elem}\` tape — but impl#1 does not check a tape's element type: the value written in may be an object)` : ""}`;
+          // a write that puts a value in (not `pop` / `shift` / `filter` / `reverse`, which keep the tape's own elements) that
+          // is not a primitive by construction (a FRESH `{ n: 1 }` is still an object)
+          if (scalar && !e.prim && (e.grant === "replace" || e.grant === "append" || e.grant === "prepend" || (e.grant === "write" && !e.keeps && !e.selfEdit))) scalarLie ??= `${e.why}${at}`;
           continue;
         }
         return no(`an unclassified use${at}`);

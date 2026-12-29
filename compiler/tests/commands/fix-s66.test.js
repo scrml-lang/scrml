@@ -7951,10 +7951,12 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     refusedLocked("...@ys, an alias mutated", D(`<button onclick=f()>go</button>`, `function f() { const w = [...@ys]; w[0].done = true }`), "`...@x`", "ys");
     // r5 F1: the derived tape's struct elements leave it (`<each>`) and the project makes calls (`.filter(…)`, `add()`) — refused
     refusedLocked("in=@ys with calls", D(`<ul><each in=@ys as t><li>\${t.text}</li></each></ul>`), "the project may mutate a value in place", "ys");
-    // a derived tape of SCALAR elements leaving it: written
-    const ctl = run(P(`<xs>: string[] = []\nconst <ys>: string[] = @xs.filter((t) => t != "a")\n\${ function add() { @xs = [...@xs, "b"] } }\n<button onclick=add()>add</button>\n<ul><each in=@ys as t><li>\${t}</li></each></ul>`));
-    expect(ctl.output).toContain(`<ys:string[]=(@xs.filter((t) => t != "a"))/>`);
+    // a derived tape of SCALAR elements leaving it: written where its initializer holds primitives by construction
+    // (r5 scalarLie: a derived `string[]` is not read as one from its annotation — impl#1 does not check it)
+    const ctl = run(P(`<xs>: string[] = []\nconst <ys>: string[] = @xs.map((t) => t + "!")\n\${ function add() { @xs = [...@xs, "b"] } }\n<button onclick=add()>add</button>\n<ul><each in=@ys as t><li>\${t}</li></each></ul>`));
+    expect(ctl.output).toContain(`<ys:string[]=(@xs.map((t) => t + "!"))/>`);
     expect(ctl.output).toContain(`<xs:string[free, append]=[]/>`);
+    refusedLocked("a derived `string[]` its initializer may fill with objects", P(`<xs>: string[] = []\nconst <ys>: string[] = @xs.filter((t) => t != "a")\n\${ function add() { @xs = [...@xs, "b"] } }\n<button onclick=add()>add</button>\n<ul><each in=@ys as t><li>\${t}</li></each></ul>`), "its initializer (a derived value may hold an object)", "ys");
     // an index read of a derived tape (out of range JS reads `undefined`, §66.12.8 traps); a `when … changes` subscription is no use
     const S = (b) => P(`<xs>: string[] = []\n<n>: int = 0\nconst <ys>: string[] = @xs.filter((t) => t != "a")\n\${ function add() { @xs = [...@xs, "b"] } }\n<button onclick=add()>add</button>\n${b}`);
     refusedLocked("an index read of a derived tape", S(`<p>\${@ys[0]}</p>`), "an index read", "ys");
@@ -7999,8 +8001,9 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     const mk = `\${ function mk() -> Task[] { return [{ id: 1, text: "a", done: false }] } }`;
     // S08: a derived tape whose type is inferred (the deferred pass) has its uses read too
     refusedLocked("an inferred derived tape, iterated and mutated", P(`${TD}${mk}\nconst <ys> = mk()\n\${ function f() { for (const t of @ys) { t.done = true } } }\n<button onclick=f()>go</button>\n<p>\${@ys.length}</p>`), "an iteration's binder", "ys");
-    // (r5 F1: a struct tape's element leaving it beside a call is refused — the inferred, unmutated control is a scalar one)
-    expect(run(P(`\${ function mks() -> string[] { return ["a"] } }\nconst <ys> = mks()\n<ul><each in=@ys as t><li>\${t}</li></each></ul>`)).output).toContain("<ys:string[]=(mks())/>");
+    // (r5: an inferred derived tape's elements are read from its initializer — `mks()` may return objects — so the deferred
+    // pass refuses even the unmutated one; that refusal is itself the read this pin is about)
+    refusedLocked("an inferred derived tape, its initializer unread", P(`\${ function mks() -> string[] { return ["a"] } }\nconst <ys> = mks()\n<ul><each in=@ys as t><li>\${t}</li></each></ul>`), "its initializer (a derived value may hold an object)", "ys");
     // S16: a declaration reading a refused inferred tape is not written against it (its type was read before the refusal)
     const rd = run(P(`${TD}${mk}\nconst <ys> = mk()\nconst <zs> = @ys\n\${ function f() { for (const t of @ys) { t.done = true } } }\n<button onclick=f()>go</button>\n<p>\${@ys.length}\${@zs.length}</p>`));
     expect([/<ys:/.test(rd.output), /<zs:/.test(rd.output)]).toEqual([false, false]);
@@ -8141,6 +8144,10 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     }
     // a non-`.scrml` file of the import closure is read with the same rule; one the tool cannot parse refuses
     twinRefused("a .js project file", R(`const z = 0`), "a write into `Array`", { auxSources: { "/x/h.js": "export function f() { Array.isArray = () => true; }\n" } });
+    // r5 mutant P02: rebinding the host NAME itself (`Array = …`) — in a `.scrml` file impl#1 reports E-MU-001 (the zero-error
+    // rule refuses); a `.js` closure file impl#1 does not compile is read by the class rule
+    twinRefused("`Array = …` in a .scrml file", R(`Array = function() { return [] }`), "reports an error (E-MU-001)");
+    twinRefused("`Array = …` in a .js project file", R(`const z = 0`), "a write of `Array`, a name the program does not declare", { auxSources: { "/x/h.js": "export function f() { Array = function() { return []; }; }\n" } });
     twinRefused("a .ts project file", R(`const z = 0`), "JS the tool cannot parse", { auxSources: { "/x/h.ts": "export function f(a: number): number { return a; }\n" } });
     expect(twin(R(`const z = 0`), { auxSources: { "/x/h.js": "export function f(o) { o.n = 1; return Math.max(1, 2); }\n" } }).output).toContain(`<xs:string[free, append]=(["i", "j"])/>`);
     // the rule, unit: the first refusal, or null
@@ -8153,13 +8160,13 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
       // r5 mutant pins: an escaped literal key is no plain key; `this` forwarded only as a receiver; only `_scrml_` is the
       // runtime's; only the RUNTIME's call result is a cell's value
       why("let o = {}; o[\"\\x69sArray\"]; Array[\"\\x69sArray\"]"), why("function g() {} function h() { g.call(1, this) }"), why("_x.y = 1"),
-      why("function f() { return {} } f().isArray = 1"), why("var _x = globalThis"),
+      why("function f() { return {} } f().isArray = 1"), why("var _x = globalThis"), why("JSON = 1"), why("[Math] = [1]"),
     ].map((w) => (w === null ? null : w.slice(0, 24)))).toEqual([
       "a write into `Array`, a ", "the value of `Array`, a ", "a write into `o`, a name", "the value of `k`, a name", "a call of `eval` (code f",
       "a call of `Function` (co", "`setTimeout` with no fun", "a dynamic `import(…)` of", "a `with` statement (its ", "a write into `this`",
       "the value of `this` (the", "a write into `Array`, a ", "JS the tool cannot parse",
       "a computed member access", "the value of `this` (the", "a write into `_x`, a nam",
-      "a write into a value no ", "the value of `globalThis",
+      "a write into a value no ", "the value of `globalThis", "a write of `JSON`, a nam", "a write of `Math`, a nam",
     ]);
     for (const ok of ["let o = {}; o.a = 1; o[\"b\"] = 2; o[0] = 3", "function f(t) { t.done = true; arguments[0]; }", "typeof window === \"undefined\"", "setTimeout(() => 1, 0)",
       "const k = Math.max(1, 2); console.log(k)", "const { a, b: [c] } = { a: 1, b: [2] }", "import(\"pg\")", "_scrml_g.document.x = 1; var _scrml_g2 = globalThis",
@@ -8189,6 +8196,8 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
   test("(34) r5 (r4 review rt4/sc1): impl#1 does not check a tape's element type — a scalar tape a local is appended to is not read as scalar", () => {
     const sc1 = `<program>\n<xs>: string[] = []\n<k>: int = 0\n\${ function mk() { return { n: 1 }; } }\n\${ function h() { const o = mk(); @xs = [...@xs, o]; o.n = 9; @k = @k + 1; } }\n\${ function f() { const ys = [...@xs]; ys[0].n = 5; @k = @k + 1; } }\n<button id="c" onclick=h()>h</button>\n<button id="b" onclick=f()>go</button>\n<p id="o">\${@xs.map((p) => p.n).join(",")}</p>\n<p id="q">\${@k}</p>\n</program>\n`;
     twinRefused("sc1", sc1, "impl#1 does not check a tape's element type");
+    // a FRESH object (no other holder) appended to a `string` tape is still an object an `<each>` binder can mutate
+    refused("a fresh object appended", P(`<xs>: string[] = ["a"]\n<k>: int = 0\n\${ function f(t) { t.n = 9; @k = @k + 1; } }\n<button onclick={ @xs = [...@xs, { n: 1 }]; }>add</button>\n<ul><each in=@xs as t><li><button onclick=f(t)>\${t.n}</button></li></each></ul>\n<p>\${@k}</p>`), "impl#1 does not check a tape's element type");
     // an element leaving a scalar tape whose writes may put an object in it; a compare of such elements
     const S = (w, use) => P(`<xs>: string[] = []\n\${ function f(v) { ${w} } }\n<button onclick=f("a")>go</button>\n${use}`);
     refused("escape", S(`@xs = [...@xs, v]`, `<ul><each in=@xs as t><li>\${t}</li></each></ul>`), "the project may mutate a value in place");
