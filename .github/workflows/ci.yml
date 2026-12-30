@@ -516,6 +516,11 @@ jobs:
       # Placement is deliberate: AFTER the gauntlet step, which materialises benchmarks/todomvc/dist (S469:
       # `pretest` now builds it too, so the script carries NO env-exclusions). NOT in pre-push: local environments vary more
       # than CI, and a local difference is what made the first recorded baseline wrong.
+      # s492-ci-flakes: the script first PREWARMS the slice-m2 bootstrap bundle (24 tier files spawn scrml-boot
+      # under 120 s test budgets; a cold build inside them failed test after test until the job hit its 20-min
+      # timeout — runs 52774348153 / 52827276720 / 52536140787 / 52552198512 cancelled, 52345243825 failed),
+      # prints each failure as it happens, and kills the tier at BROWSER_TIER_DEADLINE_S (900 s), naming
+      # where it stopped — so a hang fails the step, named, before the job budget.
       - name: Browser tier failure NAME-SET gate (S313 — a regression here blocks)
         run: bun scripts/browser-baseline.ts --check
 

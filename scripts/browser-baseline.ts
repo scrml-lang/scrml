@@ -46,7 +46,7 @@
 import { readFileSync, writeFileSync, existsSync, readdirSync } from "fs";
 import { join, dirname } from "path";
 import { fileURLToPath } from "url";
-import { spawn } from "child_process";
+import { spawn, spawnSync } from "child_process";
 import { createInterface } from "readline";
 import { PassThrough } from "stream";
 
@@ -157,7 +157,62 @@ async function runTier(): Promise<{
     console.error(`\n  HARNESS ERROR — ${TIER} now has subdirector${skippedDirs.length === 1 ? "y" : "ies"} (${skippedDirs.join(", ")}) that this non-recursive walk would SILENTLY DROP. Make the walk recursive before running the gate.\n`);
     process.exit(2);
   }
-  const child = spawn("bun", ["test", ...tierFiles], { cwd: REPO_ROOT });
+  // s492-ci-flakes — the tier runs in a PROCESS GROUP of its own (`detached`), so the deadline below can kill
+  // it whole (a test's spawned `scrml-boot` and that one's bundle-build child, not only bun test), and so the
+  // processes a test leaked are reaped when the tier ends (bun test kills a timed-out test's direct child
+  // only: its grandchildren — a bundle build — kept building, and each next test's build took over the dead
+  // holder's lock and started another; 5 concurrent impl#1 builds, measured under a CPU quota).
+  const child = spawn("bun", ["test", ...tierFiles], { cwd: REPO_ROOT, detached: true });
+  const killGroup = (): boolean => {
+    try {
+      process.kill(-child.pid!, "SIGKILL");
+      return true;
+    } catch {
+      return false; // ESRCH: nothing left in the group
+    }
+  };
+  // bun test has exited: a process it leaked may still hold the output pipes open, and the read loop below
+  // would wait on it — so a few seconds after the exit, the group is reaped
+  let exited = false;
+  let reaped = false;
+  let grace: ReturnType<typeof setTimeout> | null = null;
+  const exitedP = new Promise<void>((res) => {
+    child.on("exit", () => {
+      exited = true;
+      grace = setTimeout(() => { if (killGroup()) reaped = true; }, 5000);
+      res();
+    });
+    child.on("error", () => { exited = true; res(); });
+  });
+
+  // THE DEADLINE (s492-ci-flakes). A hang must fail FAST, named, never eat the job budget: the CI job is
+  // cancelled at its 20-min `timeout-minutes`, and a cancelled step prints nothing — this script streams the
+  // tier's output into a filter and reports only at the end, so the cancelled runs (52774348153,
+  // 52827276720, 52536140787, 52552198512) left a log that ends at "Running compiler/tests/browser …"
+  // with no test named. So: (a) every failure is printed AS IT HAPPENS (name, time, and bun's "timed out"
+  // line), (b) a heartbeat says how far the tier has got, and (c) past BROWSER_TIER_DEADLINE_S (default
+  // 900 s — the tier takes 1–3 min on CI; the job's 20 min must leave room for the report) the whole group
+  // is killed and the report names the last file and test the tier reached.
+  const deadlineS = Number(process.env.BROWSER_TIER_DEADLINE_S ?? 900);
+  const t0 = Date.now();
+  const secs = () => Math.round((Date.now() - t0) / 1000);
+  let lastDone = "(none yet)"; // the last test bun reported finished
+  let lastFile = "(none yet)"; // the last file header bun printed
+  let liveFails = 0;
+  let livePasses = 0;
+  let hung = false;
+  const heartbeat = setInterval(() => {
+    console.log(`  … ${secs()} s: ${livePasses} pass / ${liveFails} fail reported so far; last finished: ${lastDone}`);
+  }, 60_000);
+  const deadline = setTimeout(() => {
+    hung = true;
+    console.error(`\n  HUNG — the browser tier did not finish within ${deadlineS} s (BROWSER_TIER_DEADLINE_S).`);
+    console.error(`  last file header: ${lastFile}`);
+    console.error(`  last test finished: ${lastDone}`);
+    console.error(`  (the test after it — in that file or the next — is the one that hangs, or the machine is starved)`);
+    console.error(`  failures so far: ${liveFails} (each printed above as it happened). Killing the tier's process group.\n`);
+    killGroup();
+  }, deadlineS * 1000);
 
   // Merge stdout + stderr into ONE ordered line sequence. The tier writes ~all of its payload (markers,
   // error blocks, dumps, AND the `N pass/skip/fail` summary) to STDERR; stdout is ~181 bytes. Both
@@ -204,6 +259,25 @@ async function runTier(): Promise<{
     back.push({ idx, text: line });
     while (back.length > CTX_BACK) back.shift();
 
+    // LIVE PROGRESS (s492-ci-flakes) — see THE DEADLINE above. Diagnostic only: nothing here feeds the
+    // name-set comparison, which still reads the retained text below.
+    const done = /^\((pass|fail|skip|todo)\)\s+(.+?)(\s+\[[\d.]+\s*m?s\])?\s*$/.exec(line);
+    if (done) {
+      lastDone = `${done[2]}${done[3] ?? ""}`;
+      if (done[1] === "pass") livePasses++;
+    } else if (/^compiler\/tests\/browser\/\S+:$/.test(line)) {
+      lastFile = line.slice(0, -1);
+    }
+    FAIL_MARKER.lastIndex = 0;
+    const live = FAIL_MARKER.exec(line);
+    if (live) {
+      liveFails++;
+      lastDone = live[0].replace(/^\(fail\)\s+/, "");
+      console.log(`  ✗ (${secs()} s) ${live[0]}`);
+    } else if (/^\s*\^ this test timed out after/.test(line)) {
+      console.log(`      ${line.trim()}`);
+    }
+
     // NON-anchored FAIL_MARKER test (reset lastIndex — it is a global regex) catches the documented
     // mid-line-glued marker case, exactly as the buffered parse below does.
     FAIL_MARKER.lastIndex = 0;
@@ -230,6 +304,19 @@ async function runTier(): Promise<{
       }
     }
     // else DROP — the bulk happy-dom object dump (the 155 MB we exist to shed).
+  }
+
+  clearInterval(heartbeat);
+  clearTimeout(deadline);
+  if (!exited) await exitedP;
+  if (grace) clearTimeout(grace);
+  // the tier is over: anything still in its group is a process a test leaked (a timed-out test's build
+  // child, a server) — reap it, and say so, so a leak is visible instead of eating the runner
+  if (killGroup()) reaped = true;
+  if (reaped) console.log("  note: reaped process(es) the tier left running in its process group (a test leaked a child)");
+  if (hung) {
+    console.error(`  HUNG — the tier was killed at its ${deadlineS} s deadline (see above). No name set is reported from a killed run.\n`);
+    process.exit(1);
   }
 
   const raw = `${retained.join("\n")}\n`;
@@ -329,6 +416,42 @@ function writeBaseline(names: string[], stamp: string): void {
   writeFileSync(BASELINE_PATH, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
 }
 
+/**
+ * PREWARM THE BOOTSTRAP BUNDLE (s492-ci-flakes) — before the tier, in a process with no test budget.
+ *
+ * 24 files of this tier compile with the bootstrap CLI (`bun scripts/scrml-boot.ts compile …`, spawned per
+ * test). scrml-boot loads the slice-m2 bundle from the per-user disk cache; on a COLD cache (every CI run:
+ * the runner is fresh) the first such spawn builds it with impl#1 — ~55 s locally, past 120 s on a slow
+ * runner — inside a test whose budget is 120 s. bun test then kills the spawn (exit null), the killed build
+ * stores nothing, and the next test starts the same build from zero under its own 120 s: every test fails
+ * at 120 s until one build happens to fit (CI: scheduled run 52345243825, 8 tests × 120 s, 19.7 min; run
+ * 52772558086, 2 × 120 s; PR #2423 run 52826371634, 6 tests, all three attempts) — and when it never does,
+ * the job reaches its 20-min timeout and is cancelled (runs 52774348153, 52827276720, 52536140787,
+ * 52552198512). Reproduced locally: a cold cache under a 30% CPU quota fails all 5 tests of
+ * effect-deps-mount-chromium-s482 at 120 s each. The slices job had the same failure and the same fix
+ * (#2457, compiler/self-host-v2/slice-m1/prewarm-bundles.js); this applies it here, locally and in CI.
+ * FAIL LOUD: a prewarm that fails (or builds without storing) exits 1 with the reason — never a silent fall
+ * back to the per-test builds that produce the hang. Bounded by BROWSER_TIER_PREWARM_S (default 600 s).
+ */
+function prewarmBootBundle(): void {
+  const prewarmS = Number(process.env.BROWSER_TIER_PREWARM_S ?? 600);
+  console.log(`\n  Prewarming the bootstrap bundle scrml-boot loads (slice-m2) …`);
+  const t0 = Date.now();
+  const r = spawnSync("bun", [join(REPO_ROOT, "compiler/self-host-v2/slice-m1/prewarm-bundles.js"), "m2"], {
+    cwd: REPO_ROOT,
+    stdio: "inherit",
+    timeout: prewarmS * 1000,
+    killSignal: "SIGKILL",
+  });
+  if (r.status !== 0) {
+    const why = r.error ? String(r.error.message) : r.signal ? `killed by ${r.signal} after ${Math.round((Date.now() - t0) / 1000)} s (BROWSER_TIER_PREWARM_S=${prewarmS})` : `exit ${r.status}`;
+    console.error(`\n  HARNESS ERROR — the bootstrap bundle prewarm failed (${why}).`);
+    console.error(`  Without it every bootstrap-CLI test of the tier builds the bundle under its own 120 s budget`);
+    console.error(`  and fails, one after another (see prewarmBootBundle). Refusing to run the tier.\n`);
+    process.exit(1);
+  }
+}
+
 async function main(): Promise<void> {
   const mode = process.argv.includes("--check")
     ? "check"
@@ -339,7 +462,8 @@ async function main(): Promise<void> {
   // A calendar stamp is metadata, never an input to the comparison — `--check` reads `failures` only.
   const stamp = process.argv.find((a) => a.startsWith("--stamp="))?.slice("--stamp=".length) ?? "";
 
-  console.log(`\n  Running ${TIER} … (this tier is slow; ~20-30s)\n`);
+  prewarmBootBundle();
+  console.log(`\n  Running ${TIER} … (this tier is slow; ~1-3 min; a failure is printed as it happens)\n`);
   const { names, ranOk, raw, reported, parsed, parseOk } = await runTier();
 
   if (!parseOk) {
