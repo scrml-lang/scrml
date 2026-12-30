@@ -29,6 +29,42 @@ import { describe, test, expect, afterAll } from "bun:test";
 import { tmpdir } from "os";
 import { join, dirname } from "path";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, symlinkSync } from "fs";
+
+/**
+ * ⛑ WINDOWS symlinks (S493) — these F9 / F1 cases assert that the host-import allow-list is judged on
+ * REAL paths, so they need a path that resolves elsewhere. Two kinds of link are used, and only one of
+ * them is free on win32:
+ *
+ *   - A DIRECTORY link uses `"junction"` on win32 (`dirLink`). A `"dir"` symlink needs
+ *     SeCreateSymbolicLinkPrivilege (elevation or Developer Mode), so `symlinkSync` threw EPERM and the
+ *     case failed on every unelevated Windows clone. A junction is a directory reparse point, needs no
+ *     privilege, and gives exactly the property wanted — a distinct path string resolving elsewhere.
+ *     On POSIX the `type` argument is ignored, so the one expression is correct on both platforms.
+ *     Same remedy, same reasoning as `corpus-emit-differential-exit-codes.test.js`.
+ *   - A FILE link has no junction equivalent (junctions are directory-only), so it genuinely needs the
+ *     privilege. `CAN_FILE_SYMLINK` PROBES for it once rather than skipping by platform: a Windows box
+ *     with Developer Mode on still runs these cases, and CI (Linux) always does. The skip is therefore
+ *     narrow and capability-shaped, not "win32 is excused".
+ *
+ * A capability probe is used rather than a blanket `process.platform === "win32"` skip on purpose:
+ * silently dropping a SECURITY assertion wherever it could in fact run is the coverage-removal blind
+ * spot (pa-base §8), so the assertion is given up only where the OS actually refuses it.
+ */
+const dirLink = (target, path) => symlinkSync(target, path, process.platform === "win32" ? "junction" : "dir");
+
+const CAN_FILE_SYMLINK = (() => {
+  let probe;
+  try {
+    probe = mkdtempSync(join(tmpdir(), "scrml-symlink-probe-"));
+    writeFileSync(join(probe, "t"), "x");
+    symlinkSync(join(probe, "t"), join(probe, "l"));
+    return true;
+  } catch {
+    return false;
+  } finally {
+    if (probe) { try { rmSync(probe, { recursive: true, force: true }); } catch { /* best effort */ } }
+  }
+})();
 import { compileScrml } from "../../src/api.js";
 import { nativeParseFile } from "../../native-parser/parse-file.js";
 import {
@@ -615,14 +651,14 @@ describe("F9 — the allow-list is judged on REAL paths", () => {
   test("a symlink AT stdlib/compiler pointing elsewhere does not grant the capability", () => {
     const elsewhere = project({ "x.scrml": 'import:host { TOK } from "./tok.js"\nexport const t = TOK\n', "tok.js": "export const TOK = 1\n" });
     const root = project({ "scrml.toml": SELF_HOST_TOML, "stdlib/.keep": "" });
-    symlinkSync(elsewhere, join(root, "stdlib/compiler"), "dir");
+    dirLink(elsewhere, join(root, "stdlib/compiler"));
     for (const parser of PARSERS) {
       const r = compile(root, "stdlib/compiler/x.scrml", { parser, mode: "library" });
       expect(count(r, "E-IMPORT-008")).toBe(1);
     }
   });
 
-  test("a symlinked alias is judged by its real path (both directions)", () => {
+  test.skipIf(!CAN_FILE_SYMLINK)("a symlinked alias is judged by its real path (both directions)", () => {
     const root = project({
       "scrml.toml": SELF_HOST_TOML,
       "host/tok.js": HOST_JS,
@@ -821,7 +857,7 @@ describe("S472 F1 — a project cannot admit its own stdlib/ (the allow-list is 
   test("symlink variant: a project `stdlib` that is a symlink to a real project dir stays refused", () => {
     const elsewhere = project({ "util/index.scrml": LIB, "util/h.js": BOOM });
     const root = project({ "scrml.toml": SELF_HOST_TOML });
-    symlinkSync(elsewhere, join(root, "stdlib"), "dir");
+    dirLink(elsewhere, join(root, "stdlib"));
     expect(count(noSeam(root, "stdlib/util/index.scrml"), "E-IMPORT-008")).toBe(1);
     const cap = readHostImportCapability(join(root, "stdlib/util/index.scrml"));
     expect(isHostImportPermitted(join(root, "stdlib/util/index.scrml"), cap)).toBe(false);
@@ -835,10 +871,14 @@ describe("S472 F1 — a project cannot admit its own stdlib/ (the allow-list is 
     expect(isHostImportPermitted(join(adopter, "stdlib/math/index.scrml"), offCap)).toBe(false);
     // the repository's own capability (its scrml.toml sits beside stdlib/): admitted
     expect(isHostImportPermitted(own, readHostImportCapability(own))).toBe(true);
-    // a project symlink that points INTO the compiler's stdlib is judged by its real path (the compiler's own file)
-    const link = join(adopter, "alias.scrml");
-    symlinkSync(own, link);
-    expect(isHostImportPermitted(link, readHostImportCapability(link))).toBe(true);
+    // a project symlink that points INTO the compiler's stdlib is judged by its real path (the compiler's own file).
+    // S493 — a FILE symlink has no junction equivalent, so it needs SeCreateSymbolicLinkPrivilege on win32.
+    // Only this last assertion is conditional; everything above it runs on every platform.
+    if (CAN_FILE_SYMLINK) {
+      const link = join(adopter, "alias.scrml");
+      symlinkSync(own, link);
+      expect(isHostImportPermitted(link, readHostImportCapability(link))).toBe(true);
+    }
   });
 
   test("F4: an installed compiler (stdlib under node_modules, no scrml.toml shipped) is admitted under the adopter's \"disabled\"; the stdlib's OWN manifest can still disable it", () => {

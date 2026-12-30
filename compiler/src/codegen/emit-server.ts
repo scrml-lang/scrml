@@ -50,7 +50,7 @@ import { FOREIGN_SEAL_FN, SERVER_FOREIGN_SEAL_HELPER } from "./foreign-seal.ts";
 import { asyncCombinatorHelperBlock, ASYNC_COMBINATOR_METHODS } from "./async-combinators.ts";
 import { recordRefusedLowering } from "./refused-lowering-errors.ts";
 import { asyncValueUsesIn } from "./fn-valued-bindings.ts";
-import { dirname as _pathDirname, resolve as _pathResolve, relative as _pathRelative, basename as _pathBasename, sep as _pathSep } from "node:path";
+import { dirname as _pathDirname, resolve as _pathResolve, relative as _pathRelative, basename as _pathBasename, sep as _pathSep, isAbsolute as _pathIsAbsolute } from "node:path";
 import { parseExprToNode, forEachIdentInExprNode, blankLiteralTextInSource, emitStringFromTree } from "../expression-parser.ts";
 import { isPlainPureFn, forEachAtRef, fnReachesAtName, fnReadsServerRefusedAtName } from "../at-refs.ts";
 import { jsTextReadsFreeName } from "../free-name.ts";
@@ -5289,8 +5289,13 @@ function generateServerJsImpl(
     if (!_asyncCalleeMap || !_asyncCalleeMap.asyncImportedLocals?.has(name)) return null;
     if (_asyncExportRegistry && isPromiseReturningStdlibImportedCallee(name, _asyncCalleeMap, _asyncExportRegistry)) return null;
     const mod = _asyncCalleeMap.get(name) ?? null;
-    if (!mod || !filePath || !mod.startsWith("/")) return mod;
-    const rel = _pathRelative(_pathDirname(filePath), mod);
+    // S493 — `mod.startsWith("/")` was a POSIX-only absolute test: on win32 the resolved module is
+    // `C:/Users/…`, which failed it, so the guard returned the ABSOLUTE path and the diagnostic named
+    // a full filesystem path instead of the import as written (`./lib.scrml`). `isAbsolute` is the
+    // platform's own test, and the separators are normalised the way this file already does at the
+    // emitted-import sites, so a nested module reads `./a/lib.scrml` rather than `./a\lib.scrml`.
+    if (!mod || !filePath || !_pathIsAbsolute(mod)) return mod;
+    const rel = _pathRelative(_pathDirname(filePath), mod).split(_pathSep).join("/");
     return rel.startsWith(".") ? rel : `./${rel}`;
   };
   const _diagAsyncStdlibSyncCb = (calleeName: string, span: any, via?: string | null): void => {
