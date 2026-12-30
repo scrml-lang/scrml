@@ -238,8 +238,9 @@ beforeAll(async () => {
 afterAll(() => {
   // S493 — best-effort: these units `await import()` an emitted `app.server.js`, and Windows holds the
   // module file open for the life of the process, so `rmSync` throws EBUSY and the HOOK fails (reported
-  // as an unnamed failing test, with every assertion in the file already green). The scratch lives under
-  // the per-run tmp root, which a later run's sweep reaps — see helpers/per-run-tmp.js.
+  // as an unnamed failing test, with every assertion in the file already green). The scratch is an
+  // `mkdtempSync` dir under the OS tmp root, reaped by `pruneStale` in helpers/tmp-root-preload.js
+  // (wired as bunfig.toml `preload`), so a swallowed failure here does not accumulate.
   for (const d of dirs) { try { rmSync(d, { recursive: true, force: true }); } catch { /* best effort */ } }
 });
 
@@ -429,7 +430,7 @@ describe("S466 — a CPS-split .filter / .some callback reaching an async import
     clientJs = require("fs").readFileSync(join(outDir, "app.client.js"), "utf8");
     mod = await import(`file://${join(outDir, "app.server.js")}?v=${Date.now()}-${Math.random()}`);
   }, EXECUTED_DB_TIMEOUT_MS);
-  // S493 — best-effort for the same Windows EBUSY reason as the suite-level hook above.
+  // S493 — best-effort for the same Windows EBUSY reason, and reaped the same way, as the hook above.
   afterAll(() => { if (dir) { try { rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ } } });
 
   async function call(fn, pass) {

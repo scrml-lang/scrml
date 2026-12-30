@@ -5296,6 +5296,11 @@ function generateServerJsImpl(
     // emitted-import sites, so a nested module reads `./a/lib.scrml` rather than `./a\lib.scrml`.
     if (!mod || !filePath || !_pathIsAbsolute(mod)) return mod;
     const rel = _pathRelative(_pathDirname(filePath), mod).split(_pathSep).join("/");
+    // win32 `path.relative` returns an ABSOLUTE path when the two sit on different drives (project on
+    // `D:`, the module realpath-resolving onto `C:`): prefixing `./` there would print
+    // `./C:/lib/lib.scrml`, a path the reader cannot follow — the very failure this guard exists to
+    // avoid. An absolute answer is already followable, so it is named as-is.
+    if (_pathIsAbsolute(rel)) return rel;
     return rel.startsWith(".") ? rel : `./${rel}`;
   };
   const _diagAsyncStdlibSyncCb = (calleeName: string, span: any, via?: string | null): void => {

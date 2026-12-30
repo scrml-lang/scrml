@@ -871,14 +871,18 @@ describe("S472 F1 — a project cannot admit its own stdlib/ (the allow-list is 
     expect(isHostImportPermitted(join(adopter, "stdlib/math/index.scrml"), offCap)).toBe(false);
     // the repository's own capability (its scrml.toml sits beside stdlib/): admitted
     expect(isHostImportPermitted(own, readHostImportCapability(own))).toBe(true);
-    // a project symlink that points INTO the compiler's stdlib is judged by its real path (the compiler's own file).
-    // S493 — a FILE symlink has no junction equivalent, so it needs SeCreateSymbolicLinkPrivilege on win32.
-    // Only this last assertion is conditional; everything above it runs on every platform.
-    if (CAN_FILE_SYMLINK) {
-      const link = join(adopter, "alias.scrml");
-      symlinkSync(own, link);
-      expect(isHostImportPermitted(link, readHostImportCapability(link))).toBe(true);
-    }
+  });
+
+  // S493 — split out of the case above rather than left as a bare `if (CAN_FILE_SYMLINK)` inside it: a
+  // conditional block makes the whole case report PASS on an unelevated Windows box while this security
+  // assertion never executes, and nothing in the output says so. As its own `skipIf` the omission is
+  // visible as a `skip`. A FILE symlink has no junction equivalent, so it needs the privilege.
+  test.skipIf(!CAN_FILE_SYMLINK)("a project symlink INTO the compiler's stdlib is judged by its real path", () => {
+    const own = join(COMPILER_STDLIB_DIR, "math", "index.scrml");
+    const adopter = project({ "scrml.toml": '[capabilities]\nhost-import = "disabled"\n', ".git/HEAD": "" });
+    const link = join(adopter, "alias.scrml");
+    symlinkSync(own, link);
+    expect(isHostImportPermitted(link, readHostImportCapability(link))).toBe(true);
   });
 
   test("F4: an installed compiler (stdlib under node_modules, no scrml.toml shipped) is admitted under the adopter's \"disabled\"; the stdlib's OWN manifest can still disable it", () => {
