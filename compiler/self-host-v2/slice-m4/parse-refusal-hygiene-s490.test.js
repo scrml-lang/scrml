@@ -1069,3 +1069,23 @@ describe("r7 — a word that starts an EXPRESSION in VALUE POSITION is the autho
     expect(shown(L("function* g(f = { function* h(f = {\n" + OKE)).filter((s) => s.startsWith(UNS))[0]).toBe(UNS + "@function* g(f = {");
   });
 });
+
+describe("r7 — value position: the operand test's edges (pins for the r7 mutants)", () => {
+  const OKE = "function okE() -> int { const bad: int = \"s\"; return 1; }";
+  const T031 = "E-TYPE-031@\"s\"";
+  const Q = "E-SCOPE-001@undeclaredQ";
+  const R = (decl) => P(`\${\n${decl}\n${OKE}\n}\n<p>\${undeclaredQ}</p>`);
+  const whole = (decl) => expect(shown(R(decl)).sort()).toEqual([UNS + "@" + decl, Q, T031].sort());
+  const first = (src) => { const e = errs(src)[0]; return src.slice(e.span.start, e.span.end); };
+  test("a comparison `<` open in an expression's group does not hide the group: a `,` after it still wants a value", () => {
+    whole("function* g(b: int = pick(x < y,\n    fn inner(x: int) -> int { return x; })) {\n  yield 1;\n}");
+  });
+  test("a `{` after a ternary's `:` in a default is an expression's object, not a record type: a named function in it is the value", () => {
+    whole("function* g(o: Obj = c ? { a: 1 } : {\n  run: fn inner(x: int) -> int { return x; }\n}) {\n  yield 1;\n}");
+  });
+  test("the `>` of a `->` wants a TYPE, not a value: a declaration on the next line is the next declaration", () => {
+    const src = R("function* g(a: Fn = wrap(fn(x: int) ->\n" + OKE);
+    expect(first(src)).toBe("function* g(a: Fn = wrap(fn(x: int) ->");
+    expect(shown(src)).toContain(T031);
+  });
+});
