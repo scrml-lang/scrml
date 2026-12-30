@@ -2,7 +2,7 @@
 
   <channel name="chat" onserver:message=handleMessage(msg)>
     <count> = 0
-    function handleMessage(msg) {
+    function handleMessage(msg: asIs) {
       broadcast({ body: msg });
     }
   </channel>

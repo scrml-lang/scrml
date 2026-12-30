@@ -5,6 +5,7 @@
             body: text not null
         }
     </schema>
+    type Item:struct = { id: int, on: bool, off: bool }
     <inIf> = "init"
     <inElse> = "init"
     <elseIf> = "init"
@@ -14,7 +15,7 @@
     // §8.10 Tier 2: the loop body's single keyed `?{}` read is rewritten to one
     // `WHERE IN (…)` pre-fetch + a per-iteration Map lookup WHEREVER it sits in the
     // body — inside an `if`, an `else`, an `else if`, a nested `if`, an inner loop.
-    function readInIf(items)! -> SqlError {
+    function readInIf(items: Item[])! -> SqlError {
         let out = [];
         for (const it of items) {
             if (it.on) {
@@ -26,7 +27,7 @@
         }
         return out.join(",");
     }
-    function readInElse(items)! -> SqlError {
+    function readInElse(items: Item[])! -> SqlError {
         let out = [];
         for (const it of items) {
             if (it.off) {
@@ -38,7 +39,7 @@
         }
         return out.join(",");
     }
-    function readElseIf(items)! -> SqlError {
+    function readElseIf(items: Item[])! -> SqlError {
         let out = [];
         for (const it of items) {
             if (it.off) {
@@ -50,7 +51,7 @@
         }
         return out.join(",");
     }
-    function readNestedIf(items)! -> SqlError {
+    function readNestedIf(items: Item[])! -> SqlError {
         let out = [];
         for (const it of items) {
             if (it.on) {
@@ -62,7 +63,7 @@
         }
         return out.join(",");
     }
-    function readInnerLoop(items)! -> SqlError {
+    function readInnerLoop(items: Item[])! -> SqlError {
         let out = [];
         for (const it of items) {
             for (const k of [1]) {
@@ -72,7 +73,7 @@
         }
         return out.join(",");
     }
-    function readAllInIf(items)! -> SqlError {
+    function readAllInIf(items: Item[])! -> SqlError {
         let out = [];
         for (const it of items) {
             if (it.on) {

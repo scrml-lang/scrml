@@ -1,0 +1,8 @@
+<program>
+    let <trace:string=""/>
+    function f(x: int) { @trace = `${@trace}f${x};`; }
+    <btn:struct/>
+    renders <button id="go" onclick=${ defer [1].forEach(f); }>Go</button>
+    <btn/>
+    <p id="out">${@trace}</p>
+</program>

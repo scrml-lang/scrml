@@ -1,7 +1,7 @@
 <program>
 
   ${
-    function fmt(e) { return 1; }
+    function fmt(e: asIs) { return 1; }
     server function boot() { return fmt(1); }
   }
 

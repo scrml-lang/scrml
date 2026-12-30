@@ -1,0 +1,36 @@
+{
+  "id": "style-conflict-id-x-class-s66",
+  "description": "§66.15 sibling of `style/conflict-id-x-class` (S490): the same contract, with the component written in the §66.15 form — a declaration with typed attributes and `renders` (`<x:struct/>` + `renders` for a zero-prop one) — and the rest of the program in the §66 dialect. Added to the legacy contract: `notCodes` E-MARKUP-001 — the declaration is read as a declaration, not an unknown element. Legacy description: §65.2.4 `id × *` — an id selector (`#go {}`) and a class selector (`.btn {}`) both unconditionally set `color` and provably match one element (`<button id=\"go\" class=\"btn\">`). Under flat specificity the id carries NO extra weight (there is no `(id,class,type)` arithmetic, §65.5), so this is a same-level ambiguity → E-STYLE-CONFLICT (hard, error). This is the shape CSS would silently resolve id-beats-class; scrml refuses.",
+  "language-version": "1.0",
+  "spec": "§65.2.4, §65.5",
+  "provenance": "ruling:user-voice-scrml.md-S490-component-migration-siblings;lane:s490-spec-rulings2",
+  "source-test": "compiler/tests/unit/css-conflict-check.test.js",
+  "rationale": "§65.2.4 lists `id × *` as a decidable shape (shared iff some element in the scope carries the intersection). §65.5: specificity is deleted — no id-beats-class tiebreak — so an id rule and a class rule that both match one element and set the same property are at the SAME precedence level → hard E-STYLE-CONFLICT. (§66.15 sibling — ruling:user-voice-scrml.md-S490-component-migration-siblings: the component is setup here, not the subject; §66.15.1: \"A declaration with typed attributes and a `renders` clause IS the component.\")",
+  "expect": {
+    "codes": [
+      "E-STYLE-CONFLICT"
+    ],
+    "notCodes": [
+      "W-STYLE-CONFLICT-POSSIBLE",
+      "E-MARKUP-001"
+    ],
+    "severity": {
+      "E-STYLE-CONFLICT": "error"
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-s66-component-decl-unimplemented-s490",
+      "fails": {
+        "codes": [
+          "emitted:E-MARKUP-001=2",
+          "emitted:E-STMT-NO-EFFECT=1",
+          "forbidden:E-MARKUP-001",
+          "forbidden:W-STYLE-CONFLICT-POSSIBLE",
+          "missing:E-STYLE-CONFLICT",
+          "severity:code 'E-STYLE-CONFLICT' did not fire (expected severity error)"
+        ]
+      }
+    }
+  }
+}

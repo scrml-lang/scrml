@@ -1,0 +1,8 @@
+${
+  import { Phase, appPhase } from './engines.scrml';
+}
+
+<program>
+    <h1>Loader</h1>
+    <appPhase/>
+</program>

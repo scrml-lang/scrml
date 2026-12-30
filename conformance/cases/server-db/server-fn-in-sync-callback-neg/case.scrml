@@ -1,11 +1,11 @@
 <page auth="optional">
   <db src="./app.db" protect="password_hash" tables="users">
-    function lookupOne(h) {
+    function lookupOne(h: string) {
       const r = ?{`SELECT id FROM users WHERE password_hash = ${h}`}.all() !{ _ :> [] };
       return r.length > 0;
     }
 
-    function loginServer(emailArg) {
+    function loginServer(emailArg: string) {
       const rows = ?{`SELECT password_hash FROM users WHERE email = ${emailArg}`}.all() !{ _ :> [] };
       const ranked = [];
       for (const row of rows) {

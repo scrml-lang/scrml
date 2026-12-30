@@ -3,7 +3,7 @@
   <channel name="chat">
     <count> = 0
 
-    function tally(delta) {
+    function tally(delta: int) {
       broadcast({ total: delta });
     }
   </channel>

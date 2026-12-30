@@ -1,0 +1,5 @@
+<program>
+<card:struct/>
+renders <div><style>p { color: red }</style></div>
+<p>page</p>
+</program>

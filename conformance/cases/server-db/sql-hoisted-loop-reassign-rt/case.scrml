@@ -9,6 +9,7 @@
             body: text not null
         }
     </schema>
+    type Item:struct = { id: int, on: bool }
     <direct> = "init"
     <inIf> = "init"
     <outer> = "init"
@@ -19,7 +20,7 @@
     // (`row = ?{…}.get()`, a keywordless assignment) — directly in the body, inside
     // an `if`, and on a binding declared OUTSIDE the loop; unhandled and handled.
     // The hoisted lookup assigns the binding; it is never re-declared.
-    function readDirect(items)! -> SqlError {
+    function readDirect(items: Item[])! -> SqlError {
         let out = [];
         for (const it of items) {
             let row = not;
@@ -28,7 +29,7 @@
         }
         return out.join(",");
     }
-    function readInIf(items)! -> SqlError {
+    function readInIf(items: Item[])! -> SqlError {
         let out = [];
         for (const it of items) {
             let row = not;
@@ -39,7 +40,7 @@
         }
         return out.join(",");
     }
-    function readOuter(items)! -> SqlError {
+    function readOuter(items: Item[])! -> SqlError {
         let out = [];
         let row = not;
         for (const it of items) {
@@ -48,7 +49,7 @@
         }
         return out.join(",");
     }
-    function readHandledDirect(items) {
+    function readHandledDirect(items: Item[]) {
         let out = [];
         for (const it of items) {
             let row = not;
@@ -57,7 +58,7 @@
         }
         return out.join(",");
     }
-    function readHandledInIf(items) {
+    function readHandledInIf(items: Item[]) {
         let out = [];
         for (const it of items) {
             let row = not;
@@ -68,7 +69,7 @@
         }
         return out.join(",");
     }
-    function handledGone(items) {
+    function handledGone(items: Item[]) {
         let out = [];
         for (const it of items) {
             let row = not;

@@ -279,13 +279,16 @@ export function collectExecutableSinkErrors(
           const fbWhere = (opts.where ? opts.where + " " : "") + "in an `<errorBoundary>` `fallback=` template (a payload field)";
           const err: AttrInterpError = {
             code: hit.code,
-            message: hit.code === ATTR_BASE_HREF_CODE
+            message: hit.message !== undefined
+              ? `${hit.message} (in an \`<errorBoundary>\` \`fallback=\` template)`
+              : hit.code === ATTR_BASE_HREF_CODE
               ? baseHrefMessage(hit.name, hit.tag, fbWhere)
               : stylesheetHrefMessage(hit.name, hit.tag, fbWhere),
             span,
             severity: "error",
           };
           // One report per refused attribute across VP-3 and the post-meta check (api.js dedupe).
+          if (hit.message !== undefined) (err as { unreadTemplate?: boolean }).unreadTemplate = true;
           (err as { attrSinkKey?: string }).attrSinkKey = attrSinkKey(own, `fallback|${hit.name}|${i}`, filePath);
           errors.push(err);
         });
@@ -736,7 +739,9 @@ export function collectRendersStylesheetHrefErrors(root: unknown, filePath: stri
           const rWhere = "in the `renders` clause of `" + n.name + "." + variant + "` (a payload field)";
           const err: AttrInterpError = {
             code: hit.code,
-            message: hit.code === ATTR_BASE_HREF_CODE
+            message: hit.message !== undefined
+              ? `${hit.message} (in the \`renders\` clause of \`${n.name}.${variant}\`)`
+              : hit.code === ATTR_BASE_HREF_CODE
               ? baseHrefMessage(hit.name, hit.tag, rWhere)
               : stylesheetHrefMessage(hit.name, hit.tag, rWhere),
             span,
@@ -744,6 +749,7 @@ export function collectRendersStylesheetHrefErrors(root: unknown, filePath: stri
           };
           // One report per refused attribute (api.js dedupes on this identity): the declaration's
           // span is shared by all its variants.
+          if (hit.message !== undefined) (err as { unreadTemplate?: boolean }).unreadTemplate = true;
           (err as { attrSinkKey?: string }).attrSinkKey = `renders|${filePath}|${n.name}.${variant}|${i}`;
           errors.push(err);
         });

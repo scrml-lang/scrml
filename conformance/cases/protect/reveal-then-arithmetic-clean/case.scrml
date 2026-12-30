@@ -3,7 +3,7 @@
     ?{`CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, passwordHash TEXT, pin INTEGER)`}
   </schema>
   <db src="app.db" protect="passwordHash, pin" tables="users">
-    function getUser(id) {
+    function getUser(id: int) {
       let u = ?{`SELECT * FROM users WHERE id = ${id}`}.get() !{ _ :> not };
       const r = u.reveal("pin");
       return r.pin * 3;

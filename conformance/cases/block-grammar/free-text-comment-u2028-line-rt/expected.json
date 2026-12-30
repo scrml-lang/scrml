@@ -1,0 +1,28 @@
+{
+  "id": "block-grammar-free-text-comment-u2028-line-rt",
+  "description": "§4.18.1b (S490) — U+2028 ends a line in a free-text body: a `//` right after a U+2028 is at the start of a line and opens a comment, and that comment ends at the next U+2028. `<p>a<U+2028>// hidden<U+2028>b` with `</p>` on the next line shows `a b` (the line separators are content, collapsed by the DOM normalization); `hidden` is not shown.",
+  "language-version": "1.0",
+  "spec": "§4.18.1b",
+  "provenance": "ruling:user-voice-scrml.md-S490-line-terminators;lane:s490-spec-rulings2",
+  "rationale": "§4.18.1b `//` comments (S444): a `//` opens a comment when the character before it is whitespace or a line terminator (\"the start of a line\"), and \"A comment runs from the `//` to (not including) the next line terminator … The comment is not content; the line terminator that ends it is content\"; §2.1 (S490, ruling:user-voice-scrml.md-S490-line-terminators): U+2028 and U+2029 end a line. Read with LF / CR only, either the `//` after U+2028 is content (`a // hidden b`) or the comment runs to the LF and swallows `b` (`a`).",
+  "expect": {
+    "codes": [],
+    "notCodePrefixes": [
+      "E-"
+    ],
+    "domAnchored": [
+      {
+        "selector": "#t",
+        "text": "a b"
+      }
+    ]
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-line-terminators-u2028-s490",
+      "fails": {
+        "runtime": "sha256:c9b8924ec40560af"
+      }
+    }
+  }
+}

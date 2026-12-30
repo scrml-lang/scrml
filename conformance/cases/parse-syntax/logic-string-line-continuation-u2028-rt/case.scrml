@@ -1,0 +1,6 @@
+<program>
+${
+    const s = "a\ b";
+}
+<p id="out">${s}</p>
+</program>

@@ -1,0 +1,6 @@
+<program>
+<p>page</p>
+<panel:struct/>
+renders <div><pre><script>window.pwned = 1</script></pre></div>
+<panel/>
+</program>

@@ -3,7 +3,7 @@
     ?{`CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, passwordHash TEXT)`}
   </schema>
   <db src="app.db" protect="passwordHash" tables="users">
-    function stash(id) {
+    function stash(id: int) {
       let u = ?{`SELECT * FROM users WHERE id = ${id}`}.get() !{ _ :> not };
       process.env.LAST_HASH = u.passwordHash;
       return 1;

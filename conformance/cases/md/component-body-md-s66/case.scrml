@@ -1,0 +1,12 @@
+<program>
+<note title:string/>
+renders <section class="note">
+    <md>
+        ### ${title}
+
+        Read *carefully*.
+    </md>
+</section>
+<note title="First"/>
+<note title="Second"/>
+</program>

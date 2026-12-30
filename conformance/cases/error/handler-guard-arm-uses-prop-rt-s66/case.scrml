@@ -1,0 +1,9 @@
+<program>
+type LoadError:enum = { Empty, Bad }
+function risky()! -> LoadError { fail LoadError.Empty; }
+let <r:number=0/>
+<btn n:number/>
+renders <button id="b" onclick={ risky() !{ .Empty :> @r = n, .Bad :> @r = 100 }; }>go</button>
+<btn n=(9)/>
+<p id="out">${@r}</p>
+</program>

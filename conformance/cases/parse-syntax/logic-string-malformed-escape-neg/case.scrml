@@ -1,0 +1,16 @@
+// S490 — a malformed `\x` / `\u` in a logic string is E-PARSE-001 (§7.2), four times; the controls are not reported.
+<program>
+
+  function e1() { return "a\x4gb"; }
+  function e2() { return 'a\u12zb'; }
+  function e3() { return "a\u{}b"; }
+  function e4() { return "a\x"; }
+  function ok() { return "\x41\u0042\u{43}\q"; }
+
+<p id="e1">${e1()}</p>
+<p id="e2">${e2()}</p>
+<p id="e3">${e3()}</p>
+<p id="e4">${e4()}</p>
+<p id="ok">${ok()}</p>
+
+</program>

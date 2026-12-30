@@ -1,0 +1,31 @@
+{
+  "id": "parse-syntax-logic-string-legacy-octal-escape-neg",
+  "description": "§7.2 (S490): in a logic string, a legacy octal escape (`\\1`, `\\7`, `\\0` followed by a digit) and `\\8` / `\\9` are rejected by strict-mode JavaScript and are E-PARSE-001, once each (5). Control: `\\0` not followed by a digit is the NUL escape and is not reported.",
+  "language-version": "1.0",
+  "spec": "§7.2",
+  "provenance": "lane:s490-reply-followup;ruling:user-voice-scrml.md-S490-logic-escape-malformed-code",
+  "rationale": "§7.2 (S490, ruling:user-voice-scrml.md-S490-logic-escape-malformed-code): \"each of these SHALL be compile error E-PARSE-001 …: a legacy octal escape: `\\1` through `\\7`, and `\\0` followed by a decimal digit …; `\\8` and `\\9`.\" \"`\\0` not followed by a decimal digit is the NUL escape and is not reported. The diagnostic is reported once per sequence\". Before S490 impl#1 kept the backslash (`a\\1b`) and the bootstrap decoded the digit (`a1b`); both silently.",
+  "expect": {
+    "codes": [
+      "E-PARSE-001"
+    ],
+    "codeCounts": {
+      "E-PARSE-001": 5
+    },
+    "severity": {
+      "E-PARSE-001": "error"
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-logic-string-malformed-escape-unreported-s490",
+      "fails": {
+        "codes": [
+          "codeCounts:code 'E-PARSE-001' fired 0 time(s), expected exactly 5",
+          "missing:E-PARSE-001",
+          "severity:code 'E-PARSE-001' did not fire (expected severity error)"
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,5 @@
+<program>
+<card:struct/>
+renders <div class="card"><script>x</script></div>
+<card/>
+</program>

@@ -3740,7 +3740,9 @@ export function rewriteTemplateAttrValue(value: string): TemplateAttrResult {
   for (const seg of sliceTemplateText(value ?? "", { bare: true }).segments) {
     if (seg.kind === "expr") {
       // S470 (review F1 audit) — the interpolation is emitted as code: lower a `.variant` read.
-      result += `\${${rewriteVariantTagReads(rewriteAtRefTokens(seg.text, reactiveVars))}}`;
+      // S491 (§45.1, §45.4) — and its `==` / `!=`, before the tag reads (client Pass 18 → 19 order).
+      // Text that does not parse is left as it was: E-ERROR-002 refuses such an interpolation.
+      result += `\${${rewriteVariantTagReads(lowerEqualityOps(rewriteAtRefTokens(seg.text, reactiveVars), { onUnparsed: "keep", absentEqual: true }))}}`;
       continue;
     }
     const q = seg.text;

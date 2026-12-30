@@ -8,6 +8,8 @@
 // E-CODEGEN-INVALID-LOGIC); their no-batch twins compiled on main. The PASS-DENY one now reaches a
 // pre-existing defect its twin had on main: a quoted key in a pattern default loses its quotes
 // (`{ a = x["variant"] }` -> `x[variant]`, a ReferenceError — fail closed).
+// Re-pinned by s491-string-quotes-in-rebuilt-text (that defect fixed): "default literal key" -> PASS on all four
+// sides (was PASS-DENY / PASS-500) — the wrong password is still rejected, the right one now logs in.
 // Round 0 (118 shapes) on base d582ae04f: 88 FAIL, 28 PASS, 1 PASS-REFUSED, 1 UNJUDGED.
 // Fix round 1 (+47) on be176f6ff: 32 FAIL (F1 each rows, F2 destructuring, F3 literal keys, F6 qualified
 // `is`), 6 PASS-REFUSED (incl. the 4 F4 swap regressions), 3 PASS-500 (F2 `let` default); base accdd5f2
@@ -53,7 +55,7 @@ export const R16_PINNED = {
   "s19/21 G1 array element pattern": "PASS-REFUSED",
   "s19/22 H1 object pattern default": "PASS",
   "s19/22 H1 array pattern default": "PASS",
-  "s19/22 H1 default literal key": "PASS-500",
+  "s19/22 H1 default literal key": "PASS",
   "s19/22 H1 default member of an object": "PASS",
   "s19/22 H1 assignment pattern default": "PASS",
   "s19/16 F3 literal key": "PASS",
@@ -95,7 +97,7 @@ export const R16_PINNED = {
   "f22/21 G1 array element pattern": "PASS-REFUSED",
   "f22/22 H1 object pattern default": "PASS",
   "f22/22 H1 array pattern default": "PASS",
-  "f22/22 H1 default literal key": "PASS-DENY",
+  "f22/22 H1 default literal key": "PASS",
   "f22/22 H1 default member of an object": "PASS",
   "f22/22 H1 assignment pattern default": "PASS-DENY",
   "f22/16 F3 literal key": "PASS",
@@ -168,7 +170,7 @@ export const R16_PINNED = {
   "l14/21 G1 array element pattern": "PASS-REFUSED",
   "l14/22 H1 object pattern default": "PASS",
   "l14/22 H1 array pattern default": "PASS",
-  "l14/22 H1 default literal key": "PASS-500",
+  "l14/22 H1 default literal key": "PASS",
   "l14/22 H1 default member of an object": "PASS",
   "l14/22 H1 assignment pattern default": "PASS",
   "l14/16 F3 literal key": "PASS",
@@ -210,7 +212,7 @@ export const R16_PINNED = {
   "t14/21 G1 array element pattern": "PASS-REFUSED",
   "t14/22 H1 object pattern default": "PASS",
   "t14/22 H1 array pattern default": "PASS",
-  "t14/22 H1 default literal key": "PASS-500",
+  "t14/22 H1 default literal key": "PASS",
   "t14/22 H1 default member of an object": "PASS",
   "t14/22 H1 assignment pattern default": "PASS",
   "t14/16 F3 literal key": "PASS",

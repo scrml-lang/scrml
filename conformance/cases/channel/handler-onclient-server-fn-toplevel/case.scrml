@@ -1,6 +1,6 @@
 <program>
 
-  server fn onClose(e) {
+  server fn onClose(e: asIs) {
     return 1;
   }
 

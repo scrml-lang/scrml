@@ -1,0 +1,25 @@
+{
+  "id": "middleware-handle-params-annotated-accept",
+  "description": "§40.3.2 (S490) — a `handle()` whose two parameters carry the signature's own annotations, `request: Request` and `resolve: (req: Request) => Response`, compiles clean: the annotated signature is the accepted spelling and `Request` / `Response` SHALL be accepted in it.",
+  "language-version": "1.0",
+  "spec": "§40.3.2",
+  "provenance": "ruling:user-voice-scrml.md-S490-handle-params-annotated;lane:s490-spec-rulings2",
+  "rationale": "§40.3.2 (S490, ruling:user-voice-scrml.md-S490-handle-params-annotated — owner: \"allow handle() params with type annotations\"): the signature as written is the accepted spelling of `handle()`'s parameters, and an implementation SHALL accept `Request` and `Response` where the signature writes them. So no error fires — neither an unknown type name for `Request` / `Response` nor a missing parameter type. impl#1 does not accept it yet (carried, g-impl1-handle-param-annotation-types-s490); nor does the bootstrap (g-boot-handle-param-annotation-types-s490).",
+  "expect": {
+    "codes": [],
+    "notCodePrefixes": [
+      "E-"
+    ]
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-handle-param-annotation-types-s490",
+      "fails": {
+        "codes": [
+          "emitted:E-TYPE-UNKNOWN-NAME=1",
+          "prefix:E-TYPE-UNKNOWN-NAME (matches forbidden E-*)"
+        ]
+      }
+    }
+  }
+}

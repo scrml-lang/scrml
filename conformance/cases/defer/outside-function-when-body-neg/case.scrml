@@ -1,7 +1,7 @@
 ${
     <trace> = ""
     <n> = 0
-    function note(x) { @trace = @trace + x + ";"; }
+    function note(x: int) { @trace = @trace + x + ";"; }
     when @n changes {
         defer [1, 2].forEach(note);
         @trace = @trace + "w;";

@@ -4,7 +4,7 @@ import { hash } from "scrml:crypto";
     ?{`CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, pin INTEGER)`}
   </schema>
   <db src="app.db" protect="pin" tables="users">
-    function pinFingerprint(id) {
+    function pinFingerprint(id: int) {
       let u = ?{`SELECT * FROM users WHERE id = ${id}`}.get() !{ _ :> not };
       return hash("md5", u.pin);
     }

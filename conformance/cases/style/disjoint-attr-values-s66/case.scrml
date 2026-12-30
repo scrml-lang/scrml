@@ -1,0 +1,15 @@
+<program>
+
+  <card:struct/>
+  renders <div>
+      #{
+          input[type="submit"] { color: red; }
+          input[type="button"] { color: blue; }
+      }
+      <input type="submit"/>
+      <input type="button"/>
+  </div>
+
+  <card/>
+
+</program>

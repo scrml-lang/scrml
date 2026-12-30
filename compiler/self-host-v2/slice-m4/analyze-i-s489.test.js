@@ -203,11 +203,23 @@ describe("item 6: `arguments` in a lambda's body is E-ARGUMENTS-NOT-IN-SCRML, ou
     expect(c).toContain(A);
     expect(c).not.toContain("E-SCOPE-001");
   });
-  test("control: a lambda parameter named `arguments` is a user binding — not refused", () => {
-    expect(codes(prog("    <p>${ [1, 2].map((arguments) => arguments)[0] }</p>"))).toEqual([]);
+  // S490 (§7.2.1 Amendment S490 (1), ruling:user-voice-scrml.md-S490-arguments-binding-banned): a lambda parameter
+  // named `arguments` is a binding of the word — refused — and the body's read is the host object (re-pinned; was
+  // "a user binding — not refused").
+  test("S490: a lambda parameter named `arguments` is refused, and its read in the body is the host object", () => {
+    // the refused read has no type, so the mapped tape's element type is unproven: the INTERIM refusal of that is
+    // expected beside the two reports (as for any refused name)
+    const c = codes(prog("    <p>${ [1, 2].map((arguments) => arguments)[0] }</p>"));
+    expect(c.filter((x) => x === A).length).toBe(2);
+    expect(c).not.toContain("E-SCOPE-001");
   });
-  test("control: no function body — a body-top run and an inline handler block stay E-SCOPE-001", () => {
+  // S490 (§7.2.1 Amendment S490 (5), ruling:user-voice-scrml.md-S490-arguments-handler-code): "A handler block is a
+  // function body for this code" — re-pinned (was: the handler block stays E-SCOPE-001). A body-top run is no
+  // function body: still E-SCOPE-001.
+  test("control: a body-top run stays E-SCOPE-001; an inline handler block is E-ARGUMENTS-NOT-IN-SCRML (S490)", () => {
     expect(codes(prog("    let <v:int=1/>\n    const a = arguments;\n    <p>${@v}</p>"))).toEqual(["E-SCOPE-001"]);
-    expect(codes(prog("    let <v:int=1/>\n    <button onclick=${ @v = arguments.length; }>x</button>"))).toContain("E-SCOPE-001");
+    const h = codes(prog("    let <v:int=1/>\n    <button onclick=${ @v = arguments.length; }>x</button>"));
+    expect(h).toContain(A);
+    expect(h).not.toContain("E-SCOPE-001");
   });
 });

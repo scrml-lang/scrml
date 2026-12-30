@@ -171,17 +171,12 @@ const POSITIONS = {
   "<each> in a match arm": (b) => arm(each(b)),
   "for … lift in a match arm": (b) => arm(lift(b)),
 };
-// `<each>` / `for … lift` rows emit a `${() => {…}}` closure as a never-invoked
-// expression statement (g-each-block-arrow-handler-never-runs, separate gap) —
-// the closure case runs only where the closure IS the listener.
-const CLOSURE_POSITIONS = new Set(["top level", "match arm"]);
-
 const program = (pos, handler) => {
   const btn = `<button id="b" onclick=\${${handler}}>b</button>`;
   return `<program>\n${PRE}  ${POSITIONS[pos](btn)}\n  <p id="o">\${@x}</p>\n</program>\n`;
 };
 
-// [name, handler, expected cells, closure-only?]
+// [name, handler, expected cells]
 const NESTED = [
   ["inside an `if` body", "if (@c) { @x = save(); @y = @x + 1 }", { x: 10, y: 11 }],
   ["inside the `else if` limb of an if / else-if / else chain",
@@ -197,13 +192,12 @@ const NESTED = [
     "if (@c) { for (let i = 0; i < 1; i++) { if (@c) { @x = save(); @y = @x + 1 } } }", { x: 10, y: 11 }],
   ["two nested server writes in sequence", "if (@c) { @x = save(); @x2 = save2(); @y = @x + @x2 }", { x: 10, x2: 20, y: 30 }],
   ["a nested sole write, then the handler ends", "if (@c) { @x = save() }", { x: 10 }],
-  ["inside a `${() => { … }}` closure handler body", "() => { @x = save(); @y = @x + 1 }", { x: 10, y: 11 }, true],
+  ["inside a `${() => { … }}` closure handler body", "() => { @x = save(); @y = @x + 1 }", { x: 10, y: 11 }],
 ];
 
 for (const pos of Object.keys(POSITIONS)) {
   describe(`S450 — a nested server-call write in a handler is awaited before the next statement — ${pos}`, () => {
-    for (const [name, handler, want, closureOnly] of NESTED) {
-      if (closureOnly && !CLOSURE_POSITIONS.has(pos)) continue;
+    for (const [name, handler, want] of NESTED) {
       test(name, async () => {
         const app = mount(program(pos, handler));
         expect(app.errs).toEqual([]);

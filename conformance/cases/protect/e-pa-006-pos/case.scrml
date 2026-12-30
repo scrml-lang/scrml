@@ -3,7 +3,7 @@
     ?{`CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, passwordHash TEXT)`}
   </schema>
   <db protect="passwordHash" tables="users">
-    function getUser(id) {
+    function getUser(id: int) {
       return ?{`SELECT id, name FROM users WHERE id = ${id}`}.get() !{ _ :> not };
     }
   </db>

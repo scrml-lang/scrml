@@ -4,7 +4,7 @@
   "language-version": "1.0",
   "spec": "§7.2, §4.18.3",
   "provenance": "issue:#2335;lane:s490-issue-triage",
-  "rationale": "§7.2: the content of a logic context is JavaScript, and all JavaScript valid in a Bun execution context is valid there (§7.2.1's exclusions name no string escape). §4.18.3 (S444 scope bullet): a quoted string used as a value in logic is an ordinary string with the ordinary logic-string escapes, not the display-text catalog. In JavaScript a backslash before a character that is not an escape character (an identity escape, `\\/`, `\\q`) yields that character. impl#1 keeps the backslash: it emits `\"<\\\\/script>\"`, so the value holds a literal backslash.",
+  "rationale": "§7.2: the content of a logic context is JavaScript, and all JavaScript valid in a Bun execution context is valid there (§7.2.1's exclusions name no string escape). §4.18.3 (S444 scope bullet): a quoted string used as a value in logic is an ordinary string with the ordinary logic-string escapes, not the display-text catalog. In JavaScript a backslash before a character that is not an escape character (an identity escape, `\\/`, `\\q`) yields that character. Before S491 impl#1 kept the backslash: it emitted `\"<\\\\/script>\"`, so the value held a literal backslash.",
   "expect": {
     "codes": [],
     "notCodePrefixes": [
@@ -29,13 +29,5 @@
         "text": "A\\\"z"
       }
     ]
-  },
-  "xfail": {
-    "impl1-ts": {
-      "gap": "g-impl1-logic-string-identity-escape-keeps-backslash-s490",
-      "fails": {
-        "runtime": "sha256:1247f8a6682f33ce"
-      }
-    }
   }
 }

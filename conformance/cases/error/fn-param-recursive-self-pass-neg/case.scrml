@@ -1,0 +1,14 @@
+${
+    function double(n: int) -> int {
+        return n * 2;
+    }
+    function applyN(f: (n: int) => int, n: int, k: int) -> int {
+        if (k < 1) return n;
+        return applyN(f, f(n), k - 1);
+    }
+    function total() -> int {
+        return applyN(double, 1, 3);
+    }
+}
+
+<p id="out">${total()}</p>

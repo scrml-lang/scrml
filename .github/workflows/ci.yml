@@ -43,7 +43,7 @@
 #   ⚑ BUN IS PINNED (S469 review): every `setup-bun` step names bun-version "1.4.3", the version CI resolved
 #   when this layout was measured. The gate now RELIES on bun's `--shard=i/N`, `--timings` /
 #   `--update-timings` and junit-reporter shape (scripts/ci-shards.ts reads its `<testsuite file=…>`).
-#   An unpinned `setup-bun` resolves package.json's ">=1.3.13" to the latest release, so an upstream change
+#   An unpinned `setup-bun` resolves package.json's ">=1.4.3" (the engines floor since S491, ruling:user-voice-scrml.md-S491-bun-floor) to the latest release, so an upstream change
 #   to any of those could alter what the gate checks with no commit here. Bump it deliberately, in a PR.
 #   ⚑ `checks` runs `scripts/ci-shards.ts needs`: every job except `gate` / `tracking` must be in
 #   `gate.needs`, so a blocking job added later cannot be silently non-blocking.

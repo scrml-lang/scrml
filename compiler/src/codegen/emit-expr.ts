@@ -44,12 +44,13 @@ import { rewriteExpr, rewriteServerExpr, rewriteExprArrowBody, rewriteServerExpr
 import { emitParseVariantCall, isParseVariantCall } from "./emit-parse-variant.ts";
 import { isRefineCall } from "../refinement-obligations.ts";
 import { emitRefineExpr, emitRefineUpdate, emitRefineMerge } from "./emit-predicates.ts";
-import { emitMatchExpr as emitStructuredMatchExpr, splitMultiArmString, parseMatchArm } from "./emit-control-flow.ts";
+import { emitMatchExpr as emitStructuredMatchExpr, splitMultiArmString, parseMatchArm, hostEngineFacts } from "./emit-control-flow.ts";
 import { SYNTH_PROPERTY_NAMES } from "../symbol-table.ts";
 import { ARRAY_MUTATING_METHODS } from "../derived-mutation-ops.ts";
 import { CGError } from "./errors.ts";
 import { refuseServerTextCall, REFUSED_SERVER_TEXT } from "./server-text-guard.ts";
 import { splitTemplateLiteral, lexicalCallInText } from "../brace-pair.ts";
+import { lowerEqualityOps } from "./string-equality-lowering.ts";
 import { recordRefusedLowering } from "./refused-lowering-errors.ts";
 import { OBJECT_SHORTHAND_CELL, isCellShorthandName, objectShorthandCellMessage } from "../object-shorthand-cell.ts";
 import { PH_EB_CHECK } from "../placeholder-nonce.ts";
@@ -136,6 +137,8 @@ import type { AsyncNameFacts } from "./async-combinators.ts";
 import { localCalleeOf, localFnRefOf, localSyncShadowOf, anchorDiagnosticSpan } from "./local-async-fns.ts";
 import type { AsyncRoot } from "./local-async-fns.ts";
 import { serverNavigateCall, navigateFixedOrigin } from "./server-navigate.ts";
+import { checkEngineWritesInText } from "./checked-cell-text.ts";
+import { bindsToHostFunction } from "./utils.ts";
 
 // ---------------------------------------------------------------------------
 // §20.6 (F4=A) — production strip toggle for the log() builtin.
@@ -821,6 +824,22 @@ function extractAdvanceBareVariantName(arg: any): string | null {
   return null;
 }
 
+/** s491 — `.advance(.Nope)` / `.advance(Phase.Nope)`: a literal target, or a branch of a
+ *  conditional one, naming no variant of the engine's enum. */
+function isUnknownVariantTarget(
+  target: any,
+  engine: { forType: string; variants?: string[]; plainUnknownAdvance?: boolean } | null | undefined,
+): boolean {
+  if (!engine?.plainUnknownAdvance || !engine.variants?.length) return false;
+  if (target?.kind === "ternary") {
+    return isUnknownVariantTarget(target.consequent, engine) || isUnknownVariantTarget(target.alternate, engine);
+  }
+  const node = target?.kind === "call" ? target.callee : target;
+  if (node?.kind === "member" && !(node.object?.kind === "ident" && node.object.name === engine.forType)) return false;
+  const name = extractAdvanceBareVariantName(node);
+  return name !== null && !engine.variants.includes(name);
+}
+
 /**
  * §20.2 — extract an EXPLICIT `navigate(path, .Hard)` / `navigate(path, .Soft)`
  * variant from the call's SECOND argument node. Accepts the bare-dot ident form
@@ -1300,7 +1319,7 @@ export function emitExprField(exprNode: ExprNode | null | undefined, fallbackStr
     ctx.synthCellKeys && ctx.synthCellKeys.size > 0
       ? collapseSynthSurfaceRefsInRaw(fallbackStr, ctx.synthCellKeys)
       : fallbackStr;
-  return rewriteExprWithDerived(collapsed, ctx.derivedNames ?? null);
+  return checkEngineWritesInText(rewriteExprWithDerived(collapsed, ctx.derivedNames ?? null), ctx);
 }
 
 /**
@@ -1884,6 +1903,20 @@ function emitLit(node: LitExpr, ctx: EmitExprContext): string {
   ) {
     const structured = emitTemplateLitStructured(node, ctx);
     if (structured !== null) return structured;
+  }
+  // S491 (§45.1, §45.4) — any other client template keeps its source text, and that text
+  // held scrml's `==`, which JavaScript runs as its coercing `==` (`"1" == 1` true, two
+  // equal structs unequal): g-impl1-client-template-slot-equality-is-js-loose-s491. Lower
+  // each `==` / `!=` node of the text; everything else in it, grouping parentheses
+  // included, stays byte for byte. `raw` is text acorn has parsed (esTreeToExprNode).
+  // `absentEqual`: `null` and `undefined` are both `not` (§42.9) and stay equal in a slot.
+  if (
+    node.litType === "template" &&
+    ctx.mode !== "server" &&
+    typeof node.raw === "string" &&
+    node.raw.includes("${")
+  ) {
+    return lowerEqualityOps(node.raw, { onUnparsed: "keep", absentEqual: true });
   }
   // Inside a structurally-emitted template, a nested no-interpolation template
   // keeps its SOURCE text (`raw` is rebuilt from the cooked value and loses `\${`).
@@ -2840,7 +2873,7 @@ const BINARY_PRECEDENCE: Record<BinaryExpr["op"], number> = {
   "<<": 11, ">>": 11, ">>>": 11,
   "<": 10, "<=": 10, ">": 10, ">=": 10, "in": 10, "instanceof": 10,
   // §45 equality lowers to a self-bracketed form / helper call, so it never
-  // reaches the flat branch — but JS `==`/`!=`/`===`/`!==` sit at tier 9.
+  // reaches the flat branch; emitStrictEquality reads this tier for its operands. JS `==`/`!=`/`===`/`!==` sit at tier 9.
   "==": 9, "!=": 9,
   "&": 8,
   "^": 7,
@@ -3035,6 +3068,19 @@ function unaryArgNeedsParens(arg: ExprNode): boolean {
   }
 }
 
+/**
+ * `(l === r)` / `(l !== r)` for an equality or `is` node (§45.4). The outer parens
+ * bracket the RESULT; an OPERAND that binds looser than `===` needs its own, or
+ * `n + 1 == (n > 9 ? 1 : 2)` prints as `(n + 1 === n > 9 ? 1 : 2)`, which JS reads
+ * as `((n + 1) === (n > 9)) ? 1 : 2` (g-impl1-equality-drops-operand-parens-s491).
+ * `is` prints as `===` here, so an operand is judged against `==`'s tier, not `is`'s.
+ */
+function emitStrictEquality(node: BinaryExpr, jsOp: "===" | "!==", left: string, right: string): string {
+  const lhs = binaryOperandNeedsParens(node.left, "==", false) ? `(${left})` : left;
+  const rhs = binaryOperandNeedsParens(node.right, "==", true) ? `(${right})` : right;
+  return `(${lhs} ${jsOp} ${rhs})`;
+}
+
 function emitBinary(node: BinaryExpr, ctx: EmitExprContext): string {
   let left = emitExpr(node.left, ctx);
   let right = emitExpr(node.right, ctx);
@@ -3053,14 +3099,16 @@ function emitBinary(node: BinaryExpr, ctx: EmitExprContext): string {
     // skips a helper-function call at runtime and (b) avoids referencing
     // `_scrml_structural_eq` in contexts where the helper isn't available
     // (notably .server.js — see GITI-012 / fix-server-eq-helper-import).
+    // The helper's operands are call arguments, so only the `===` form needs
+    // operand parens (emitStrictEquality).
     case "==":
       if (isStaticallyPrimitive(node.left) && isStaticallyPrimitive(node.right)) {
-        return `(${left} === ${right})`;
+        return emitStrictEquality(node, "===", left, right);
       }
       return `_scrml_structural_eq(${left}, ${right})`;
     case "!=":
       if (isStaticallyPrimitive(node.left) && isStaticallyPrimitive(node.right)) {
-        return `(${left} !== ${right})`;
+        return emitStrictEquality(node, "!==", left, right);
       }
       return `!_scrml_structural_eq(${left}, ${right})`;
 
@@ -3146,7 +3194,7 @@ function emitBinary(node: BinaryExpr, ctx: EmitExprContext): string {
         // Right side is not an enum variant (e.g. `is null` / `is undefined`)
         // — preserve legacy `===` shape without tag normalization, since
         // `null`/`undefined` are never variant-shaped.
-        return `(${left} === ${rhs})`;
+        return emitStrictEquality(node, "===", left, rhs);
       }
       // Tag-normalize the left side. The inline `(typeof v === "object" ...)`
       // pattern matches `_scrml_engine_variant_tag` from the runtime template
@@ -3273,6 +3321,10 @@ function emitAssign(node: AssignExpr, ctx: EmitExprContext): string {
       // (matches `_scrml_reactive_set`'s own `return value;` semantics).
       const guardLines = emitEngineWriteGuard(engineBinding, "__scrml_engine_v", isHistoryRestore);
       const indented = guardLines.map(l => `  ${l}`).join("\n");
+      // An `await` (a server call) or `this` in the value belongs to the enclosing function: pass it in.
+      if (bindsToHostFunction(valueExprForGuard)) {
+        return `(function(__scrml_engine_v){\n${indented}\n  return __scrml_engine_v;\n})(${valueExprForGuard})`;
+      }
       return `(function(){\n  const __scrml_engine_v = ${valueExprForGuard};\n${indented}\n  return __scrml_engine_v;\n})()`;
     }
     if (node.op === "=") {
@@ -4033,6 +4085,11 @@ function emitCall(node: CallExpr, ctx: EmitExprContext): string {
             ctx.enginesWithHistory ? ctx.enginesWithHistory.has(bareName) : false,
           );
         }
+      }
+      // s491 — where `.advance` used to be a plain member call (`lateEngineFacts`), a literal variant the
+      // enum lacks keeps that call, which throws: under `rule=*` the checked call would commit it.
+      if (isUnknownVariantTarget(arg0, ctx.engineBindings?.get(bareName))) {
+        return `${emitExpr(node.callee, ctx)}(${emitExpr(node.args[0] as any, ctx)})`;
       }
       // B17.4 — pass hasHooks so the wrap (capture pre-write + fire-hooks-post)
       // is emitted only when this engine has at least one effect=/<onTransition>
@@ -5349,7 +5406,7 @@ function emitMatchExpr(node: MatchExpr, ctx: EmitExprContext): string {
       scrutinees: [] as string[],
       body: node.rawArms.map((arm) => bridgeProductArm(arm)),
     };
-    return emitStructuredMatchExpr(bridgedMulti, { errors: ctx.errors, enclosingExprCtx: ctx });
+    return emitStructuredMatchExpr(bridgedMulti, { errors: ctx.errors, enclosingExprCtx: ctx, ...hostEngineFacts(ctx) });
   }
 
   // S462 review M1 — a match whose FIRST arm is a `given` arm was re-read by the statement
@@ -5380,7 +5437,7 @@ function emitMatchExpr(node: MatchExpr, ctx: EmitExprContext): string {
   // `v = match check(p) { … }` / `String(match check(p) { … })` / `@c = match check(p) { … }` in a
   // client function emitted `_scrml_fetch_check(p)` unawaited — a Promise, read as `.Ok` — and a
   // DENIED login ran the success arm.
-  return emitStructuredMatchExpr(bridgedNode, { errors: ctx.errors, enclosingExprCtx: ctx });
+  return emitStructuredMatchExpr(bridgedNode, { errors: ctx.errors, enclosingExprCtx: ctx, ...hostEngineFacts(ctx) });
 }
 
 /**
@@ -5637,7 +5694,10 @@ function emitEscapeHatch(node: EscapeHatchExpr, ctx: EmitExprContext): string {
     ctx.synthCellKeys && ctx.synthCellKeys.size > 0
       ? collapseSynthSurfaceRefsInRaw(node.raw, ctx.synthCellKeys)
       : node.raw;
-  return isArrowOrFn
-    ? rewriteExprArrowBody(raw, ctx.errors)
-    : rewriteExpr(raw, ctx.errors);
+  // s491 (§51.0.F) — the text lowering knows no engines; its engine-cell writes are found in its
+  // output and made the checked write. Every other character stays as it was.
+  return checkEngineWritesInText(
+    isArrowOrFn ? rewriteExprArrowBody(raw, ctx.errors) : rewriteExpr(raw, ctx.errors),
+    ctx,
+  );
 }
