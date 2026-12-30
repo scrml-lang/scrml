@@ -519,8 +519,10 @@ jobs:
       # s492-ci-flakes: the script first PREWARMS the slice-m2 bootstrap bundle (24 tier files spawn scrml-boot
       # under 120 s test budgets; a cold build inside them failed test after test until the job hit its 20-min
       # timeout — runs 52774348153 / 52827276720 / 52536140787 / 52552198512 cancelled, 52345243825 failed),
-      # prints each failure as it happens, and kills the tier at BROWSER_TIER_DEADLINE_S (900 s), naming
-      # where it stopped — so a hang fails the step, named, before the job budget.
+      # prints each failure as it happens, and kills the tier when ONE step budget runs out
+      # (BROWSER_STEP_BUDGET_S, 900 s from the script start, prewarm included; the earlier steps take ~25 s,
+      # so ~275 s of this job's 20 min stay spare), naming where it stopped — a hang fails the step, named,
+      # before the job's timeout. Keep timeout-minutes > (earlier steps + budget + report) if either moves.
       - name: Browser tier failure NAME-SET gate (S313 — a regression here blocks)
         run: bun scripts/browser-baseline.ts --check
 

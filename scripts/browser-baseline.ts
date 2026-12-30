@@ -46,13 +46,26 @@
 import { readFileSync, writeFileSync, existsSync, readdirSync } from "fs";
 import { join, dirname } from "path";
 import { fileURLToPath } from "url";
-import { spawn, spawnSync } from "child_process";
+import { spawn } from "child_process";
 import { createInterface } from "readline";
 import { PassThrough } from "stream";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const BASELINE_PATH = join(REPO_ROOT, "compiler/tests/browser/FAILURE-BASELINE.json");
 const TIER = "compiler/tests/browser";
+
+// ONE BUDGET FOR THE WHOLE STEP (s492-ci-flakes, #2459 review LOW). The prewarm and the tier share a single
+// budget measured from this script's START, so the two can never add up past the job's `timeout-minutes`
+// (ci.yml `browser`: 20 min = 1200 s) and leave a cancelled step with no HUNG report. Default 900 s:
+// the job's earlier steps take ~25 s on CI (checkout, setup-bun, install, pretest, gauntlet — runs
+// 52850479823 / 52774348153); 900 s leaves 1200 − 900 − 25 ≈ 275 s for slower earlier steps and the report.
+// The prewarm gets at most the budget minus MIN_TIER_S; the tier's deadline is whatever is left of the budget.
+// (Not raising `timeout-minutes` instead: the job's own bound stays the outer one, and a longer job only
+// delays the report of a hang.) The normal step is ~5 min on CI (prewarm ~113 s + tier ~190 s).
+const STEP_START = Date.now();
+const STEP_BUDGET_S = Number(process.env.BROWSER_STEP_BUDGET_S ?? 900);
+const MIN_TIER_S = Number(process.env.BROWSER_MIN_TIER_S ?? 300); // the tier alone: ~190 s on CI
+const stepLeftS = () => STEP_BUDGET_S - (Date.now() - STEP_START) / 1000;
 
 // A `(fail)` marker, minus the trailing `[12.34ms]` timing (timings are non-deterministic).
 //
@@ -190,10 +203,10 @@ async function runTier(): Promise<{
   // tier's output into a filter and reports only at the end, so the cancelled runs (52774348153,
   // 52827276720, 52536140787, 52552198512) left a log that ends at "Running compiler/tests/browser …"
   // with no test named. So: (a) every failure is printed AS IT HAPPENS (name, time, and bun's "timed out"
-  // line), (b) a heartbeat says how far the tier has got, and (c) past BROWSER_TIER_DEADLINE_S (default
-  // 900 s — the tier takes 1–3 min on CI; the job's 20 min must leave room for the report) the whole group
-  // is killed and the report names the last file and test the tier reached.
-  const deadlineS = Number(process.env.BROWSER_TIER_DEADLINE_S ?? 900);
+  // line), (b) a heartbeat says how far the tier has got, and (c) once the STEP budget (STEP_BUDGET_S, counted
+  // from the script's start, prewarm included) runs out the whole group is killed and the report names the
+  // last file and test the tier reached.
+  const deadlineS = Math.max(1, Math.floor(stepLeftS()));
   const t0 = Date.now();
   const secs = () => Math.round((Date.now() - t0) / 1000);
   let lastDone = "(none yet)"; // the last test bun reported finished
@@ -206,7 +219,7 @@ async function runTier(): Promise<{
   }, 60_000);
   const deadline = setTimeout(() => {
     hung = true;
-    console.error(`\n  HUNG — the browser tier did not finish within ${deadlineS} s (BROWSER_TIER_DEADLINE_S).`);
+    console.error(`\n  HUNG — the browser tier did not finish within the step budget (BROWSER_STEP_BUDGET_S=${STEP_BUDGET_S} s from the script start; the tier had ${deadlineS} s of it).`);
     console.error(`  last file header: ${lastFile}`);
     console.error(`  last test finished: ${lastDone}`);
     console.error(`  (the test after it — in that file or the next — is the one that hangs, or the machine is starved)`);
@@ -315,7 +328,7 @@ async function runTier(): Promise<{
   if (killGroup()) reaped = true;
   if (reaped) console.log("  note: reaped process(es) the tier left running in its process group (a test leaked a child)");
   if (hung) {
-    console.error(`  HUNG — the tier was killed at its ${deadlineS} s deadline (see above). No name set is reported from a killed run.\n`);
+    console.error(`  HUNG — the tier was killed when the step budget ran out (see above). No name set is reported from a killed run.\n`);
     process.exit(1);
   }
 
@@ -431,21 +444,36 @@ function writeBaseline(names: string[], stamp: string): void {
  * effect-deps-mount-chromium-s482 at 120 s each. The slices job had the same failure and the same fix
  * (#2457, compiler/self-host-v2/slice-m1/prewarm-bundles.js); this applies it here, locally and in CI.
  * FAIL LOUD: a prewarm that fails (or builds without storing) exits 1 with the reason — never a silent fall
- * back to the per-test builds that produce the hang. Bounded by BROWSER_TIER_PREWARM_S (default 600 s).
+ * back to the per-test builds that produce the hang. Bounded by the step budget minus MIN_TIER_S (STEP_BUDGET_S).
  */
-function prewarmBootBundle(): void {
-  const prewarmS = Number(process.env.BROWSER_TIER_PREWARM_S ?? 600);
-  console.log(`\n  Prewarming the bootstrap bundle scrml-boot loads (slice-m2) …`);
+async function prewarmBootBundle(): Promise<void> {
+  // at most the step budget minus the tier's minimum allowance (see STEP_BUDGET_S)
+  const prewarmS = Math.max(1, Math.floor(stepLeftS() - MIN_TIER_S));
+  console.log(`\n  Prewarming the bootstrap bundle scrml-boot loads (slice-m2; at most ${prewarmS} s of the ${STEP_BUDGET_S} s step budget) …`);
   const t0 = Date.now();
-  const r = spawnSync("bun", [join(REPO_ROOT, "compiler/self-host-v2/slice-m1/prewarm-bundles.js"), "m2"], {
+  // its own process group: the build runs in a grandchild (bundle-build-child.js), which killing the
+  // direct child alone would leave building
+  const child = spawn("bun", [join(REPO_ROOT, "compiler/self-host-v2/slice-m1/prewarm-bundles.js"), "m2"], {
     cwd: REPO_ROOT,
     stdio: "inherit",
-    timeout: prewarmS * 1000,
-    killSignal: "SIGKILL",
+    detached: true,
   });
-  if (r.status !== 0) {
-    const why = r.error ? String(r.error.message) : r.signal ? `killed by ${r.signal} after ${Math.round((Date.now() - t0) / 1000)} s (BROWSER_TIER_PREWARM_S=${prewarmS})` : `exit ${r.status}`;
-    console.error(`\n  HARNESS ERROR — the bootstrap bundle prewarm failed (${why}).`);
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    try { process.kill(-child.pid!, "SIGKILL"); } catch { /* gone */ }
+  }, prewarmS * 1000);
+  const r = await new Promise<{ code: number | null; error?: Error }>((res) => {
+    child.on("exit", (code) => res({ code }));
+    child.on("error", (error) => res({ code: null, error }));
+  });
+  clearTimeout(timer);
+  try { process.kill(-child.pid!, "SIGKILL"); } catch { /* nothing left in the group */ }
+  if (r.code !== 0) {
+    const why = r.error ? String(r.error.message)
+      : timedOut ? `killed after ${Math.round((Date.now() - t0) / 1000)} s: its share of the step budget (BROWSER_STEP_BUDGET_S=${STEP_BUDGET_S} minus BROWSER_MIN_TIER_S=${MIN_TIER_S}) ran out`
+      : `exit ${r.code}`;
+    console.error(`\n  HUNG / HARNESS ERROR — the bootstrap bundle prewarm failed (${why}).`);
     console.error(`  Without it every bootstrap-CLI test of the tier builds the bundle under its own 120 s budget`);
     console.error(`  and fails, one after another (see prewarmBootBundle). Refusing to run the tier.\n`);
     process.exit(1);
@@ -462,7 +490,7 @@ async function main(): Promise<void> {
   // A calendar stamp is metadata, never an input to the comparison — `--check` reads `failures` only.
   const stamp = process.argv.find((a) => a.startsWith("--stamp="))?.slice("--stamp=".length) ?? "";
 
-  prewarmBootBundle();
+  await prewarmBootBundle();
   console.log(`\n  Running ${TIER} … (this tier is slow; ~1-3 min; a failure is printed as it happens)\n`);
   const { names, ranOk, raw, reported, parsed, parseOk } = await runTier();
 
