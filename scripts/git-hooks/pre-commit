@@ -60,6 +60,22 @@ if [ "$RUN_SLICES" = "1" ]; then
     echo "✗ duplicate-fn lint failed (compiler/self-host-v2): impl#1 binds every call of a duplicated name to the LAST definition. Rename one before committing." >&2
     exit 1
   fi
+  # S492 (s492-m1-build-budget) — BUILD THE BOOTSTRAP BUNDLES FIRST, outside every test budget. The slice tests
+  # load their bundle inside `beforeAll(…, { timeout: 120000 })`; any staged slice input changes the cache key,
+  # so here the cache is cold and that hook IS the impl#1 build (slice-m2's: 55-95 s idle, past 120 s with
+  # agents committing at once). Out of budget, bun test kills the build, a killed build stores nothing, and the
+  # next file starts it again — every file that loads it fails. Built here, every shard reads the stored chunks.
+  # The bundles are every one the slice runs below load (slice-m1/prewarm-bundles.js BUNDLES; scripts/ci-slices.ts
+  # STEP_BUNDLES): m1 m2 m3 m3-css codec. Bounded like a shard: SCRML_HOOK_SHARD_TIMEOUT_S (1200), killed past it.
+  # A failed build, or one the cache would not store, FAILS the commit with impl#1's error (never a skip). With
+  # the cache switched off (SCRML_BUNDLE_CACHE=0 / SCRML_TEST_BUNDLE_CACHE=0) it prints "skipped" and passes.
+  echo "Bootstrap slices: building the bootstrap bundles into the cache (slice-m1/prewarm-bundles.js)..."
+  PREWARM_TIMEOUT=()
+  command -v timeout >/dev/null 2>&1 && PREWARM_TIMEOUT=(timeout "${SCRML_HOOK_SHARD_TIMEOUT_S:-1200}")
+  if ! "${PREWARM_TIMEOUT[@]}" bun compiler/self-host-v2/slice-m1/prewarm-bundles.js m1 m2 m3 m3-css codec 2>&1; then
+    echo "✗ A bootstrap bundle did not build into the cache (its error is above). The slice tests would each rebuild it under a 120 s budget. Fix before committing." >&2
+    exit 1
+  fi
 else
   echo "Bootstrap slices: skipped (the staged diff touches nothing they read)."
 fi
