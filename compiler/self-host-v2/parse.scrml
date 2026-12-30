@@ -12322,6 +12322,9 @@ ${
         const h: RFnHead = parseFnHead(tpAtTok(view, 1));
         let from: int = tp.i + h.tp.i;                            // where the reader stopped, in tp's tokens
         const bad: int = firstParseErrTok(h.tp, n0, 1);
+        // (r7, #2423 r6 review NIT M25: today a no-op — parseFnHead stops at its first parse error, so `from` is never
+        // past it; it is kept so the fallback still starts at the first unproven token if that reader ever recovers
+        // and reads on past an error. Coupled to parseFnHead's stop-at-first-error.)
         if (bad >= 0 && tp.i + bad < from) from = tp.i + bad;
         const pn: int = genParamNotName(view, h.params);
         if (pn >= 0 && tp.i + pn < from) from = tp.i + pn;
@@ -12360,6 +12363,9 @@ ${
             if (genFnAhead(at) || (j > tp.i + 2 && paramListEndsAt(at))) return j;    // (the name may be a contextual word)
             if (x.cls == TC.Punct) {
                 if (tk(x, "{") && open.length == 0) return j + 1;
+                // (r7, #2423 r6 review LOW O6: a SCAN bound — no readable head holds a depth-0 `;`, so the view would
+                // end there anyway at the reader's first error; it keeps the view from running on through the next
+                // statements, so the speculative read stays linear. No extent depends on it.)
                 if (tk(x, ";") && open.length == 0) return j;
                 if (tk(x, "(") || tk(x, "[") || tk(x, "{")) {
                     open = open.concat([x.text]);
@@ -12400,6 +12406,13 @@ ${
     //     inside a `(` / `[` / `<` / `{t`, a declaration or statement word beginning a line (not a `match`, a
     //     default's value) or a named function's head; a closer of no open group (the enclosing block's `}`) or
     //     of another kind; the end of the tokens.
+    //   - s492-parse-hygiene-r7 (#2423 r6 review MED-1): NO stop inside a group fires at a word that STARTS AN
+    //     EXPRESSION standing in VALUE POSITION (genValueKwAt) — in an expression's group (a default's value, a call's
+    //     arguments, an array, an expression `{e`) after a token that wants an operand (`=`, `(`, `[`, `,`, `:`, `?`,
+    //     `=>`, `:>`, an operator, `return` …). There the word is the author's value (§7.3.2 "Default values are
+    //     arbitrary expressions"), never the next declaration: `cb: Fn = function inner(x: int) -> int { … }`,
+    //     `o: Obj = { run: function* step() { … } }`, `k: int =⏎ given x { … }`. After a token that ENDS an operand
+    //     (`g(a: int function okE()`) the stops stand.
     // Every token it reads is inside the refusal, so a block of malformed heads is read linearly.
     fn genFallbackEnd(tp: TP, from0: int) -> GenEnd {
         let open: string[] = [];
@@ -12414,16 +12427,18 @@ ${
             const stop: GenEnd = { r: { end: j, closed: false }, note: genNoBodyNote() };
             if (x.cls == TC.End) return stop;
             const at: TP = tpAtTok(tp, j);
-            // (inside a group, an anonymous `function* (…)` is a default's value; a named one is the next head)
-            if (genFnAhead(at) && (open.length == 0 || bindNameTok(peekAt(at, 2)))) return stop;
+            // (inside a group, an anonymous `function* (…)` is a default's value; a named one is the next head — unless
+            // it stands in value position, r7)
+            const vk: boolean = genValueKwAt(tp, j, open);
+            if (genFnAhead(at) && (open.length == 0 || bindNameTok(peekAt(at, 2))) && !vk) return stop;
             if (open.indexOf("{e") < 0) {
                 const ls: boolean = x.line > tokEndLine(tp.toks[j - 1]);
                 if (open.length == 0) {
                     if (paramListEndsAt(at)) return stop;
                     if (ls && !genHeadGoesOn(tp, j)) return stop;
                 } else {
-                    if (ls && paramListEndsAt(at) && !isMatchKw(at)) return stop;
-                    if (!ls && namedFnAt(at)) return stop;
+                    if (ls && paramListEndsAt(at) && !isMatchKw(at) && !vk) return stop;
+                    if (!ls && namedFnAt(at) && !vk) return stop;
                 }
             }
             if (x.cls == TC.Punct) {
@@ -12445,12 +12460,26 @@ ${
     // comparison — it is never consulted: no stop applies there, and the `{e`'s `}` closes past it), and a `>` closes
     // one (an arrow's `>`, touching its `-`, never does); a closer first closes the `<`s left open above its own group
     // (a comparison read as one: `a: bool = x < y)`), then its group if that is its kind.
+    // r7 — the kinds that say WHERE a value stands: the generator's own parameter list is `(p` (a parameter's name and
+    // type are written there), `(d` while a parameter's default is being written in it (from its `=` to the list's next
+    // `,`); a `(` / `[` opened in an expression (genExprCtx) is `(e` / `[e`, and a `{` there is always an expression's
+    // `{e` (an object or a lambda body — a `:` before it is a key's or a ternary's, not a type annotation's).
     fn genGroups(tp: TP, j: int, open: string[]) -> string[] {
         const x: PTok = tp.toks[j];
         if (x.cls != TC.Punct) return open;
-        if (tk(x, "(") || tk(x, "[")) return open.concat([x.text]);
+        if (tk(x, "(") || tk(x, "[")) {
+            if (tk(x, "(") && open.length == 0 && genParamListAt(tp, j)) return open.concat(["(p"]);
+            if (genExprCtx(open)) return open.concat([x.text + "e"]);
+            return open.concat([x.text]);
+        }
+        if (tk(x, "=") && open.length > 0 && open[open.length - 1] == "(p") return open.slice(0, open.length - 1).concat(["(d"]);
+        if (tk(x, ",")) {
+            const k: int = genInner(open);
+            if (k >= 0 && open[k] == "(d") return open.slice(0, k).concat(["(p"]);
+            return open;
+        }
         if (tk(x, "{")) {
-            if (open.indexOf("{e") < 0 && genTypeBrace(tp, j, open)) return open.concat(["{t"]);
+            if (open.indexOf("{e") < 0 && !genExprCtx(open) && genTypeBrace(tp, j, open)) return open.concat(["{t"]);
             return open.concat(["{e"]);
         }
         if (tk(x, "<")) return open.concat(["a"]);
@@ -12466,6 +12495,66 @@ ${
             return o;
         }
         return open;
+    }
+
+    // r7 — the `(` at toks[j] is the generator's own parameter list: right after the `*` (`function* (…)`) or after its
+    // name (`function* g(…)`). (A type-parameter list `g<T>(…)` is no scrml form: its `(` keeps the plain kind.)
+    fn genParamListAt(tp: TP, j: int) -> boolean {
+        if (j == tp.i + 2) return true;
+        return j == tp.i + 3 && bindNameTok(tp.toks[tp.i + 2]);
+    }
+
+    // r7 — the innermost open group that is not a `<` (an index into `open`), or -1.
+    fn genInner(open: string[]) -> int {
+        let k: int = open.length - 1;
+        for (; k >= 0 && genAngle(open[k]); ) { k = k - 1; }
+        return k;
+    }
+
+    // r7 — is the scan inside an EXPRESSION: its innermost group (past any `<` — a comparison there) a default being
+    // written in the parameter list (`(d`) or a group opened in an expression (`(e`, `[e`, `{e`)?
+    fn genExprCtx(open: string[]) -> boolean {
+        const k: int = genInner(open);
+        if (k < 0) return false;
+        const g: string = open[k];
+        return g == "(d" || g == "(e" || g == "[e" || g == "{e";
+    }
+
+    // r7 (#2423 r6 review MED-1, pa-ruled S490-gen-refusal-extent-own-braces) — toks[j] is a word that STARTS AN
+    // EXPRESSION, standing in VALUE POSITION: inside an expression (genExprCtx) after a token that wants an operand. The
+    // words, from SPEC — the declaration / statement words of declStartAt that also begin an expression:
+    //   `function` (`function*` too) and `fn` — §7.5: a function "declaration or expression — named or anonymous, …
+    //     generator (`function*`)"; §7.3.2 "Default values are arbitrary expressions";
+    //   `match` — a match expression (§18; §7.3.2 names "a single-subject `match`" among a default's expressions);
+    //   `given` — §7.3.2 names a "`given`-led match" as a client function's default value;
+    //   `if` — an if-as-expression (§17.6: "used directly in an expression context").
+    // (Not: `lift`, `fail`, `return` and the declarations — §7.2.2 rule 3: "a declaration, `return`, `fail` or `lift`
+    // is a statement, not an expression"; `server` — §7 gives no `server` function EXPRESSION; `try` and `import(…)` —
+    // not scrml, §19 / §21.3.2. `new`, a lambda, markup `<…>` and a template begin an expression but are no stop.)
+    fn genValueKwAt(tp: TP, j: int, open: string[]) -> boolean {
+        const at: TP = tpAtTok(tp, j);
+        if (!(isWord(at, "function") || isWord(at, "fn") || isWord(at, "match") || isWord(at, "given") || isWord(at, "if"))) return false;
+        if (!genExprCtx(open)) return false;
+        return genWantsOperand(tp, j - 1);
+    }
+
+    // r7 — toks[k] wants an operand after it: `=`, an opener `(` / `[`, `,`, `:`, `?`, `=>`, an arm's `:>`, a prefix
+    // `!`, a binary operator (not the `>` of a `->` — a type follows that), a spread `...`, or a word that takes a value
+    // (`return`, `yield`, `throw`, `await`, `in`, `of`, `else`, `lift`, `fail`).
+    fn genWantsOperand(tp: TP, k: int) -> boolean {
+        const p: PTok = tp.toks[k];
+        if (p.cls == TC.Punct) {
+            if (genArrowAt(tp, k)) return false;
+            for (const s of ["=", "(", "[", ",", ":", "?", "=>", ":>", "!", "||", "??", "&&", "|", "==", "!=", "===", "!==", "<", "<=", ">", ">=", "+", "-", "*", "/", "%", "..."]) {
+                if (tk(p, s)) return true;
+            }
+            return false;
+        }
+        const at: TP = tpAtTok(tp, k);
+        for (const w of ["return", "yield", "throw", "await", "in", "of", "else", "lift", "fail"]) {
+            if (isWord(at, w)) return true;
+        }
+        return false;
     }
 
     // A `<` group (genFallbackEnd's kind `a`), and one on top of `open`. (A string literal is kept out of a `for`

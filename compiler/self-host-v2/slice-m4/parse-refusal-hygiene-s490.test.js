@@ -995,3 +995,77 @@ describe("r6 — the generator's extent is the function declaration's: parseFnHe
     expect(shown(inner)).toContain(T031);
   });
 });
+
+describe("r7 — a word that starts an EXPRESSION in VALUE POSITION is the author's value, never the next declaration (#2423 r6 MED-1)", () => {
+  // #2423 r6 review (s492-2423rev-r6 p2/ + p3/): §7.3.2 "Default values are arbitrary expressions" and §7.5 function
+  // expressions "named or anonymous … generator" — so the fallback IS reached on well-formed input, and on the r6 head
+  // its declaration / statement-word stops fired INSIDE the author's own group or brace: the rest of the default, the
+  // list's `)` and the body were read as code, a leaked `})` closed the enclosing `${`, and the next declaration's
+  // E-TYPE-031 and the markup's E-SCOPE-001 were lost. r7 (genValueKwAt): inside an expression, after a token that
+  // wants an operand, `function` / `fn` / `match` / `given` / `if` begin the value — no stop fires there.
+  const OKE = "function okE() -> int { const bad: int = \"s\"; return 1; }";
+  const T031 = "E-TYPE-031@\"s\"";
+  const Q = "E-SCOPE-001@undeclaredQ";
+  const R = (decl) => P(`\${\n${decl}\n${OKE}\n}\n<p>\${undeclaredQ}</p>`);
+  const whole = (decl) => {
+    const src = R(decl);
+    expect(shown(src).sort()).toEqual([UNS + "@" + decl, Q, T031].sort());
+    return errs(src).find((d) => d.code === UNS).message;
+  };
+  const first = (src) => { const e = errs(src)[0]; return src.slice(e.span.start, e.span.end); };
+  test("the review's repros: e01, e02, e03, e04 (= f3), e10 (= f4), e17 — one refusal through the body, every later error kept", () => {
+    expect(whole("function* g(cb: Fn = function inner(x: int) -> int { return x; }) {\n    yield 1;\n}")).toContain(READ);                    // e01
+    expect(whole("function* g(\n    cb: Fn =\n        function (x: int) -> int { return x; }\n) {\n    yield 1;\n}")).toContain(READ);       // e02
+    expect(whole("function* g(\n    cb: Fn = wrap(\n        function (x: int) -> int { return x; }\n    )\n) {\n    yield 1;\n}")).toContain(READ);  // e03
+    expect(whole("function* g(\n    k: int =\n        given x { 1 => 2, else => 3 }\n) {\n    yield k;\n}")).toContain(READ);         // e04 / f3
+    expect(whole("function* g(o: Obj = { run: function* step() { yield 2; } }) {\n    yield 1;\n}")).toContain(READ);                      // e10 / f4
+    expect(whole("function* g(cb: Fn = function* inner() { yield 2; }) {\n    yield 1;\n}")).toContain(READ);                               // e17
+  });
+  test("each exempted word in value position: `function` (named / anonymous / `function*`), `fn`, `match`, `given`, `if`", () => {
+    for (const decl of [
+      "function* g(cb: Fn =\n    function inner(x: int) -> int { return x; }) {\n  yield 1;\n}",            // named `function`, line start after `=`
+      "function* g(cb: Fn = wrap(1, function inner(x: int) -> int { return x; })) {\n  yield 1;\n}",       // named, after `,` in a call
+      "function* g(cbs: Fn[] = [\n    function inner(x: int) -> int { return x; }\n]) {\n  yield 1;\n}",  // named, after `[`
+      "function* g(cb: Fn = c ? function (x: int) -> int { return x; }\n    : function inner(x: int) -> int { return 0; }) {\n  yield 1;\n}",  // after `?` / `:`
+      "function* g(cb: Fn =\n    function* inner() { yield 2; }) {\n  yield 1;\n}",                         // `function*`, line start
+      "function* g(o: Obj = {\n  run:\n    function* step() { yield 2; }\n}) {\n  yield 1;\n}",            // `function*` in an object, line start
+      "function* g(cb: Fn = fn inner(x: int) -> int { return x; }) {\n  yield 1;\n}",                      // named `fn`
+      "function* g(cb: Fn = wrap(1,\n    fn inner(x: int) -> int { return x; })) {\n  yield 1;\n}",       // named `fn`, line start after `,`
+      "function* g(k: int = pick(1,\n    match 1 { _ :> 2 })) {\n  yield k;\n}",                           // `match` after `,`
+      "function* g(ks: int[] = [\n    given x { 1 => 2, else => 3 }\n]) {\n  yield 1;\n}",               // `given` after `[`
+      "function* g(k: int =\n    if (c) { 1 } else { 2 }) {\n  yield k;\n}",                               // `if`, line start after `=`
+      "function* g(k: int = if (c) { 1 } else\n    if (d) { 2 } else { 3 }) {\n  yield k;\n}",             // `if` after `else`
+    ]) {
+      expect(whole(decl)).toContain(READ);
+    }
+  });
+  test("forms that begin an expression and were never a stop stay the default's: a lambda, markup, `new`", () => {
+    for (const decl of [
+      "function* g(cb: Fn =\n    (x: int) => x) {\n  yield 1;\n}",
+      "function* g(m: M =\n    <p>hi</p>) {\n  yield 1;\n}",
+      "function* g(d: D =\n    new D(1)) {\n  yield 1;\n}",
+    ]) {
+      expect(whole(decl)).toContain(READ);
+    }
+  });
+  test("the stops stand after a token that ENDS an operand, in the parameter list itself, in a type, and for a non-expression word", () => {
+    // after an operand inside an expression's group: the next line's declaration is the next declaration (unclosed `(`)
+    const a = R("function* g(a: int = wrap(x\n" + OKE);
+    expect(first(a)).toBe("function* g(a: int = wrap(x");
+    expect(shown(a)).toContain(T031);
+    // a `,` in the parameter list itself is followed by a PARAMETER, never a value (the default ended at it)
+    const b = R("function* g(a: int = 1,\n" + OKE);
+    expect(first(b)).toBe("function* g(a: int = 1,");
+    expect(shown(b)).toContain(T031);
+    // a statement word is no value even after `=` (§7.2.2 rule 3: a declaration is a statement, not an expression)
+    const c = R("function* g(a: int =\nconst k: int = \"t\";\n" + OKE);
+    expect(first(c)).toBe("function* g(a: int =");
+    expect(shown(c)).toContain("E-TYPE-031@\"t\"");
+    // inside a TYPE's group a `,` wants no value: a named function there is the next declaration (X15, r6)
+    const d = R("function* g() -> Foo(\n  a, function h() -> int { return 1; }\n)");
+    expect(first(d)).toBe("function* g() -> Foo(\n  a,");
+    // a named generator after a `{` (a statement position in the author's brace) still ends the scan: a block of unclosed
+    // heads is read linearly (r4 LOW-1)
+    expect(shown(L("function* g(f = { function* h(f = {\n" + OKE)).filter((s) => s.startsWith(UNS))[0]).toBe(UNS + "@function* g(f = {");
+  });
+});
