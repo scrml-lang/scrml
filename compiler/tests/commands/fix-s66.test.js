@@ -8247,34 +8247,98 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     // the decision, unit (serverFreshCallees over emitted JS + the source texts)
     const sf = FIX_S66.serverFreshCallees;
     const stub = (n, k, route) => `async function _scrml_fetch_${n}_${k}() {\n  const _scrml_resp = await _scrml_fetch_with_csrf_retry("${route}", "POST", "{}");\n  return _scrml_resp;\n}\n`;
-    const srv = (route) => ({ label: "app.server.js (serverJs)", code: `export const r = { path: "${route}" };` });
-    const cli = (code) => ({ label: "app.client.js (clientJs)", code });
+    // r7 LOW-3: an artifact is classified by its output KEY (compiledReading's `key`), never by its label
+    const srv = (route, extra = "") => ({ label: "app.server.js (serverJs)", key: "serverJs", code: `export const r = { path: "${route}" };${extra}` });
+    const cli = (code, label = "app.client.js (clientJs)") => ({ label, key: "clientJs", code });
+    const at1 = (text, closure = true) => ({ text, closure });
     const S1 = "function load() { return 1 }\n<b onclick={ @xs = load() }/>";
     const R = "/_scrml/__ri_route_load_1";
     const ok = [cli(stub("load", 4, R) + "_scrml_fetch_load_4();"), srv(R)];
-    expect([...sf(ok, [{ text: S1, closure: true }])]).toEqual(["load"]);
+    expect([...sf(ok, [at1(S1)])]).toEqual(["load"]);
     const ok2 = [cli(stub("load", 4, R) + "_scrml_fetch_load_4(); _scrml_fetch_load_4();"), srv(R)];
-    expect([...sf(ok2, [{ text: S1 + "\nreturn load()", closure: true }])]).toEqual(["load"]); // a call after `return`
-    expect([...sf(ok2, [{ text: S1, closure: true }, { text: "<b onclick={ @xs = load() }/>", closure: true }])]).toEqual(["load"]); // a call in another closure file
+    expect([...sf(ok2, [at1(S1 + "\nreturn load()")])]).toEqual(["load"]); // a call after `return`
+    expect([...sf(ok2, [at1(S1), at1("<b onclick={ @xs = load() }/>")])]).toEqual(["load"]); // a call in another closure file
     expect([
-      sf([cli(stub("load", 4, R) + "_scrml_fetch_load_4();")], [{ text: S1, closure: true }]), // (j1) no server artifact serves the route
-      sf([cli(stub("load", 4, R) + "_scrml_fetch_load_4();"), srv("/_scrml/other")], [{ text: S1, closure: true }]), // (j1) another route
-      sf([cli(stub("load", 4, R) + stub("load", 5, R) + "_scrml_fetch_load_4();"), srv(R)], [{ text: S1, closure: true }]), // (j1) two stubs
-      sf([cli(stub("load", 4, R) + "_scrml_fetch_load_4(); _scrml_load_7();"), srv(R)], [{ text: S1, closure: true }]), // (j2) a client body
-      sf([cli(stub("load", 4, R) + "_scrml_fetch_load_4(); _scrml_cps_load_7();"), srv(R)], [{ text: S1, closure: true }]), // (j2) a CPS split
-      sf([cli(stub("load", 4, R) + "_scrml_fetch_load_4(); load;"), srv(R)], [{ text: S1, closure: true }]), // (j2) the bare token
-      sf(ok, [{ text: S1 + "\nconst f = load", closure: true }]), // (j3) a value reference
-      sf(ok2, [{ text: S1 + "\nx.load()", closure: true }]), // (j3) a member (two stub references: (j4) alone would admit it)
-      sf(ok, [{ text: S1 + "\nfunction load() {}", closure: true }]), // (j3) two declarations
-      sf(ok, [{ text: "<b onclick={ @xs = load() }/>", closure: true }, { text: "function load() {}", closure: false }]), // (j3) declared outside the closure
-      sf(ok2, [{ text: S1, closure: true }, { text: "<b onclick={ @xs = load() }/>", closure: false }]), // (j3) called outside the closure
-      sf(ok2, [{ text: S1 + "\n// we load(x) here", closure: true }]), // (j3) prose
-      sf(ok, [{ text: S1 + "\nload?.()", closure: true }]), // (j3) an optional call
-      sf(ok, [{ text: S1 + "\n<b onclick={ @xs = load() }/>", closure: true }]), // (j4) two source calls, one stub reference
+      sf([cli(stub("load", 4, R) + "_scrml_fetch_load_4();")], [at1(S1)]), // (j1) no server artifact serves the route
+      sf([cli(stub("load", 4, R) + "_scrml_fetch_load_4();"), srv("/_scrml/other")], [at1(S1)]), // (j1) another route
+      sf([cli(stub("load", 4, R) + stub("load", 5, R) + "_scrml_fetch_load_4();"), srv(R)], [at1(S1)]), // (j1) two stubs
+      sf([cli(stub("load", 4, R) + "_scrml_fetch_load_4(); _scrml_load_7();"), srv(R)], [at1(S1)]), // (j2) a client body
+      sf([cli(stub("load", 4, R) + "_scrml_fetch_load_4(); _scrml_cps_load_7();"), srv(R)], [at1(S1)]), // (j2) a CPS split
+      sf([cli(stub("load", 4, R) + "_scrml_fetch_load_4(); load;"), srv(R)], [at1(S1)]), // (j2) the bare token
+      sf(ok, [at1(S1 + "\nconst f = load")]), // (j3) a value reference
+      sf(ok2, [at1(S1 + "\nx.load()")]), // (j3) a member (two stub references: (j4) alone would admit it)
+      sf(ok, [at1(S1 + "\nfunction load() {}")]), // (j3) two declarations
+      sf(ok, [at1("<b onclick={ @xs = load() }/>"), { text: "function load() {}", closure: false }]), // (j3) declared outside the closure
+      sf(ok2, [at1(S1), { text: "<b onclick={ @xs = load() }/>", closure: false }]), // (j3) called outside the closure
+      sf(ok2, [at1(S1 + "\n// we load(x) here")]), // (j3) prose
+      sf(ok, [at1(S1 + "\nload?.()")]), // (j3) an optional call
+      sf(ok, [at1(S1 + "\n<b onclick={ @xs = load() }/>")]), // (j4) two source calls, one stub reference
     ].map((s) => [...s])).toEqual(Array(14).fill([]));
+    // r7 LOW-1 mutant pins (the r6 review's O01 / O06 / O07 / O08), each refusing where its mutant admits (two stub
+    // references: the count balances exactly when the mutant reads the extra mention as a call)
+    expect([
+      sf(ok2, [at1(S1)]), // O01 (j4): one source call, two stub references (`=== calls + 1`, not `>=`)
+      sf(ok2, [at1(S1 + "\n@load()")]), // O06 (j3): `@load(` is no call
+      sf(ok2, [at1(S1 + "\nnew load()")]), // O07 (j3): `new load(` is no call
+      // O08 (j1): the route a stub fetches is read from ITS body only — a later function's fetch is not its route
+      sf([cli("async function _scrml_fetch_load_4() {\n  return 1;\n}\nfunction other() {\n  return _scrml_fetch_with_csrf_retry(\"" + R + "\", \"POST\", \"{}\");\n}\n_scrml_fetch_load_4();"), srv(R)], [at1(S1)]),
+    ].map((s) => [...s])).toEqual(Array(4).fill([]));
+    // r7 LOW-2 (j3 comment / j5): the r6 review's f1 / f2 balances, unit — each an uncounted "call" cancelling a doubled
+    // stub reference in (j4)'s count
+    expect([
+      // f2: a commented "call" (each comment form)
+      sf(ok2, [at1(S1 + "\n// then return load() again")]),
+      sf(ok2, [at1(S1 + "\n/* then return load() again */")]),
+      sf(ok2, [at1(S1 + "\n<!-- then return load() again -->")]),
+      // f1: a server body's in-process `load()` (the server artifact holds the token `load`)
+      sf([ok2[0], srv(R, "\nasync function h() { const b = await load(); }")], [at1(S1 + "\nfunction load2() { return load() }")]),
+      // a `//` in a string marks the rest of its line as comment (an over-read — refuses more, never less)
+      sf(ok2, [at1(S1 + "\nconst u = \"a//b\"; return load()")]),
+    ].map((s) => [...s])).toEqual(Array(5).fill([]));
+    // the same shape, balanced honestly (a second real call; the server artifact does not name `load`): admitted
+    expect([...sf(ok2, [at1(S1 + "\nreturn load()")])]).toEqual(["load"]);
+    // r7 LOW-3: a client artifact whose LABEL spells `(serverJs` (a closure file `h(serverJs.scrml`) is still a client
+    // artifact — its client body of `load` refuses (by label it would read as the server's, and its body unseen)
+    expect([...sf([...ok, cli("function _scrml_load_7() {}", "h(serverJs.scrml (clientJs)")], [at1(S1)])]).toEqual([]);
+    // and a server artifact labelled like a client one is still the server's (it serves the route)
+    expect([...sf([ok[0], { label: "app.client.js (clientJs)", key: "serverJs", code: `export const r = { path: "${R}" };` }], [at1(S1)])]).toEqual(["load"]);
     // the in-place scan skips exactly the exempt names' plain calls
     const at = FIX_S66.inPlaceMutationSite;
     expect([at("load(a)", new Set(["load"])), at("load(a); f(b)", new Set(["load"])), at("x.load(a)", new Set(["load"])), at("load(a)(b)", new Set(["load"])), at("load(a)", new Set())])
       .toEqual([-1, 9, 0, 6, 0]);
+  });
+
+  test("(37) r7 (the r6 review's LOWs): a mixed write is fresh only when EVERY value is; the stub count cannot be balanced; artifacts by key", () => {
+    const LOAD = "${ function load() { return ?{`SELECT id, text FROM t`}.all() !{ _ :> [] }; } }";
+    const ONE = "${ server function one() { return { id: 1, text: \"a\" }; } }";
+    const SHARED = "a written value that may also be held elsewhere";
+    const D = (b) => `<program db="sqlite:./app.db">\n${T}<xs>: Task[] = []\n${b}\n<p>\${@xs.length}</p>\n</program>\n`;
+    // O05 (`every`, not `some`): a server call's fresh result beside a CLIENT call's result (`keep()` may return a value it
+    // holds) — the write is not fresh; with `one()` alone it is
+    const K = "${ function keep() { return { id: 2, text: \"k\" }; } }";
+    refused("server + client call appended", D(`${ONE}\n${K}\n<button onclick={ @xs = [...@xs, one(), keep()]; }>go</button>`), SHARED);
+    grants("server call appended (control)", D(`${ONE}\n<button onclick={ @xs = [...@xs, one()]; }>go</button>\n<button onclick={ const o = { a: 1 }; o.a = 2; }>o</button>`), "<xs:Task[free, append]=[]/>");
+    // O09 (a value neither fresh nor a call ends the reading — `return null`, not `continue`): `t` appended beside `one()`
+    // stays held by `t`, and `t.text = "b"` then writes the tape's element through it — under §66 value semantics it would
+    // not; the write is not fresh
+    refused("server call + a shared local appended", D(`${ONE}\n<button onclick={ const t = { id: 1, text: "a" }; @xs = [...@xs, one(), t]; t.text = "b"; }>go</button>`), SHARED);
+    // O01 (j4 `=== calls + 1`, not `>=`): a cell initialiser `<ys> = load()` compiles to TWO stub references for one call —
+    // refused (fail closed: the count does not say each call compiled to the stub once)
+    const DB = (b) => `<program db="sqlite:./app.db">\n${T}<xs>: Task[] = []\n<ys>: Task[] = load()\n${b}\n<button onclick={ const o = { a: 1 }; o.a = 2; @xs = load() !{ .Transport(_) :> return }; }>go</button>\n<p>\${@xs.length} \${@ys.length}</p>\n</program>\n`;
+    refused("a cell initialiser's doubled stub reference", DB(LOAD), SHARED);
+    // LOW-2, the r6 review's f2: a commented `load()` balanced that doubled reference (3 text calls, 4 references) — impl#1's
+    // tree holds 2 calls, so the text's third is no call (j3'): refused
+    refused("f2: a commented call", DB(`${LOAD}\n\${ // then return load() again\n}`), SHARED);
+    // LOW-2, the r6 review's f1: a server body's in-process `load()` balanced it — the server artifact names `load` (j5): refused
+    refused("f1: a server body calls load()", DB(`${LOAD}\n\${ function load2() { const a = ?{\`SELECT id, text FROM t\`}.all() !{ _ :> [] }; const b = load(); return a } }\n<button onclick={ @xs = load2() !{ .Transport(_) :> return }; }>go2</button>`), SHARED);
+    // LOW-3: the file is named `h(serverJs.scrml` — its CLIENT artifact's label spells `(serverJs`; read by key, its fetch
+    // stub is still the client's, `load()` is no in-place write, and the headline grant holds (read by label, the stub is
+    // unseen and `load()` is an in-place write — refused)
+    const H = `<program db="sqlite:./app.db">\n${T}<xs>: Task[] = []\n${LOAD}\n<button onclick={ @xs = load() !{ .Transport(_) :> return }; }>go</button>\n<ul><each in=@xs as t><li>\${t.text}</li></each></ul>\n</program>\n`;
+    for (const filePath of ["/x/app.scrml", "/x/h(serverJs.scrml"]) {
+      const r = run(H, { filePath });
+      expect([filePath, reasons(r)]).toEqual([filePath, expect.not.stringContaining("written sequence")]);
+      expect([filePath, r.output.includes("<xs:Task[replace]=[]/>")]).toEqual([filePath, true]);
+    }
   });
 });

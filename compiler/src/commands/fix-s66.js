@@ -2956,13 +2956,15 @@ function compiledReading(filePath, source, auxSources) {
     // s490-fix-s66-grants-r5: every JS artifact of the compile (the program that runs — hostRebindSiteJs reads it),
     // labelled by the source it came from relative to the scratch project
     const js = [];
-    const collect = (label, v) => {
-      if (typeof v === "string") js.push({ label, code: v });
-      else if (v instanceof Map) for (const [k, x] of v) collect(`${label} ${k}`, x);
+    // s492-fix-s66-grants-r7 LOW-3: `key` is the output key the artifact came from (`serverJs`, `clientJs`, …) — the
+    // structured field a reader classifies by; `label` is for messages only (a file path may spell `(serverJs`)
+    const collect = (label, v, key) => {
+      if (typeof v === "string") js.push({ label, code: v, key });
+      else if (v instanceof Map) for (const [k, x] of v) collect(`${label} ${k}`, x, key);
     };
     for (const [fp, out] of r.outputs ?? []) {
       const rel = relative(dir, String(fp));
-      for (const [k, v] of Object.entries(out ?? {})) if (/Js$|Bundles$/.test(k)) collect(`${rel} (${k})`, v);
+      for (const [k, v] of Object.entries(out ?? {})) if (/Js$|Bundles$/.test(k)) collect(`${rel} (${k})`, v, k);
     }
     return { codes, errs: errorSeverityCodes(r), js };
   } catch {
@@ -6893,20 +6895,38 @@ const QUERY_TERMINALS = new Set(["all", "get", "run", "first", "prepare"]);
  *        a property, a string — fail closed);
  *   (j3) in the source text of every file (`sources`: `{ text, closure }`) every occurrence of the token `N` is either
  *        its ONE declaration `function N(` in a file of the import closure, or a plain call `N(` in one (not `.N(`,
- *        `@N`, `N?.(`, `new N(`, `fn N(`; an import, a parameter, a binding, a field, a string, a comment — refused);
- *   (j4) the client-side artifacts reference the stub exactly once per source call (each call compiled to the stub —
- *        a call impl#1 runs on the server, or emits twice, or not at all, refuses).
- * Linear: one token pass over each text. `js`: `[{ label, code }]` (compiledReading — a label naming `serverJs` is the
- * server's). Returns a Set of names.
+ *        `@N`, `N?.(`, `new N(`, `fn N(`; an import, a parameter, a binding, a field — refused); and (r7 LOW-2) no
+ *        occurrence stands in a comment (`//` to the line's end, `/* … *\/`, `<!-- … -->` — read with no regard for
+ *        strings, so a `//` in a string or a URL marks MORE text as comment: an over-read only refuses more);
+ *   (j4) the client-side artifacts reference the stub exactly once per source call, plus its definition (a call impl#1
+ *        emits twice — a cell initialiser `<ys> = N()` is one — or not at all, refuses);
+ *   (j5) r7 LOW-2: no SERVER artifact holds the token `N` (any spelling — a server body that calls `N` runs it in
+ *        process, no wire between: a call of program code, F1; the route and handler impl#1 emits for `N` are
+ *        `__ri_route_…` / `_scrml_…` tokens, never `N`).
+ * WHAT CARRIES SOUNDNESS (r7, the r6 review's LOW-2 — f1 / f2 balanced (j4)'s count: a doubled stub reference cancelled
+ * an uncounted "call" — a server body's in-process `N()`, now (j5); a commented `N()`, now (j3)): (j2) + (j5) say the
+ * compiled program holds N's code only behind the route — no client artifact names `N` or holds a body of it, no
+ * server artifact names it — so EVERY invocation of `N` the program can make is a fetch through the stub. That is
+ * what the exemption needs: the in-place scan skips only text `N(`, and a text `N(` that is no call (prose, a string —
+ * `"x, N()"`) skips nothing that could write; `freshCalls` names only `call` nodes of impl#1's tree. (j3)'s count and
+ * (j4) are a cross-check on top (each source call compiled to the stub once), not the proof: a call-shaped string
+ * can still over-count (j3) and a doubled emission over-count (j4), and the two can still cancel — harmlessly, by
+ * the argument above.
+ * Linear: one token pass over each text and each artifact. `js`: `[{ label, code, key }]` (compiledReading — `key` is
+ * the output key, `serverJs` the server's; the label is never read). Returns a Set of names.
  */
 const SERVER_CALL_AFTER_WORD = new Set(["return", "await", "else", "do", "case", "typeof", "void", "in", "of", "yield", "throw"]);
 export function serverFreshCallees(js, sources) {
   const out = new Set();
-  const isServer = (l) => /\(serverJs\b/.test(String(l ?? ""));
-  const clientArts = (js ?? []).filter((a) => !isServer(a.label) && typeof a.code === "string");
-  const serverArts = (js ?? []).filter((a) => isServer(a.label) && typeof a.code === "string");
+  const isServer = (a) => a.key === "serverJs";
+  const clientArts = (js ?? []).filter((a) => !isServer(a) && typeof a.code === "string");
+  const serverArts = (js ?? []).filter((a) => isServer(a) && typeof a.code === "string");
   const served = new Set();
-  for (const a of serverArts) for (const m of a.code.matchAll(/\bpath:\s*"([^"\\]+)"/g)) served.add(m[1]);
+  const serverWords = new Set(); // (j5) every token of a server artifact
+  for (const a of serverArts) {
+    for (const m of a.code.matchAll(/\bpath:\s*"([^"\\]+)"/g)) served.add(m[1]);
+    for (const m of a.code.matchAll(/(?<![\w$])[A-Za-z_$][\w$]*/g)) serverWords.add(m[0]);
+  }
   // the client side: stub definitions (name → [{ stub, route }]), every token, every stub reference
   const stubDefs = new Map(); // N → [{ stub, route }]
   const blocked = new Set(); // names a client body / split / bare token shows
@@ -6931,14 +6951,16 @@ export function serverFreshCallees(js, sources) {
   // the source side: per candidate name, declarations / calls / anything else
   const cand = new Map(); // N → { decls, calls, other }
   for (const [n, defs] of stubDefs) {
-    if (defs.length === 1 && defs[0].route && served.has(defs[0].route) && !blocked.has(n)) cand.set(n, { decls: 0, calls: 0, other: 0 });
+    if (defs.length === 1 && defs[0].route && served.has(defs[0].route) && !blocked.has(n) && !serverWords.has(n)) cand.set(n, { decls: 0, calls: 0, other: 0 });
   }
   if (cand.size === 0) return out;
   for (const { text, closure } of sources ?? []) {
     const s = String(text ?? "");
+    const inComment = commentMask(s);
     for (const m of s.matchAll(/(?<![\w$])[A-Za-z_$][\w$]*/g)) {
       const c = cand.get(m[0]);
       if (!c) continue;
+      if (inComment[m.index]) { c.other++; continue; } // (j3) a mention in a comment is no call
       let p = m.index - 1;
       while (p >= 0 && /\s/.test(s[p])) p--;
       let q = m.index + m[0].length;
@@ -6963,6 +6985,26 @@ export function serverFreshCallees(js, sources) {
     if (c.decls === 1 && c.other === 0 && (tokens.get(stub) ?? 0) === c.calls + 1) out.add(n);
   }
   return out;
+}
+
+/**
+ * r7 (serverFreshCallees (j3)): a mask of the offsets a comment may cover — `//` to the end of its line, `/* … *\/`, and
+ * `<!-- … -->` (an unclosed one to the end of the text). Strings are NOT skipped: a `//` or `/*` inside a string (or a
+ * URL) marks text that is no comment, which only makes the caller refuse more; no comment escapes it. Linear.
+ */
+function commentMask(s) {
+  const mask = new Uint8Array(s.length + 1);
+  let i = 0;
+  while (i < s.length) {
+    let end = -1;
+    if (s[i] === "/" && s[i + 1] === "/") { end = s.indexOf("\n", i); if (end === -1) end = s.length; }
+    else if (s[i] === "/" && s[i + 1] === "*") { end = s.indexOf("*/", i + 2); end = end === -1 ? s.length : end + 2; }
+    else if (s.startsWith("<!--", i)) { end = s.indexOf("-->", i + 4); end = end === -1 ? s.length : end + 3; }
+    if (end === -1) { i++; continue; }
+    mask.fill(1, i, end);
+    i = end;
+  }
+  return mask;
 }
 
 export function inPlaceMutationSite(src, exempt) {
@@ -9185,6 +9227,9 @@ function fixS66Unguarded(source, opts = {}) {
   const serverFresh = () => {
     if (serverFreshMemo === undefined) {
       const rd0 = compiledReadingOf(src);
+      // r7 NIT: the calls of every `.scrml` project file (`auxSources`) are counted. Safe: a project file the compile does
+      // not reach compiles to no stub reference here, so its calls only make (j4)'s count refuse; one it reaches is in
+      // `rd0.js` (its client artifact's references count, its server artifact is read by (j5))
       serverFreshMemo = !rd0 || rd0.errs.length > 0 ? new Set() : serverFreshCallees(rd0.js, [
         { text: src, closure: true },
         // a host (`.js` / `.ts`) module of the closure: any mention of the name there is one this rule does not read
@@ -9198,7 +9243,9 @@ function fixS66Unguarded(source, opts = {}) {
   const inPlaceSite = () => {
     if (inPlaceMemo === undefined) {
       inPlaceMemo = null;
-      // the server-placed callees are read (an impl#1 compile) only when some text holds a possible in-place write
+      // HERE the server-placed callees are read only when some text holds a possible in-place write (the exemption can
+      // only remove a site). serverFresh() itself (an impl#1 compile, memoized) is shared with the write-freshness
+      // check below, which reads it for any write whose values are calls (`freshCalls`) — not only on this path
       const any = cellFiles.some((f) => inPlaceMutationSite(f.source ?? "") >= 0);
       const exempt = any ? serverFresh() : null;
       for (let fi = 0; any && fi < cellFiles.length && !inPlaceMemo; fi++) {
