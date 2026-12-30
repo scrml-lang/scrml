@@ -8235,6 +8235,11 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     refused("client load", DB(`\${ function load() { return [{ id: 1, text: "a" }]; } }\n<button onclick={ @xs = load(); }>go</button>`), "the project may mutate a value in place (line 5)");
     // a server call's result passed to a client call: refused AT that client call (line 10, `keep(r)`), not at `load()` (line 9)
     refused("server result into a client call", DB(`${LOAD}\n\${ function keep(a) {\n  return a;\n} }\n<button onclick={\n  const r = load() !{ .Transport(_) :> return };\n  @xs = keep(r);\n}>go</button>`), "the project may mutate a value in place (line 10)");
+    // the result is FRESH (not merely "no in-place write at `load()`"): no element leaves the tape, and a client call elsewhere
+    // cannot reach a value no other holder has — granted; the same with `load()` client-placed may be held elsewhere — refused
+    const F = (decl) => `<program db="sqlite:./app.db">\n${T}<xs>: Task[] = []\n<k>: int = 0\n${decl}\n\${ function bump(v) { return v + 1; } }\n${H}\n<button onclick={ @k = bump(@k); }>k</button>\n<p>\${@xs.length} \${@k}</p>\n</program>\n`;
+    grants("fresh result, a client call elsewhere", F(LOAD), "<xs:Task[replace]=[]/>");
+    refused("client result, a client call elsewhere", F(`\${ function load() { return [{ id: 1, text: "a" }]; } }`).replace(" !{ .Transport(_) :> return }", ""), "a written value that may also be held elsewhere — a whole-value write");
     // placement undeterminable — F1, fail closed: the name stands in prose (no declaration or call); a mixed client / server
     // body (impl#1's CPS split `_scrml_cps_load_N`); a program impl#1 will not compile (no `db=`: E-SQL-004)
     refused("name in prose", DB(`${LOAD}\n${H}\n<p>press to load</p>`), "the project may mutate a value in place (line 5)");
@@ -8248,6 +8253,9 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     const R = "/_scrml/__ri_route_load_1";
     const ok = [cli(stub("load", 4, R) + "_scrml_fetch_load_4();"), srv(R)];
     expect([...sf(ok, [{ text: S1, closure: true }])]).toEqual(["load"]);
+    const ok2 = [cli(stub("load", 4, R) + "_scrml_fetch_load_4(); _scrml_fetch_load_4();"), srv(R)];
+    expect([...sf(ok2, [{ text: S1 + "\nreturn load()", closure: true }])]).toEqual(["load"]); // a call after `return`
+    expect([...sf(ok2, [{ text: S1, closure: true }, { text: "<b onclick={ @xs = load() }/>", closure: true }])]).toEqual(["load"]); // a call in another closure file
     expect([
       sf([cli(stub("load", 4, R) + "_scrml_fetch_load_4();")], [{ text: S1, closure: true }]), // (j1) no server artifact serves the route
       sf([cli(stub("load", 4, R) + "_scrml_fetch_load_4();"), srv("/_scrml/other")], [{ text: S1, closure: true }]), // (j1) another route
@@ -8256,13 +8264,14 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
       sf([cli(stub("load", 4, R) + "_scrml_fetch_load_4(); _scrml_cps_load_7();"), srv(R)], [{ text: S1, closure: true }]), // (j2) a CPS split
       sf([cli(stub("load", 4, R) + "_scrml_fetch_load_4(); load;"), srv(R)], [{ text: S1, closure: true }]), // (j2) the bare token
       sf(ok, [{ text: S1 + "\nconst f = load", closure: true }]), // (j3) a value reference
-      sf(ok, [{ text: S1 + "\nx.load()", closure: true }]), // (j3) a member
+      sf(ok2, [{ text: S1 + "\nx.load()", closure: true }]), // (j3) a member (two stub references: (j4) alone would admit it)
       sf(ok, [{ text: S1 + "\nfunction load() {}", closure: true }]), // (j3) two declarations
       sf(ok, [{ text: "<b onclick={ @xs = load() }/>", closure: true }, { text: "function load() {}", closure: false }]), // (j3) declared outside the closure
-      sf(ok, [{ text: S1 + "\n// we load(x) here", closure: true }]), // (j3) prose
+      sf(ok2, [{ text: S1, closure: true }, { text: "<b onclick={ @xs = load() }/>", closure: false }]), // (j3) called outside the closure
+      sf(ok2, [{ text: S1 + "\n// we load(x) here", closure: true }]), // (j3) prose
       sf(ok, [{ text: S1 + "\nload?.()", closure: true }]), // (j3) an optional call
       sf(ok, [{ text: S1 + "\n<b onclick={ @xs = load() }/>", closure: true }]), // (j4) two source calls, one stub reference
-    ].map((s) => [...s])).toEqual(Array(13).fill([]));
+    ].map((s) => [...s])).toEqual(Array(14).fill([]));
     // the in-place scan skips exactly the exempt names' plain calls
     const at = FIX_S66.inPlaceMutationSite;
     expect([at("load(a)", new Set(["load"])), at("load(a); f(b)", new Set(["load"])), at("x.load(a)", new Set(["load"])), at("load(a)(b)", new Set(["load"])), at("load(a)", new Set())])
