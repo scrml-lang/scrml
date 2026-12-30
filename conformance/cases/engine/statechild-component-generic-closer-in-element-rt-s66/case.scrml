@@ -1,0 +1,16 @@
+<program>
+type Phase:enum = { Off, On }
+<card:struct/>
+renders <section class="card"><slot/></section>
+<phase:Phase=.On single>
+    <Off rule=.On>
+        <button id="on" onclick=(@phase = .On)>On</button>
+    </>
+    <On rule=.Off>
+        <div class="w1"><div class="w2"><card><p id="inner">inner</p></></div></div>
+        <button id="off" onclick=(@phase = .Off)>Off</button>
+    </>
+</>
+<*phase/>
+<p id="phase">Phase: ${@phase}</p>
+</program>

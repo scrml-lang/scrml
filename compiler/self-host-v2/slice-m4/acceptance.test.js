@@ -58,6 +58,9 @@ const STATUS = {
   "match/neg-shorthand-arm": ["PASS", ["E-MATCH-ARM-SHORTHAND-AMBIGUOUS"]],
   "match/neg-struct-subject": ["PASS", ["E-TYPE-024"]],
   "match/neg-tape-subject": ["PASS", ["E-BOOTSTRAP-UNSUPPORTED"]],
+  // s490-analyze-asis — §18.8.2 / §18.17 over a local written `: asIs` (§14.7)
+  "match/neg-asis-subject": ["PASS", ["E-TYPE-025"]],
+  "match/neg-is-asis": ["PASS", ["E-TYPE-062"]],
   "match/not-arm": ["PASS", []],
   "match/payload-bind": ["PASS", []],
   "security/login-enum": ["PASS", []],

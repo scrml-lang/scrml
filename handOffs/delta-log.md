@@ -4769,3 +4769,28 @@ flagged `(deputy)`, observation-only, recording an agent that landed while the P
 [4379] state · s489-analyze-m stopped at wrap before any item (empty start commit; remote branch deleted); items stay in folded-next "#2394 review LOWs"
 [4380] state · #2368 r6 PARTIAL pushed @ 844dd19e9 (impl#1 AST arm-binder reading + test-group regions + regex-anywhere reading; 0 new writes vs 5 bases on 81 reviewer files, 29 newly refused vs d76). Owed: tests, full sweeps boot 0/1, corpus, linearity, mutants, PR body. Not armed
 [4381] state · #2393 r1 @ d7a70b5e3 — design (a): parser E-NEW never dropped by parser; driver drops only where meta fNew put E-META-001 at the callee; 0 newly accepted vs main (315 probes, corpus 5603), conf identical; S239 r1 re-review owed next session. #2394 MERGED
+[4382] state · S491 (peter, P-Tech1) boot, Profile A, beside live S490; scope impl#1 adopter issues + silent bugs
+[4383] land · #2424 (#2333) · #2426 (#2335) · #2427 · #2428 · #2430 · #2432 · #2433 · #2434 · #2438 · #2439 · #2440 MERGED; each S239 CLEAN on the exact head
+[4384] decision · owner (peter) approved #2438's three visible changes in words: "1" ≠ 1; 0 ≠ ""/false; equal structs/lists equal, in client template slots and quoted attributes
+[4385] find · Bun 1.3.14 erases `.ts` statements starting with a call to `declare`; three compiler files had empty scope tables on it; local E-VALUE-FUNCTION-STORED / E-TYPE-004 / E-EQ-001 results before #2440 unreliable; CI (1.4.3) right
+[4386] state · #2436 draft @ 83109a1f9 — r1 S239 FIX-ROUND, one MED: unchecked write from a component in an each row now reaches the real engine; #2441 draft @ b1a6d58a6 stacked on it, unreviewed
+[4387] state · #2437 draft @ 9502b6f5b — r1 S239 FIX-ROUND, HIGH: DENY→ALLOW across statements in a `when` body (raw map read beside a now-correct test); fix the raw map reads first
+[4388] find · HIGH fail-open on main: typed map `@m[k]` is a raw read in if=/show=/class:/rows/handlers (g-impl1-map-bracket-read-raw-outside-functions-s491); template+method-chain initializer drops the rest of its condition (g-impl1-template-method-chain-drops-rest-of-initializer-s491)
+[4389] state · #2425 (#2334) draft, waits on bryan; three questions for bryan in handOffs/hand-off-491.md
+[4390] state · S491 WRAPPED; hand-off is handOffs/hand-off-491.md (hand-off.md left to S490)
+[4391] state · S490 (bryan) ran 12-20 → 12-29 beside S491; owner ruled S489 §3 "all per your rec"; 21 PRs merged (#2393 … #2453)
+[4392] decision · owner rulings S490: scrml:reply A1–A8, sliding sessions B1–B3, logic-string escapes C1; #2416/#2419 items; §6.7.4 rule 4 known set ("your rec")
+[4393] land · #2393 #2368 #2399 #2401 #2406 #2413 #2411 #2422 #2446 #2450 MERGED, each S239 CLEAN on the exact head; SPEC/docs #2398 #2402 #2404 #2407 #2409 #2414 #2416 #2418 #2419 #2444 #2453 MERGED on green CI
+[4394] decision · owner "allow handle() params with type annotations" → -S490-handle-params-annotated (INTERIM note kept until built)
+[4395] decision · owner "your recs on the rest" → recursive self-pass accepted; §66.15 component siblings; U+2028/2029 end a line; fix-s66 ^{} refusal scoped to the import closure; slice shrink shapes
+[4396] decision · owner "your recs on peter's too" → unequal-payload self-write commits; type-only import brings no engine; engines.bun >=1.4.3
+[4397] decision · pa-ruled -S490-asis-allowed-uses-only (asIs accepted in six uses, every other refused by name) after #2450 r0–r2 each found a new carrier door; r3 allow-list CLEAN
+[4398] decision · pa-ruled -S490-gen-refusal-extent-own-braces — a refusal hides no diagnostic outside the author's own construct on well-formed input
+[4399] find · #2423 required CI gate red r0–r4 (claim-gate pin block #63) unnoticed until the r4 reviewer — PA now checks `gh pr checks` at every hand-back
+[4400] find · #2423 r5 S239 FIX-ROUND: multi-line head cut, same-line code after the body swallowed, param-default lambda brace cut — all pre-existing in r4; direction: extent from the ordinary function-declaration parser, else narrow
+[4401] find · #2447 r4 S239 FIX-ROUND: inPlaceMutationSite name exclusions; impl#1 runtime calls a rebindable Array.isArray; escaped prototype key; compile errors without a throw
+[4402] state · #2447 r5 @ 3c8136c36 — host-rebinding class closed by allow-list over emitted JS; any call = in-place write; zero-error compile; 0 new writes vs r4/base; S239 owed after owner Q on server-call results
+[4403] find · merge-queue drops on #2450 ×2 (bundle-cache 120 s kill; slices 2/3 25-min timeout) and #2453 ×1 — slices 2/3 runs 14–20 min, near budget → split to 4 legs
+[4404] state · #2453 MERGED: nine rulings in SPEC, 40 conformance cases (29 §66.15 siblings), Bun floor 1.4.3; ruling-7 reading + §51.0.F.1 OPEN to owner
+[4405] state · open at wrap: #2447 (r5, review owed), #2423 (r6 owed); none armed
+[4406] state · S490 WRAPPED; hand-off.md (S489 rotated to handOffs/hand-off-489.md); carry in handOffs/s490-carry.md

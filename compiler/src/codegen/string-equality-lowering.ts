@@ -89,6 +89,36 @@ export function isStaticallyPrimitiveEstree(node: AnyNode | null | undefined): b
   }
 }
 
+/**
+ * TRUE when an ESTree expression can evaluate to `null` / `undefined` — scrml's one
+ * absence, `not` (§42.8, §42.9). FALSE only for a node that never can; unsure -> true.
+ */
+function canBeAbsentEstree(node: AnyNode): boolean {
+  switch (node.type) {
+    case "Literal":
+      return node.value === null && !node.regex && node.bigint == null;
+    case "UnaryExpression":
+      return node.operator === "void";
+    case "TemplateLiteral":
+    case "UpdateExpression":
+    case "BinaryExpression":
+    case "ArrayExpression":
+    case "ObjectExpression":
+    case "ArrowFunctionExpression":
+    case "FunctionExpression":
+    case "ClassExpression":
+    case "NewExpression":
+      return false;
+    case "LogicalExpression":
+      // `a && b` can yield either side; `a || b` / `a ?? b` yield an absent value only from `b`.
+      return canBeAbsentEstree(node.right) || (node.operator === "&&" && canBeAbsentEstree(node.left));
+    case "ConditionalExpression":
+      return canBeAbsentEstree(node.consequent) || canBeAbsentEstree(node.alternate);
+    default:
+      return true;
+  }
+}
+
 /** The pre-S468 behaviour: `==` -> `===`, `!=` -> `!==`, string-literal aware. Fallback only. */
 export function lowerEqualityLegacy(expr: string): string {
   const result: string[] = [];
@@ -166,9 +196,13 @@ export function equalityLegacyFallbackCount(): number { return _legacyFallbacks;
  * byte-for-byte. Text that does not parse: `onUnparsed: "legacy"` (default, the
  * string pipeline's pre-S468 behaviour) -> the `===` regex; `"keep"` -> unchanged
  * (the `<each>` per-item text path, which never ran an equality pass).
+ * `absentEqual` (default false; the template-slot call sites, S491): when BOTH operands can
+ * be absent, each is written `x ?? null`, so `null` and `undefined` — both `not`, §42.9 —
+ * compare equal, which the helper does not do. An operand that never is absent leaves the
+ * text as it is without the option.
  * `SCRML_EQ_FALLBACK_LOG=1` logs each unparsed input to stderr (measurement aid).
  */
-export function lowerEqualityOps(expr: string, opts: { onUnparsed?: "legacy" | "keep" } = {}): string {
+export function lowerEqualityOps(expr: string, opts: { onUnparsed?: "legacy" | "keep"; absentEqual?: boolean } = {}): string {
   if (!expr || typeof expr !== "string") return expr;
   // Cheap pre-filter, not the decision: no `==` / `!=` that is not part of
   // `===` / `!==` / `<=` / `>=` means nothing to lower (and nothing to parse).
@@ -200,6 +234,12 @@ export function lowerEqualityOps(expr: string, opts: { onUnparsed?: "legacy" | "
     const left = renderSpan(n.start, leftEnd);
     const right = renderSpan(rightStart, n.end);
     const neg = n.operator === "!=";
+    if (opts.absentEqual && canBeAbsentEstree(n.left) && canBeAbsentEstree(n.right)) {
+      // The operand text carries its own grouping parentheses, and an ungrouped operand of
+      // `==` binds tighter than `??`. Always the call form: a leading `(` would join the
+      // previous line (ASI, below).
+      return `${neg ? "!" : ""}_scrml_structural_eq(${left} ?? null, ${right} ?? null)`;
+    }
     if (isStaticallyPrimitiveEstree(n.left) && isStaticallyPrimitiveEstree(n.right)) {
       // A node-for-node operator swap: `===` / `!==` have exactly the
       // precedence and associativity of `==` / `!=`, so the text around the

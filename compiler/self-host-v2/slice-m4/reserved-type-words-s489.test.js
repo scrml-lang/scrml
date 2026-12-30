@@ -195,7 +195,8 @@ describe("parse.scrml `reservedDeclName` == analyze.scrml `reservedElementName` 
     const tm = analyze.match(/fn reservedTypeWord\(name: string\) -> boolean \{([\s\S]*?)\n    \}\n/);
     expect(tm).not.toBeNull();
     const words = [...tm[1].matchAll(/t == "([^"]+)"/g)].map((m) => m[1]);
-    expect(words.sort()).toEqual([...WORDS].sort());
+    // s490: `promise` joins the tail (§4.15 S490 bullet; slice-m4/analyze-rulings-log-s490.test.js)
+    expect(words.sort()).toEqual([...WORDS, "promise"].sort());
     const fromAnalyze = arms.concat(words).sort();
     expect(fromParse).toEqual(fromAnalyze);
     for (const n of fromParse) expect(n).toBe(n.toLowerCase());

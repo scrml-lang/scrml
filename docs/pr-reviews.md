@@ -3254,3 +3254,24 @@ Each `probe=` names the reviewed head of every round and the report path. Where 
 <!-- @review pr=2393 verdict=FIX-ROUND by=S489-bryan date=2026-12-20 probe=S239-r0(HIGH-1 template-slot new in ^{} accepted) -->
 <!-- @review pr=2368 verdict=FIX-ROUND by=S489-bryan date=2026-12-20 probe=S239-r5(HIGH regex-after-control; HIGH test-body outside regions) -->
 <!-- @review pr=2394 verdict=CLEAN by=S489-bryan date=2026-12-20 probe=S239-r0(corpus 5603 0 change; LOWs L1-L6 to folded-next) -->
+<!-- @review pr=2424 verdict=CLEAN by=S491-peter date=2026-12-25 probe=independent S239 adversarial on the merged head; dev-server fix for #2333 -->
+<!-- @review pr=2426 verdict=CLEAN by=S491-peter date=2026-12-25 probe=independent S239 adversarial on the merged head; logic string escapes, #2335 -->
+<!-- @review pr=2427 verdict=CLEAN by=S491-peter date=2026-12-25 probe=independent S239 adversarial on the merged head; redeclare fix -->
+<!-- @review pr=2428 verdict=CLEAN by=S491-peter date=2026-12-25 probe=independent S239 adversarial on the merged head; regex after operator; 45,514 programs combined with #2434; one contrived loud LOW -->
+<!-- @review pr=2430 verdict=CLEAN by=S491-peter date=2026-12-25 probe=independent S239 adversarial on the merged head; engine writes in functions; ~2,020 cases per tree; corpus 407 identical -->
+<!-- @review pr=2432 verdict=CLEAN by=S491-peter date=2026-12-25 probe=independent S239 adversarial on the merged head; unclosed element in each/component bodies; 6,022 programs; last one-line delta PA-verified -->
+<!-- @review pr=2433 verdict=CLEAN by=S491-peter date=2026-12-25 probe=independent S239 adversarial on the merged head; string quotes in rebuilt text; 83 logins 0 wrong; last commit message-only, PA-read -->
+<!-- @review pr=2434 verdict=CLEAN by=S491-peter date=2026-12-25 probe=independent S239 adversarial on the merged head; equality operand parens; 3,600 fuzz 891 wrong→right 0 worse -->
+<!-- @review pr=2438 verdict=CLEAN by=S491-peter date=2026-12-25 probe=independent S239 adversarial on the merged head; template-slot equality; r0 FIX-ROUND (absent pair), r1 CLEAN; 2,400 fuzz 0 right→wrong; owner accepted three answer changes -->
+<!-- @review pr=2439 verdict=CLEAN by=S491-peter date=2026-12-25 probe=independent S239 adversarial on the merged head; engine hooks on payload states; r0 FIX-ROUND (nested outer payload), r1 CLEAN; 400/400 nested fuzz -->
+<!-- @review pr=2440 verdict=CLEAN by=S491-peter date=2026-12-25 probe=independent S239 adversarial on the merged head; user fn named id / Bun 1.3 declare erasure; AST-equal rename; 843 corpus files identical across Bun versions -->
+<!-- @review pr=2393 verdict=CLEAN by=S490-bryan date=2026-12-20 probe=fresh S239 adversarial on the exact head; r1 re-review on d7a70b5e3; parser E-NEW never dropped on token evidence; 4 LOW / 3 NIT fail-closed → #2401 -->
+<!-- @review pr=2399 verdict=CLEAN by=S490-bryan date=2026-12-21 probe=fresh S239 adversarial on the exact head; #2394 LOWs objCut outer aliases; r1 CLEAN -->
+<!-- @review pr=2401 verdict=CLEAN by=S490-bryan date=2026-12-21 probe=fresh S239 adversarial on the exact head; parse-j new in ^{} follow-ups; NITs → #2406 -->
+<!-- @review pr=2406 verdict=CLEAN by=S490-bryan date=2026-12-21 probe=fresh S239 adversarial on the exact head; parse-k nested ^{} new Promise/Function cascade -->
+<!-- @review pr=2413 verdict=CLEAN by=S490-bryan date=2026-12-23 probe=fresh S239 adversarial on the exact head; analyze-n objCut pins / inertEscape class; r0 FIX-ROUND (deleted parse branch live), r1 CLEAN; NITs carried -->
+<!-- @review pr=2411 verdict=CLEAN by=S490-bryan date=2026-12-25 probe=fresh S239 adversarial on the exact head; fix-s66 fu4 split arrows / product arms; r2 CLEAN; 0 new writes on sweeps; LOW ×2 / NIT ×2 carried -->
+<!-- @review pr=2422 verdict=CLEAN by=S490-bryan date=2026-12-25 probe=fresh S239 adversarial on the exact head; Promise reserved, arguments, log(); r0 FIX-ROUND (HIGH handled log() as value), r1 CLEAN; LOW-A/B carried -->
+<!-- @review pr=2446 verdict=CLEAN by=S490-bryan date=2026-12-26 probe=fresh S239 adversarial on the exact head; §6.7.4 known set of a function-typed parameter; corpus 0/0, conformance +4 PASS; LOW ×2 carried -->
+<!-- @review pr=2450 verdict=CLEAN by=S490-bryan date=2026-12-26 probe=fresh S239 adversarial on the exact head; asIs written type; r0–r2 FIX-ROUND (carrier doors), r3 allow-list at the use site CLEAN; ~80 flow probes refused; LOW ×3 carried -->
+<!-- @review pr=2368 verdict=CLEAN by=S490-bryan date=2026-12-21 probe=fresh S239 adversarial on the exact head; r6 impl#1 AST arm-binder reading + test-group regions + regex-anywhere; follow-ups → #2411 -->

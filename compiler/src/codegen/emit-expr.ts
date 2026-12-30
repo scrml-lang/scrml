@@ -50,6 +50,7 @@ import { ARRAY_MUTATING_METHODS } from "../derived-mutation-ops.ts";
 import { CGError } from "./errors.ts";
 import { refuseServerTextCall, REFUSED_SERVER_TEXT } from "./server-text-guard.ts";
 import { splitTemplateLiteral, lexicalCallInText } from "../brace-pair.ts";
+import { lowerEqualityOps } from "./string-equality-lowering.ts";
 import { recordRefusedLowering } from "./refused-lowering-errors.ts";
 import { OBJECT_SHORTHAND_CELL, isCellShorthandName, objectShorthandCellMessage } from "../object-shorthand-cell.ts";
 import { PH_EB_CHECK } from "../placeholder-nonce.ts";
@@ -1902,6 +1903,20 @@ function emitLit(node: LitExpr, ctx: EmitExprContext): string {
   ) {
     const structured = emitTemplateLitStructured(node, ctx);
     if (structured !== null) return structured;
+  }
+  // S491 (§45.1, §45.4) — any other client template keeps its source text, and that text
+  // held scrml's `==`, which JavaScript runs as its coercing `==` (`"1" == 1` true, two
+  // equal structs unequal): g-impl1-client-template-slot-equality-is-js-loose-s491. Lower
+  // each `==` / `!=` node of the text; everything else in it, grouping parentheses
+  // included, stays byte for byte. `raw` is text acorn has parsed (esTreeToExprNode).
+  // `absentEqual`: `null` and `undefined` are both `not` (§42.9) and stay equal in a slot.
+  if (
+    node.litType === "template" &&
+    ctx.mode !== "server" &&
+    typeof node.raw === "string" &&
+    node.raw.includes("${")
+  ) {
+    return lowerEqualityOps(node.raw, { onUnparsed: "keep", absentEqual: true });
   }
   // Inside a structurally-emitted template, a nested no-interpolation template
   // keeps its SOURCE text (`raw` is rebuilt from the cooked value and loses `\${`).

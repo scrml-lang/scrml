@@ -1,0 +1,20 @@
+{
+  "id": "parse-syntax-logic-string-line-continuation-u2028-rt",
+  "description": "§7 string escapes (S490) — in a logic string, a `\\` followed by U+2028 LINE SEPARATOR is a line continuation: U+2028 ends a line as LF does, so `\"a\\<U+2028>b\"` is `ab` (the source holds the raw U+2028 character).",
+  "language-version": "1.0",
+  "spec": "§7",
+  "provenance": "ruling:user-voice-scrml.md-S490-line-terminators;lane:s490-spec-rulings2",
+  "rationale": "§7 \"String escapes in logic are JavaScript's (S490)\": \"a `\\` before a line terminator (a line continuation, which adds nothing)\"; §2.1 (S490, ruling:user-voice-scrml.md-S490-line-terminators): \"U+2028 and U+2029 end a line, as LF / CR / CRLF do\". So the backslash and the U+2028 add nothing and `s` is `ab`.",
+  "expect": {
+    "codes": [],
+    "notCodePrefixes": [
+      "E-"
+    ],
+    "domAnchored": [
+      {
+        "selector": "#out",
+        "text": "ab"
+      }
+    ]
+  }
+}

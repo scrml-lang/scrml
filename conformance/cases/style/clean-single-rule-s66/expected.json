@@ -1,0 +1,31 @@
+{
+  "id": "style-clean-single-rule-s66",
+  "description": "§66.15 sibling of `style/clean-single-rule` (S490): the same contract, with the component written in the §66.15 form — a declaration with typed attributes and `renders` (`<x:struct/>` + `renders` for a zero-prop one) — and the rest of the program in the §66 dialect. Added to the legacy contract: `notCodes` E-MARKUP-001 — the declaration is read as a declaration, not an unknown element. Legacy description: §65.2 baseline — a single component-scope `#{}` rule (`.btn { color }`) targeting one element fires NOTHING. The no-false-positive floor: the conflict checker only speaks on an actual overlap. This is the clean-compile proof that the added checker is additive (§65.14) and does not perturb a well-formed scoped stylesheet.",
+  "language-version": "1.0",
+  "spec": "§65.2",
+  "provenance": "ruling:user-voice-scrml.md-S490-component-migration-siblings;lane:s490-spec-rulings2",
+  "source-test": "compiler/tests/unit/css-conflict-check.test.js",
+  "rationale": "§65.14: the §65.2 conflict-checker is ADDED on top of the KEPT §9.1 scoped `#{}` emission — new diagnostics only. A well-formed single-rule component scope trips neither the hard nor the soft diagnostic. The whole `E-STYLE-*` / `W-STYLE-*` family stays silent on clean code. (§66.15 sibling — ruling:user-voice-scrml.md-S490-component-migration-siblings: the component is setup here, not the subject; §66.15.1: \"A declaration with typed attributes and a `renders` clause IS the component.\")",
+  "expect": {
+    "codes": [],
+    "notCodes": [
+      "E-MARKUP-001"
+    ],
+    "notCodePrefixes": [
+      "E-STYLE-",
+      "W-STYLE-"
+    ]
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-s66-component-decl-unimplemented-s490",
+      "fails": {
+        "codes": [
+          "emitted:E-MARKUP-001=2",
+          "emitted:E-STMT-NO-EFFECT=1",
+          "forbidden:E-MARKUP-001"
+        ]
+      }
+    }
+  }
+}

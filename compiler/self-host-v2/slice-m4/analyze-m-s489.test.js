@@ -388,6 +388,13 @@ describe("s490-analyze-n r1 LOW-2 + LOW-3: a root's read counts only where calle
     cut("        const f = Object.keys;");
     cut("        const f = Object.keys.bind(o);");
   });
+  // s490-analyze-rulings-log (#2413 r1 review NIT-2, probe a09 / mutant G8): a `.call` of a `.call` is no read step
+  // CALLED — calledRead takes one `.call` / `.apply` off a root's read, not two (the function `Function.prototype.call`
+  // is what the outer `.call` invokes); it balances no root, and fails closed (over-cuts)
+  test("`X.call.call(f, o)` balances no root (a09; one `.call` / `.apply` is taken off, not two)", () => {
+    cut("        const s = Object.prototype.toString.call.call(Object.prototype.toString, o);");
+    cut("        const ks = Object.keys.call.call(o, o);");
+  });
   test("a read step is from a ROOT: `k.is(\"a\")` beside a bare `Object` balances nothing", () => {
     cut("        const t = k.is(\"a\");\n        const O = Object;");
   });
@@ -395,6 +402,8 @@ describe("s490-analyze-n r1 LOW-2 + LOW-3: a root's read counts only where calle
     kept("        const ks = Object.keys(o);");
     kept("        const ks = Object[\"keys\"](o);");
     kept("        const ks = Object.keys.call(o, o);");
+    // s490-analyze-rulings-log (#2413 r1 review NIT-3, mutant G4): `.call` reached by a string key is the same step
+    kept("        const ks = Object.keys[\"call\"](o, o);");
     kept("        const t = Object.prototype.hasOwnProperty.apply(o, [\"a\"]);");
     kept("        const t = Object.prototype.toString(o);");
     kept("        const ks = Object?.keys(o);");

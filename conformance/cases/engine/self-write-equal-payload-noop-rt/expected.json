@@ -1,0 +1,30 @@
+{
+  "id": "engine-self-write-equal-payload-noop-rt",
+  "description": "§51.0.F.1 (S491) — a write of the CURRENT variant with an EQUAL payload stays the §51.0.F.1 no-op: in `.Busy(3)`, `@phase = .Busy(3)` (#again) changes nothing and is not a `rule=` violation, even though `.Busy`'s `rule=` lists only `.Idle`. The engine stays `.Busy(3)`.",
+  "language-version": "1.0",
+  "spec": "§51.0.F.1",
+  "provenance": "ruling:user-voice-scrml.md-S491-self-write-new-payload;lane:s490-spec-rulings2",
+  "rationale": "§51.0.F.1 (S491, ruling:user-voice-scrml.md-S491-self-write-new-payload — \"A write of the current variant with an EQUAL payload (§45 equality) stays the §51.0.F.1 no-op\"); §51.0.F.1: \"A self-write to the current variant is a runtime NO-OP, NOT a `rule=` violation. This holds REGARDLESS of whether the from-state's `rule=` lists the current variant as a target.\" #start takes `.Idle` → `.Busy(3)`; #again writes `.Busy(3)` (equal payload): no transition, no E-ENGINE-INVALID-TRANSITION, the cell stays `.Busy(3)`.",
+  "expect": {
+    "codes": [],
+    "notCodes": [
+      "E-ENGINE-INVALID-TRANSITION"
+    ],
+    "input": [
+      {
+        "click": "#start"
+      },
+      {
+        "click": "#again"
+      }
+    ],
+    "state": {
+      "phase": {
+        "variant": "Busy",
+        "data": {
+          "n": 3
+        }
+      }
+    }
+  }
+}

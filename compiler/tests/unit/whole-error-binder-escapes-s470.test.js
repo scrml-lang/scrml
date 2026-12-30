@@ -386,6 +386,8 @@ describe("fix round 4 F1 — a `!{}` in a markup `<match>` arm holding an `<each
   test("ALLOWED: a valid whole-error use in the row", () => {
     expect(rawCodes(RAWPAGE(ROW(`_ e :> e is .Denied ? "rejected" : "LOGGED IN"`)))).toEqual([]);
   });
+  // Known gap g-match-arm-content-silently-lost-s491: the splitter reads the `{` in the string as a block, so
+  // this arm is emitted EMPTY. The test pins only that the audit raises nothing.
   test("ALLOWED: a `!{` only inside a string in the arm", () => {
     expect(rawCodes(RAWPAGE(`<match for=Ph on=@ph>\n  <A><p>\${"!{"}</p><ul><each in=[1] as x><li>x</li></each></ul></>\n  <B>b</>\n</match>`))).toEqual([]);
   });

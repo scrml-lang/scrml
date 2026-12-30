@@ -1,0 +1,7 @@
+<program>
+<svc:struct/>
+renders <div><program auth="required">
+<p>svc</p>
+</program></div>
+<svc/>
+</program>

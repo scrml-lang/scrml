@@ -1,0 +1,11 @@
+<program>
+
+  <card:struct/>
+  renders <div>
+      #{ .card .title { color: red; } }
+      <div class="card"><span class="title">hi</span></div>
+  </div>
+
+  <card/>
+
+</program>

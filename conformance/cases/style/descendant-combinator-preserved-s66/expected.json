@@ -1,0 +1,32 @@
+{
+  "id": "style-descendant-combinator-preserved-s66",
+  "description": "§66.15 sibling of `style/descendant-combinator-preserved` (S490): the same contract, with the component written in the §66.15 form — a declaration with typed attributes and `renders` (`<x:struct/>` + `renders` for a zero-prop one) — and the rest of the program in the §66 dialect. Added to the legacy contract: `notCodes` E-MARKUP-001 — the declaration is read as a declaration, not an unknown element. Legacy description: §65.2.5 — a component-scope `#{}` with a DESCENDANT selector (`.card .title`, a space between the two classes) compiles clean. Pre-fix, the component-body re-parse (component-expander.ts `normalizeTokenizedRaw`) collapsed the descendant space (`.card .title` → `.card.title`), silently turning a descendant selector into a COMPOUND one (matches an element with BOTH classes, not a descendant). The fix masks `#{}` CSS blocks from the markup collapse passes, so the space survives → `:where(.card .title)`. The emitted-selector shape (space preserved + `:where()`-wrapped) is asserted in the source unit test; here we prove the descendant rule compiles clean.",
+  "language-version": "1.0",
+  "spec": "§65.2.5",
+  "provenance": "ruling:user-voice-scrml.md-S490-component-migration-siblings;lane:s490-spec-rulings2",
+  "source-test": "compiler/tests/unit/css-wave1-emission.test.js",
+  "rationale": "§65.2.5: a valid component-scope descendant rule is well-formed CSS; it must compile with NO E-STYLE-* / E-THEME-* diagnostic. This guards the descendant-combinator path (the space-preservation regression) against re-introducing a compile error, complementing the unit test that asserts the emitted `:where(.card .title)` shape. (§66.15 sibling — ruling:user-voice-scrml.md-S490-component-migration-siblings: the component is setup here, not the subject; §66.15.1: \"A declaration with typed attributes and a `renders` clause IS the component.\")",
+  "expect": {
+    "codes": [],
+    "notCodes": [
+      "E-STRUCTURAL-ELEMENT-MISPLACED",
+      "E-MARKUP-001"
+    ],
+    "notCodePrefixes": [
+      "E-THEME-",
+      "E-STYLE-"
+    ]
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-s66-component-decl-unimplemented-s490",
+      "fails": {
+        "codes": [
+          "emitted:E-MARKUP-001=2",
+          "emitted:E-STMT-NO-EFFECT=1",
+          "forbidden:E-MARKUP-001"
+        ]
+      }
+    }
+  }
+}

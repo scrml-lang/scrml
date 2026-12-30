@@ -4,7 +4,7 @@
 # File counts are `git ls-files … | grep .test.` at f92d1a8fb. Suites were NOT re-run for this map, except the bootstrap conformance probe (figures in bootstrap.map.md).
 
 ## Test Framework
-Runner: bun test (bun >=1.3.13; CI pins 1.4.3). Playwright@1.60.0 for e2e/. happy-dom@20.8.9 for DOM. puppeteer@24.40.0 for Chromium oracles.
+Runner: bun test (bun >=1.4.3 (S491); CI pins 1.4.3). Playwright@1.60.0 for e2e/. happy-dom@20.8.9 for DOM. puppeteer@24.40.0 for Chromium oracles.
 Config: bunfig.toml — [test].root = compiler/tests/, preload compiler/tests/helpers/tmp-root-preload.js (per-run TMPDIR under ~/.cache/scrml-test-tmp/). Per-test budget is bun's default 5000 ms; long tests declare `{ timeout }` at the site.
 Run all (impl#1): `bun test` (runs `pretest` first: merge driver + scripts/compile-test-samples.sh)
 Run single: `bun test compiler/tests/unit/<file>.test.js`

@@ -1,0 +1,36 @@
+{
+  "id": "style-conflict-tag-x-tag-s66",
+  "description": "§66.15 sibling of `style/conflict-tag-x-tag` (S490): the same contract, with the component written in the §66.15 form — a declaration with typed attributes and `renders` (`<x:struct/>` + `renders` for a zero-prop one) — and the rest of the program in the §66 dialect. Added to the legacy contract: `notCodes` E-MARKUP-001 — the declaration is read as a declaration, not an unknown element. Legacy description: §65.2.4 — two component-scope `#{}` rules on the SAME tag (`button {}` twice) that unconditionally set the same property (`color`) provably match the same element (an element has exactly one tag name → same tag = shared) → E-STYLE-CONFLICT (hard, error). The `tag × tag` decidable shape.",
+  "language-version": "1.0",
+  "spec": "§65.2.4, §65.2.1",
+  "provenance": "ruling:user-voice-scrml.md-S490-component-migration-siblings;lane:s490-spec-rulings2",
+  "source-test": "compiler/tests/unit/css-conflict-check.test.js",
+  "rationale": "§65.2.4 decidable core: `tag × tag` (same tag → provably shared; different tag → provably disjoint). Two `button` rules setting `color` unconditionally, at the same precedence level, is a proven same-property overlap → hard E-STYLE-CONFLICT. No soft diagnostic on a proven overlap. (§66.15 sibling — ruling:user-voice-scrml.md-S490-component-migration-siblings: the component is setup here, not the subject; §66.15.1: \"A declaration with typed attributes and a `renders` clause IS the component.\")",
+  "expect": {
+    "codes": [
+      "E-STYLE-CONFLICT"
+    ],
+    "notCodes": [
+      "W-STYLE-CONFLICT-POSSIBLE",
+      "E-MARKUP-001"
+    ],
+    "severity": {
+      "E-STYLE-CONFLICT": "error"
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-s66-component-decl-unimplemented-s490",
+      "fails": {
+        "codes": [
+          "emitted:E-MARKUP-001=2",
+          "emitted:E-STMT-NO-EFFECT=1",
+          "forbidden:E-MARKUP-001",
+          "forbidden:W-STYLE-CONFLICT-POSSIBLE",
+          "missing:E-STYLE-CONFLICT",
+          "severity:code 'E-STYLE-CONFLICT' did not fire (expected severity error)"
+        ]
+      }
+    }
+  }
+}
