@@ -17,7 +17,7 @@
  *   §7 the CLI: --dry-run, --check, in-place write, --json
  */
 
-import { describe, test, expect } from "bun:test";
+import { describe, test, expect, mock } from "bun:test";
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, cpSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { resolveModulePathNative } from "../../src/module-resolver.js";
 import { tmpdir } from "node:os";
@@ -8383,16 +8383,19 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     expect(CODE.map((x) => [x, [...sf([cli(x), srv("")], S1)]])).toEqual(CODE.map((x) => [x, []]));
     // f1 (a server body calls `load()` in process): impl#1's peer `async function load(` and the call are identifiers —
     // still refused (compiled: §38x (37) "f1: a server body calls load()", whose count balances, so only (j5) refuses it)
-    // the source side: a mention in a comment or a string literal is not read — granted (r7 refused a comment mention)
+    // the source side: r8 skipped a mention in a comment or a string literal (granted); r9 (the r8 review's LOW-1 — a
+    // region the mask reads as no code may be code a misread hid, §38x (39)) refuses it again, as r7 did
     const SRC = ["// load() fetches the rows", "/* load */", "<!-- load() -->", "const u = \"load()\"", "const u = 'load'", "const u = `load()`"];
-    expect(SRC.map((x) => [x, [...sf([cli(""), srv("")], [{ text: S1[0].text + "\n" + x, closure: true }])]])).toEqual(SRC.map((x) => [x, ["load"]]));
+    expect(SRC.map((x) => [x, [...sf([cli(""), srv("")], [{ text: S1[0].text + "\n" + x, closure: true }])]])).toEqual(SRC.map((x) => [x, []]));
     // ... and the lexer's edges, each with a REAL second call it must read (two stub references): a prose apostrophe opens
     // no string; a string ends at its line; a `//` right after `:` (a URL) opens no comment; braces inside a template's
     // `${…}` are counted (an object literal's `}` does not end it); an escaped backtick does not end a template
     const two = [cli("_scrml_fetch_load_4();"), srv("")];
     const EDGE = ["<p>don't</p> <b onclick={ @xs = load() }/>", "<p>say \"hi</p>\n<b onclick={ @xs = load() }/>", "<p>https://x.org</p> <b onclick={ @xs = load() }/>", "const u = `${ {} + \"`\" }`; return load()"];
     expect(EDGE.map((x) => [x, [...sf(two, [{ text: S1[0].text + "\n" + x, closure: true }])]])).toEqual(EDGE.map((x) => [x, ["load"]]));
-    expect([...sf([cli(""), srv("")], [{ text: S1[0].text + "\nconst u = `a \\` load()`", closure: true }])]).toEqual(["load"]);
+    // (r9: the template's `load()` is a mention in a literal — refused; with the escape ignored it would be a call in code,
+    // balancing the two stub references — granted)
+    expect([...sf(two, [{ text: S1[0].text + "\nconst u = `a \\` load()`", closure: true }])]).toEqual([]);
     // JS acorn cannot parse admits nothing (fail closed), on either side
     expect([[...sf([cli(""), srv("const = ;")], S1)], [...sf([cli("const = ;"), srv("")], S1)]]).toEqual([[], []]);
     // ... including a THIRD artifact beside a well-formed pair: what it holds is unread, so nothing is admitted
@@ -8440,5 +8443,126 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     const body = cg.match(/export interface CgFileOutput \{\n([^]*?)\n\}\n/)[1].replace(/\/\*[^]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
     const cgKeys = [...body.matchAll(/^\s*([A-Za-z_$][\w$]*)\??\s*:/gm)].map((m) => m[1]).sort();
     expect(cgKeys).toEqual(Object.keys(FIX_S66.OUTPUT_KEY_CLASSES).sort());
+  });
+
+  test("(39) r9 (the r8 review): a mention in any region the mask reads as no code refuses; every compile-result key classified; NIT-2 pins", () => {
+    const sf = FIX_S66.serverFreshCallees;
+    const R = "/_scrml/__ri_route_load_1";
+    const STUB = `async function _scrml_fetch_load_4() {\n  const _scrml_resp = await _scrml_fetch_with_csrf_retry("${R}", "POST", "{}");\n  return _scrml_resp;\n}\n`;
+    const srv = (extra = "") => ({ label: "s", key: "serverJs", code: `export const r = { path: "${R}" };\n${extra}` });
+    // the stub, referenced `refs` times beyond its definition
+    const cliN = (refs, extra = "", key = "clientJs") => ({ label: "c", key, code: STUB + "_scrml_fetch_load_4();\n".repeat(refs) + extra });
+    const S1 = "function load() { return 1 }\n<b onclick={ @xs = load() }/>";
+    const at = (x, refs) => [...sf([cliN(refs), srv()], [{ text: S1 + "\n" + x, closure: true }])];
+    // LOW-1 (decisive): the review's c5 / c1 — a component prop `load` is SUBSTITUTED by impl#1 (`load(@xs)` in the body
+    // compiles to `_scrml_push1_6(...)`), so only (j3) sees the props declaration and the attribute. In c5 a regex's `"`
+    // and a quote in prose hide both from the mask; r8 skipped hidden regions and admitted `load` — r9 refuses
+    const compiled = (src) => {
+      const dir = mkdtempSync(join(tmpdir(), "s66-r9-"));
+      try {
+        writeFileSync(join(dir, "app.scrml"), src);
+        const r = compileScrml({ inputFiles: [join(dir, "app.scrml")], write: false, outputDir: join(dir, "out"), log: () => {} });
+        expect(r.errors.map((e) => e.code)).toEqual([]);
+        return { r, ...FIX_S66.compileJsArtifacts(r, dir) };
+      } finally { rmSync(dir, { recursive: true, force: true }); }
+    };
+    const HEAD = `<program db="sqlite:./app.db">\n${T}<xs>: Task[] = []\n\${ function load() { return ?{\`SELECT id, text FROM t\`}.all() !{ _ :> [] }; } }\n<button onclick={ @xs = load() !{ .Transport(_) :> return }; }>go</button>\n<ul><each in=@xs as t><li>\${t.text}</li></each></ul>\n\${ function push1(a) { a.push(1) } }\n`;
+    const C1 = HEAD + "${ const Btn = <button props={ load: fn }><span onclick={ load(@xs) }>b</span></button>; }\n<Btn load=push1/>\n</program>\n";
+    const C5 = HEAD + "${ const re = /\"/; const Btn = <button props={ load: fn }><span onclick={ load(@xs) }>b</span></button>; }\n<p>\"</p> <Btn load=push1/>\n</program>\n";
+    for (const [label, src] of [["c1", C1], ["c5", C5]]) {
+      const { js, unread } = compiled(src);
+      expect([label, unread, [...sf(js, [{ text: src, closure: true }])]]).toEqual([label, [], []]);
+      expect([label, /<xs:/.test(run(src).output)]).toEqual([label, false]);
+    }
+    // the mask's misreads, each hiding a non-call mention of `load` (the review's misreads A–G): refused. The count is
+    // balanced, so only the hidden-region rule refuses
+    expect([
+      at("${ const re = /\"/; const f = load }", 1), // a regex's quote → the rest of the line is "string"
+      at("${ const re = /'/; const f = load }", 1),
+      at("${ const re = /\\/\\//; const f = load }", 1), // a regex's `//` → "comment"
+      at("<p>it's \"quoted</p> ${ const f = load }", 1), // a quote in prose
+      at("<p>use the ` key</p>\n${ import { load } from \"./h.js\" }", 1), // an unclosed backtick → the rest of the text
+      at("${ const v = c ? 1 : // `x\n const f = load\n ` }", 1),
+    ]).toEqual(Array(6).fill([]));
+    // a run the mask cannot close holds a CALL: refused, though read as code the count would balance (3 references for
+    // 2 calls) — kills A4 (an unclosed `/*` ends nowhere) and O6 (an unclosed `<!--` ends nowhere)
+    expect([at("/* load()", 2), at("<!-- load()", 2), at("`load()", 2), at("const u = \"load()", 2)]).toEqual(Array(4).fill([]));
+    expect(at("load()", 2)).toEqual(["load"]); // the control: the same call in code balances
+    // O7 (a string's escaped quote): `"a\""` is ONE string — the call after it is code (granted); `"x\" load() \""` is one
+    // string holding the mention (refused; read without escapes, the call is code and balances)
+    expect([at("const u = \"a\\\"\"; return load()", 2), at("const u = \"x\\\" load() \\\"\";", 2)]).toEqual([["load"], []]);
+    // a `\u`-escaped spelling of `load` (JS reads `load`; the token scan does not) — refused wherever it stands
+    expect([at("const f = lo\\u0061d", 1), at("const s = \"lo\\u{61}d\"", 1), at("const f = xlo\\u0061d", 1)]).toEqual([[], [], ["load"]]);
+    // NIT-2 O5: a COMPUTED key is a reference (`{ [load]: 1 }`, a computed method) — refused on either side (j2 / j5)
+    for (const x of ["const o = { [load]: 1 };", "class K { [load]() {} }", "const { [load]: v } = o;"]) {
+      expect([x, [...sf([cliN(1), srv(x)], [{ text: S1, closure: true }])], [...sf([cliN(1, x), srv()], [{ text: S1, closure: true }])]]).toEqual([x, [], []]);
+    }
+    // NIT-2 O1: the route is the stub's FIRST `_scrml_fetch_with_csrf_retry` call in source order — a later one is not
+    const stubBody = (body) => ({ label: "c", key: "clientJs", code: `async function _scrml_fetch_load_4() {\n${body}\n}\n_scrml_fetch_load_4();\n` });
+    const f = (route) => `  await _scrml_fetch_with_csrf_retry("${route}", "POST", "{}");`;
+    expect([
+      [...sf([stubBody(`${f(R)}\n${f("/_scrml/x")}`), srv()], [{ text: S1, closure: true }])],
+      [...sf([stubBody(`${f("/_scrml/x")}\n${f(R)}`), srv()], [{ text: S1, closure: true }])],
+    ]).toEqual([["load"], []]);
+    // NIT-2 O2: a stub is an `async` function — a plain `function _scrml_fetch_load_4` is none (nothing admitted)
+    expect([...sf([{ label: "c", key: "clientJs", code: STUB.replace("async ", "") + "_scrml_fetch_load_4();\n" }, srv()], [{ text: S1, closure: true }])]).toEqual([]);
+    // NIT-1: the compile RESULT's keys are closed (RESULT_KEY_CLASSES): each per-route chunk's `payloadJs` is client JS;
+    // the runtime and the chunk boot script are not program code (not read); an unknown key or a chunk of no known shape
+    // is unread
+    const cja = FIX_S66.compileJsArtifacts;
+    const chunk = (payloadJs) => ({ key: "k", filename: "f.js", payloadJs });
+    const base = { errors: [], warnings: [], outputs: new Map([["/d/a.scrml", { clientJs: "c" }]]), runtimeSource: () => "rt", chunksBootJs: "window._SCRML_CHUNKS = {};" };
+    expect(cja({ ...base, chunks: new Map([["k1", chunk("p1")], ["k2", chunk("")]]) }, "/d")).toEqual({ js: [
+      { label: "a.scrml (clientJs)", code: "c", key: "clientJs" }, { label: "(chunks) f.js", code: "p1", key: "chunks" }, { label: "(chunks) f.js", code: "", key: "chunks" },
+    ], unread: [] });
+    expect([cja({ ...base, futureJs: "x" }).unread, cja({ ...base, chunks: new Map([["k1", { filename: "f.js" }]]) }).unread, cja({ ...base, chunks: [chunk("p")] }).unread])
+      .toEqual([["(compile result futureJs)"], ["(compile result chunks) k1"], ["(compile result chunks)"]]);
+    // a chunk is client-side: its client body / identifier `load` refuses (j2)
+    for (const code of ["function _scrml_load_7() {}", "load();"]) expect([code, [...sf([cliN(1), srv(), { label: "ch", key: "chunks", code }], [{ text: S1, closure: true }])]]).toEqual([code, []]);
+    // compiled: `<program mcp>` turns on the per-route split — its chunks are read, nothing is unread, every result key is
+    // classified, and the headline grant holds (the boot script's `window._SCRML_CHUNKS =` is the runtime's, not read)
+    const MCP = (fn) => `<program db="sqlite:./app.db" mcp>\n${T}<xs>: Task[] = []\n\${ function ${fn}() { return ?{\`SELECT id, text FROM t\`}.all() !{ _ :> [] }; } }\n<button onclick={ @xs = ${fn}() !{ .Transport(_) :> return }; }>go</button>\n<ul><each in=@xs as t><li>\${t.text}</li></each></ul>\n</program>\n`;
+    const m1 = compiled(MCP("load"));
+    expect([m1.unread, m1.js.filter((a) => a.key === "chunks").length > 0, [...sf(m1.js, [{ text: MCP("load"), closure: true }])]]).toEqual([[], true, ["load"]]);
+    grants("mcp headline", MCP("load"), "<xs:Task[replace]=[]/>");
+    // the boot script holds no program text but its manifest JSON: two programs' scripts are equal once it is cut
+    const m2 = compiled(MCP("fetchRows").replace(/<xs>/g, "<rowsCell>").replace(/@xs/g, "@rowsCell"));
+    const cut = (b) => String(b).replace(/window\._SCRML_CHUNKS = \{[^]*?\n\};\n/, "");
+    expect([typeof m1.r.chunksBootJs, cut(m1.r.chunksBootJs).length > 500, cut(m1.r.chunksBootJs) === cut(m2.r.chunksBootJs), cut(m1.r.chunksBootJs).includes("_SCRML_CHUNKS = {")]).toEqual(["string", true, true, false]);
+  });
+
+  // NIT-3 (the r8 review's probe, lifted): an output the tool does not classify reaches no reader — injected into impl#1's
+  // compile (a passthrough wrapper of `compileScrml`), it refuses the tape (kills R15, and r8's top-level blind spot)
+  test("(40) r9: an unclassified compile output — per-file or top-level — refuses the tape (injected into impl#1's compile)", async () => {
+    const realApi = await import("../../src/api.js");
+    const realCompile = realApi.compileScrml;
+    let inject = null;
+    mock.module("../../src/api.js", () => ({ ...realApi, compileScrml: (o) => {
+      const r = realCompile(o);
+      if (inject === "file") for (const [k, v] of r.outputs) r.outputs.set(k, { ...v, futureJs: "/* program code the tool does not read */" });
+      if (inject === "top") r.futureJs = "/* program code the tool does not read */";
+      return r;
+    } }));
+    try {
+      const CLIENT = `<program>\n<xs>: string[] = []\n\${ function f() { @xs = [...@xs, "a"]; } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}</p>\n</program>\n`;
+      const SERVER = `<program db="sqlite:./app.db">\n${T}<xs>: Task[] = []\n\${ function load() { return ?{\`SELECT id, text FROM t\`}.all() !{ _ :> [] }; } }\n<button onclick={ @xs = load() !{ .Transport(_) :> return }; }>go</button>\n<ul><each in=@xs as t><li>\${t.text}</li></each></ul>\n</program>\n`;
+      for (const [src, opener] of [[CLIENT, "<xs:string[free, append]"], [SERVER, "<xs:Task[replace]=[]/>"]]) {
+        inject = null;
+        expect(run(src).output).toContain(opener);
+        for (const where of ["file", "top"]) {
+          inject = where;
+          const r = run(src);
+          inject = null;
+          expect([where, /<xs:/.test(r.output)]).toEqual([where, false]);
+          // the server-call program is refused first by its tape's own reading: serverFresh admits no name from a compile
+          // with an unread output, so `load()` stays a possible in-place write (R16's guard — without it the program
+          // tape check, R15's, would still refuse, with its own reason)
+          expect([where, reasons(r)]).toEqual([where, expect.stringContaining(src === CLIENT ? "emits an output the tool does not read" : "the project may mutate a value in place")]);
+        }
+      }
+    } finally {
+      inject = null;
+      mock.module("../../src/api.js", () => ({ ...realApi, compileScrml: realCompile }));
+    }
   });
 });

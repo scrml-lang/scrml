@@ -2955,7 +2955,7 @@ function compiledReading(filePath, source, auxSources) {
     const codes = [...(r.errors ?? []), ...(r.warnings ?? [])].map((d) => d?.code).filter((c) => typeof c === "string" && !SHAPE_LINT_CODES.has(c)).sort();
     // s490-fix-s66-grants-r5: every JS artifact of the compile (the program that runs — hostRebindSiteJs reads it),
     // labelled by the source it came from relative to the scratch project (outputJsArtifacts)
-    const { js, unread } = outputJsArtifacts(r.outputs, dir);
+    const { js, unread } = compileJsArtifacts(r, dir);
     return { codes, errs: errorSeverityCodes(r), js, unread };
   } catch {
     return null;
@@ -2971,6 +2971,7 @@ function compiledReading(filePath, source, auxSources) {
  * HTML — impl#1 wires every handler from `clientJs` — the CSS, the source maps). A key not listed here, or a JS key whose
  * value is neither a string, absent, nor a Map of strings, is UNREAD: compiledReading reports it in `unread` and every
  * reader of the JS refuses (fail closed). A unit test (§38x (38)) fails when `CgFileOutput` gains a key this list lacks.
+ * These are the PER-FILE records only; the compile result's own keys (top-level chunks, …) are RESULT_KEY_CLASSES (r9).
  */
 export const OUTPUT_KEY_CLASSES = Object.freeze({
   serverJs: "js", clientJs: "js", libraryJs: "js", toolJs: "js", testJs: "js", machineTestJs: "js", workerBundles: "js",
@@ -3000,6 +3001,52 @@ export function outputJsArtifacts(outputs, dir = "") {
         continue;
       }
       unread.push(`${rel} (${k})`);
+    }
+  }
+  return { js, unread };
+}
+
+/**
+ * s492-fix-s66-grants-r9 (the r8 review's NIT-1): the keys of impl#1's compile RESULT (`compileScrml`'s return, api.js),
+ * CLOSED like OUTPUT_KEY_CLASSES — r8 called its reading closed but read only `outputs`, and with `<program mcp>` (which
+ * turns on `emitPerRoute`) program code also ships in the top-level per-route chunks. Each key is:
+ *   `outputs`        the per-file records (outputJsArtifacts);
+ *   `chunks`         per-route chunk descriptors — each one's `payloadJs` is CLIENT JS (program code: cell setup, mounts,
+ *                    server-fn fetch stubs);
+ *   `runtimeSource`  the shared runtime — NOT read: `assembleRuntime` joins impl#1's fixed runtime chunks by name (the
+ *                    tree-shake picks which, never their text), so it holds no program text; a program function it calls
+ *                    it reaches through a value the program's own (read) artifacts hand it;
+ *   `chunksBootJs`   the chunk activation script — NOT read, for the same reason: `buildChunksBootJs` (emit-html.ts) is a
+ *                    fixed template whose only program-derived part is DATA (`window._SCRML_CHUNKS = <manifest JSON>` —
+ *                    route → role → chunk URL); it calls no program function, and the chunk it injects is read (`chunks`).
+ *                    §38x (39) pins it: two programs' boot scripts differ only in that JSON. (Read as program JS it would
+ *                    refuse every `<program mcp>` tape for the runtime's own `window._SCRML_CHUNKS =` write — a host
+ *                    rebind the program does not make.);
+ *   `meta`           everything else: diagnostics, paths, flags, JSON projections (batch plan, manifests, graphs, token
+ *                    set), the result's own helper functions — no JS that runs.
+ * An unlisted key is UNREAD (fail closed, as for an output key): a compile whose result gains one refuses every tape.
+ */
+const RESULT_META_KEYS = ["errors", "warnings", "lintDiagnostics", "fileCount", "artifactsWritten", "outputDir", "durationMs", "runtimeFilename", "chunksBootFilename", "hashedAssets", "serverModules", "sqliteDatabases", "dbAuthoritative", "clientAssets", "gatheredFiles", "clientHelperSources", "batchPlan", "batchPlanJson", "reachabilityRecord", "reachabilityRecordJson", "engineGraphJson", "blockAnalyses", "tokenSetJson", "authGraph", "chunksManifest", "chunksManifestJson", "mcpAutoActivated", "mcpMode", "mcpEmitPerRouteAutoFlipped", "redact", "redactSource"];
+export const RESULT_KEY_CLASSES = Object.freeze({
+  outputs: "outputs", chunks: "chunks", chunksBootJs: "runtime", runtimeSource: "runtime",
+  ...Object.fromEntries(RESULT_META_KEYS.map((k) => [k, "meta"])),
+});
+
+/**
+ * Every JS artifact of a compile RESULT `r` (RESULT_KEY_CLASSES): the per-file outputs' (outputJsArtifacts) and each
+ * chunk's `payloadJs` (key `chunks`, client-side) — `{ js, unread }`. A key the classes lack, or `chunks` of no known
+ * shape (not a Map; a chunk without a string `payloadJs`), is UNREAD.
+ */
+export function compileJsArtifacts(r, dir = "") {
+  const { js, unread } = outputJsArtifacts(r?.outputs, dir);
+  for (const [k, v] of Object.entries(r ?? {})) {
+    const cls = Object.hasOwn(RESULT_KEY_CLASSES, k) ? RESULT_KEY_CLASSES[k] : null;
+    if (cls === null) { unread.push(`(compile result ${k})`); continue; }
+    if (cls !== "chunks" || v === null || v === undefined) continue;
+    if (!(v instanceof Map)) { unread.push(`(compile result ${k})`); continue; }
+    for (const [ck, c] of v) {
+      if (c && typeof c.payloadJs === "string") js.push({ label: `(chunks) ${c.filename ?? ck}`, code: c.payloadJs, key: k });
+      else unread.push(`(compile result ${k}) ${ck}`);
     }
   }
   return { js, unread };
@@ -6924,25 +6971,35 @@ const QUERY_TERMINALS = new Set(["all", "get", "run", "first", "prepare"]);
  *        `"/_scrml/…"` that a SERVER artifact serves (a non-computed property `path` whose value is that string);
  *   (j2) no client-side artifact (every artifact but the server's) holds a client body or a split of `N` (an identifier
  *        `_scrml_N_k` / `_scrml_cps_N_k`, a second stub), nor the identifier `N` itself, declared or referenced;
- *   (j3) in the source text of every file (`sources`: `{ text, closure }`), read with its comments and its string and
- *        template literals skipped (sourceNonCodeMask — a template's `${…}` is code and is read), every occurrence of
- *        the token `N` is either its ONE declaration `function N(` in a file of the import closure, or a plain call `N(`
- *        in one (not `.N(`, `@N`, `N?.(`, `new N(`, `fn N(`; an import, a parameter, a binding, a field — refused);
+ *   (j3) in the source text of every file (`sources`: `{ text, closure }`), every occurrence of the token `N` is either
+ *        its ONE declaration `function N(` in a file of the import closure, or a plain call `N(` in one (not `.N(`, `@N`,
+ *        `N?.(`, `new N(`, `fn N(`; an import, a parameter, a binding, a field, a component prop — refused); an
+ *        occurrence inside a region sourceNonCodeMask reads as no code (a comment, a string or template literal, prose
+ *        a quote swallowed, a run it cannot close) REFUSES (r9 — a template's `${…}` is code and is read), and so does a
+ *        `\u`-escaped spelling of `N` anywhere;
  *   (j4) the client-side artifacts reference the stub (as an identifier) exactly once per source call, plus its
  *        definition (a call impl#1 emits twice — a cell initialiser `<ys> = N()` is one — or not at all, refuses);
  *   (j5) no SERVER artifact holds the identifier `N`, declared or referenced (r7 LOW-2: a server body that calls `N`
  *        runs it in process — impl#1 emits an in-process peer `async function N(`, no wire between: a call of program
  *        code, F1; the route and handler impl#1 emits for `N` are `__ri_route_…` / `_scrml_…` identifiers, never `N`).
- * WHAT CARRIES SOUNDNESS: (j2) + (j5). Code of the compiled program reaches a function only through a binding — an
- * identifier that declares or references it — or holds a body of it (`_scrml_N_k`, a split); a string or a property
- * NAME binds nothing (`obj.load` / `obj["load"]` reach a property, and no artifact holds `N`'s code under any binding
- * but the route's handler). So no client artifact names `N` or holds a body of it and no server artifact names it:
- * EVERY invocation of `N` the program can make is a fetch through the stub. That is what the exemption needs: the
- * in-place scan skips only text `N(`, and a text `N(` that is no call (prose, a string — `"x, N()"`) skips nothing that
- * could write; `freshCalls` names only `call` nodes of impl#1's tree. (j3)'s count and (j4) are a cross-check on top
- * (each source call compiled to the stub once), not the proof: a mention (j3) reads as a call that is none — markup
- * prose `<p>(N()</p>`, a regex literal, a line a misread quote hides (sourceNonCodeMask) — and a doubled emission (j4)
- * can still cancel, harmlessly, by the argument above.
+ * WHAT CARRIES SOUNDNESS (r9 — the r8 review's LOW-1 showed r8's "(j2) + (j5) alone" false): (j2) + (j5) read every
+ * binding of `N` that impl#1 EMITS — no client artifact names `N` or holds a body of it, no server artifact names it, a
+ * string or a property NAME binds nothing (`obj.load` / `obj["load"]` reach a property). But impl#1 does not emit every
+ * name the source binds: a component prop is SUBSTITUTED (`props={ load: fn }` + `<Btn load=push1/>` compiles a body's
+ * `load(@xs)` to `_scrml_push1_6(@xs)` — no identifier `load` anywhere), so a call the source spells `N(` may run a
+ * CLIENT function that writes in place, and only the source shows it. For such a name (components / props, and any
+ * other binding impl#1 erases) (j3) is LOAD-BEARING: its "every occurrence is the one declaration or a plain call"
+ * refuses the props declaration and the attribute — which is why (j3) reads every mask region holding `N` as a
+ * refusal (r9): r8 skipped them, and a misread region (a regex literal's quote, a quote in prose) hid both and
+ * admitted `load` (the review's c5). Defense in depth beside (j3): fixS66's own component guards refuse a tape a
+ * component instance may reach. With (j3) held this way, every occurrence of `N` in the program's text is its one
+ * declaration or a plain call, and every invocation the compiled program can make is a fetch through the stub. The
+ * in-place scan skips only text `N(`, and a text `N(` that is no call (prose, a string) skips nothing that could
+ * write; `freshCalls` names only `call` nodes of impl#1's tree. (j4) is a cross-check (each source call compiled to the
+ * stub once): a doubled emission can cancel a prose "call" (`<p>(N()</p>`), harmlessly by the argument above.
+ * PERMANENT (g-fix-s66-server-call-fresh-interim-s492): count impl#1's own `call` nodes of `N` — deduped by node
+ * identity / span, since impl#1's tree holds a handler twice (r7) — against the stub references, or value flow; then
+ * the text reading of (j3) is no longer load-bearing.
  * Linear: one parse and one walk of each artifact, one pass over each text. `js`: `[{ label, code, key }]`
  * (compiledReading / outputJsArtifacts — `key` is the output key, `serverJs` the server's; any other key is client-side
  * and the label is never read). Returns a Set of names.
@@ -6984,14 +7041,24 @@ export function serverFreshCallees(js, sources) {
   if (cand.size === 0) return out;
   for (const { text, closure } of sources ?? []) {
     const s = String(text ?? "");
+    // r9: a name spelled with a `\u` escape (`lo\u0061d`) is no token `N` to the scan below, and JS reads it as `N` —
+    // refused wherever it stands (code or not; the #2325 r7 `escapedIds` precedent)
+    for (const m of s.includes("\\") ? s.matchAll(ESCAPED_ID_RUN) : []) {
+      if (!m[0].includes("\\")) continue;
+      const c = cand.get(decodeEscapes(m[0]));
+      if (c) c.other++;
+    }
     const nonCode = sourceNonCodeMask(s);
     for (const m of s.matchAll(/(?<![\w$])[A-Za-z_$][\w$]*/g)) {
       const c = cand.get(m[0]);
       if (!c) continue;
-      // (j3) r8 LOW-2: a mention in a comment or a string / template literal is no code — not read (a commented or quoted
-      // `N()` is neither a call to count nor a use to refuse; soundness is (j2) + (j5), above). r7's reading (such a mention
-      // refuses — the review's A6, inverted) is sound too, only narrower: it refuses a program for a comment (§38x (38) pin)
-      if (nonCode[m.index]) continue;
+      // (j3) r9 (the r8 review's LOW-1): a mention inside ANY region the mask reads as no code — a comment, a string, a
+      // template chunk, markup prose a quote or backtick swallowed, a run the mask cannot close (an unclosed backtick,
+      // `/*` or `<!--` to the end of the text, a quote to the end of its line) — REFUSES `N`. The mask cannot tell a real
+      // literal from code a misread hid (a regex literal's quote, a quote in prose), and (j3) is the only reader of a name
+      // impl#1 erases from its output (a component prop, above), so a hidden region holding `N` is unread: fail closed
+      // (r7's default, kept with r8's string-aware mask)
+      if (nonCode[m.index]) { c.other++; continue; }
       let p = m.index - 1;
       while (p >= 0 && /\s/.test(s[p])) p--;
       let q = m.index + m[0].length;
@@ -7102,9 +7169,11 @@ function jsCodeReading(code) {
  * A source text mixes markup prose and code; this pass does not know which is which, so it reads prose's quotes as
  * literals too. Its misreads: a quote in prose (`<p>"</p>`, `<p>'x</p>`) marks the rest of ITS LINE as string; an
  * unclosed backtick in prose marks the rest of the text; a regex's `"` / `'` / backtick / `//` / `/*` is read as an
- * opener. A misread hides text from (j3) (a hidden declaration or call makes (j4)'s count refuse, unless a doubled
- * emission balances it) or reads literal text as code (a call-shaped mention counts, or refuses) — the cross-check, never
- * the proof (serverFreshCallees: soundness is (j2) + (j5)).
+ * opener. Each misread is SAFE only because of how (j3) reads the mask (r9): a hidden region is no code to it, and a
+ * mention of `N` there REFUSES `N` — so a misread that hides code (the r8 review's c5: a regex's `"` hiding a component's
+ * `props={ load: fn }` and its `<Btn load=…/>`) can only refuse, never admit; a run the pass cannot close (an unclosed
+ * backtick, `/*`, `<!--`, a quote to its line's end) is such a region. A misread the other way (literal text read as
+ * code) counts a call-shaped mention or refuses — the (j4) cross-check.
  */
 function sourceNonCodeMask(s) {
   const mask = new Uint8Array(s.length + 1);
@@ -7133,8 +7202,7 @@ function sourceNonCodeMask(s) {
     }
     let end = -1;
     if (ch === "/" && s[i + 1] === "/" && s[i - 1] !== ":") end = lineEnd(i);
-    // (an unclosed `/*` runs to the end — mutant A4, ending it nowhere, is equivalent: in a logic block impl#1 refuses the
-    // compile (E-CTX-003, measured r8), so no name is admitted, and in prose the mask only feeds the cross-check)
+    // (an unclosed `/*` / `<!--` runs to the end: a mention of `N` after it refuses — §38x (39) pins both, mutants A4 / O6)
     else if (ch === "/" && s[i + 1] === "*") { end = s.indexOf("*/", i + 2); end = end === -1 ? s.length : end + 2; }
     else if (ch === "<" && s.startsWith("<!--", i)) { end = s.indexOf("-->", i + 4); end = end === -1 ? s.length : end + 3; }
     if (end !== -1) { mask.fill(1, i, end); i = end; continue; }
