@@ -5787,6 +5787,23 @@ function primitiveElement(e, n) {
     default: return false;
   }
 }
+/**
+ * s492-fix-s66-grants-r6 (ruling:user-voice-scrml.md-S492-server-call-result-fresh): the values written in are each fresh
+ * (freshElement) or the result of a PLAIN call of a named function `f(…)` (no member, no `?.`, no call of a result) —
+ * the names those calls make, or null when some value is neither (or none is a call). The write is fresh when every
+ * name is one impl#1 places on the server (serverFreshCallees, decided where the compile is read); any other call keeps
+ * it shareable.
+ */
+function freshCallsOf(values, n) {
+  const names = [];
+  for (const z of values) {
+    if (freshElement(z, n)) continue;
+    if (z && z.kind === "call" && !z.optional && z.callee && z.callee.kind === "ident" && typeof z.callee.name === "string"
+      && /^[A-Za-z_$][\w$]*$/.test(z.callee.name)) { names.push(z.callee.name); continue; }
+    return null;
+  }
+  return names.length ? names : null;
+}
 /** A whole value written into a tape whose elements are each a primitive by construction or the tape's own (`...@x`). */
 function primitiveArray(e, n, cellOf) {
   return !!e && e.kind === "array" && Array.isArray(e.elements) && e.elements.every((z) => primitiveElement(z, n) || (z && z.kind === "spread" && cellOf(z.argument) === n));
@@ -5893,7 +5910,7 @@ export function tapeUseEvents(root, cx) {
         const added = first ? els.slice(1) : els.slice(0, -1);
         // `fresh`: every element written in is one no other holder can reach (freshElement) — else, on a tape of
         // non-scalar elements, the write is admitted only where the project mutates nothing in place
-        ev(n, "write", x, { grant: first ? "append" : "prepend", fresh: added.every((z) => freshElement(z, n)), prim: added.every((z) => primitiveElement(z, n)), why: first ? "`@x = [...@x, e]`" : "`@x = [e, ...@x]`" });
+        ev(n, "write", x, { grant: first ? "append" : "prepend", fresh: added.every((z) => freshElement(z, n)), freshCalls: freshCallsOf(added, n), prim: added.every((z) => primitiveElement(z, n)), why: first ? "`@x = [...@x, e]`" : "`@x = [e, ...@x]`" });
         ev(n, "safe", x, { why: "the tape read by its own edit shape" });
         for (const z of added) expr(z, tcAlias("an element written into a tape"), x);
         return;
@@ -5926,7 +5943,7 @@ export function tapeUseEvents(root, cx) {
       ev(n, "unsafe", x, { why: `\`@x = @x.${m}(…)\` (its §66.11.2 class is not mechanical: SPEC §66.12.6 rule 4 and the bootstrap's classifier differ, or §66 and JS disagree on its result)` });
       return expr(value, TC_CONSUMED, x);
     }
-    ev(n, "write", x, { grant: "replace", fresh: freshLiteral(value), prim: primitiveArray(value, n, cellOf), why: "a whole-value write (§66.11.2: unclassified → `replace`)" });
+    ev(n, "write", x, { grant: "replace", fresh: freshLiteral(value), freshCalls: freshCallsOf([value], n), prim: primitiveArray(value, n, cellOf), why: "a whole-value write (§66.11.2: unclassified → `replace`)" });
     return expr(value, tcAlias("a value written into a tape cell"), x);
   };
 
@@ -6860,7 +6877,95 @@ const INPLACE_CALL = /([\w$)\]}@])\s*\??\.\s*([A-Za-z_$][\w$]*)\s*\(/g;
 const INPLACE_BARE_CALL = /(?<![\w$.@])([A-Za-z_$][\w$]*)\s*(?:\?\.\s*)?\(|\)\s*(?:\?\.\s*)?\(/g;
 const INPLACE_CALL_NOT_CALLEE = new Set(["if", "for", "while", "switch", "catch", "with", "function", "fn", "return", "typeof", "void", "delete", "await", "yield", "in", "of", "instanceof", "case", "do", "else", "throw", "new", "class", "extends", "const", "let", "var"]);
 const QUERY_TERMINALS = new Set(["all", "get", "run", "first", "prepare"]);
-export function inPlaceMutationSite(src) {
+/**
+ * s492-fix-s66-grants-r6 (ruling:user-voice-scrml.md-S492-server-call-result-fresh): the program's own functions impl#1
+ * places on the SERVER — a client call of one is a fetch of a route, its arguments cross the wire as serialized copies,
+ * and its result is decoded off the wire (no other holder). Such a call is no in-place write of a client value (the r5
+ * F1 rule — any call is one — is lifted for it, and only for it), and its result is a FRESH value.
+ * ⚠ INTERIM (g-fix-s66-server-call-fresh-interim-s492): PERMANENT is value flow over the compiled JS.
+ *
+ * Placement is read from what impl#1 EMITS, never from a `server` keyword, a name or a guess at §12 inference. A name `N`
+ * is admitted only when ALL hold (anything else — F1 as before, fail closed):
+ *   (j1) a client-side artifact defines exactly one fetch stub `async function _scrml_fetch_N_k(…)` whose body fetches a
+ *        route `"/_scrml/…"` (`_scrml_fetch_with_csrf_retry("…"`) that a SERVER artifact serves (`path: "…"`);
+ *   (j2) no client-side artifact (every artifact but the server's) holds a client body or a split of `N`
+ *        (`_scrml_N_k`, `_scrml_cps_N_k`, a second stub), nor the token `N` itself (any spelling: an unmangled local,
+ *        a property, a string — fail closed);
+ *   (j3) in the source text of every file (`sources`: `{ text, closure }`) every occurrence of the token `N` is either
+ *        its ONE declaration `function N(` in a file of the import closure, or a plain call `N(` in one (not `.N(`,
+ *        `@N`, `N?.(`, `new N(`, `fn N(`; an import, a parameter, a binding, a field, a string, a comment — refused);
+ *   (j4) the client-side artifacts reference the stub exactly once per source call (each call compiled to the stub —
+ *        a call impl#1 runs on the server, or emits twice, or not at all, refuses).
+ * Linear: one token pass over each text. `js`: `[{ label, code }]` (compiledReading — a label naming `serverJs` is the
+ * server's). Returns a Set of names.
+ */
+const SERVER_CALL_AFTER_WORD = new Set(["return", "await", "else", "do", "case", "typeof", "void", "in", "of", "yield", "throw"]);
+export function serverFreshCallees(js, sources) {
+  const out = new Set();
+  const isServer = (l) => /\(serverJs\b/.test(String(l ?? ""));
+  const clientArts = (js ?? []).filter((a) => !isServer(a.label) && typeof a.code === "string");
+  const serverArts = (js ?? []).filter((a) => isServer(a.label) && typeof a.code === "string");
+  const served = new Set();
+  for (const a of serverArts) for (const m of a.code.matchAll(/\bpath:\s*"([^"\\]+)"/g)) served.add(m[1]);
+  // the client side: stub definitions (name → [{ stub, route }]), every token, every stub reference
+  const stubDefs = new Map(); // N → [{ stub, route }]
+  const blocked = new Set(); // names a client body / split / bare token shows
+  const tokens = new Map(); // a `_scrml_fetch_N_k` token → its count
+  for (const a of clientArts) {
+    for (const m of a.code.matchAll(/(?<![\w$])async\s+function\s+(_scrml_fetch_([A-Za-z_$][\w$]*?)_(\d+))\s*\(/g)) {
+      // the route the stub fetches: the first `_scrml_fetch_with_csrf_retry("…"` before the next `function` keyword
+      const rest = a.code.slice(m.index + m[0].length, m.index + m[0].length + 4096);
+      const r = rest.match(/^(?:(?!\bfunction\b)[^])*?_scrml_fetch_with_csrf_retry\(\s*"([^"\\]+)"/);
+      if (!stubDefs.has(m[2])) stubDefs.set(m[2], []);
+      stubDefs.get(m[2]).push({ stub: m[1], route: r ? r[1] : null });
+    }
+    for (const m of a.code.matchAll(/(?<![\w$])[A-Za-z_$][\w$]*/g)) {
+      const t = m[0];
+      if (!t.startsWith("_scrml_")) { blocked.add(t); continue; }
+      const f = t.match(/^_scrml_fetch_([A-Za-z_$][\w$]*?)_(\d+)$/);
+      if (f) { tokens.set(t, (tokens.get(t) ?? 0) + 1); continue; }
+      const c = t.match(/^_scrml_(?:cps_)?([A-Za-z_$][\w$]*?)_(\d+)$/);
+      if (c) blocked.add(c[1]);
+    }
+  }
+  // the source side: per candidate name, declarations / calls / anything else
+  const cand = new Map(); // N → { decls, calls, other }
+  for (const [n, defs] of stubDefs) {
+    if (defs.length === 1 && defs[0].route && served.has(defs[0].route) && !blocked.has(n)) cand.set(n, { decls: 0, calls: 0, other: 0 });
+  }
+  if (cand.size === 0) return out;
+  for (const { text, closure } of sources ?? []) {
+    const s = String(text ?? "");
+    for (const m of s.matchAll(/(?<![\w$])[A-Za-z_$][\w$]*/g)) {
+      const c = cand.get(m[0]);
+      if (!c) continue;
+      let p = m.index - 1;
+      while (p >= 0 && /\s/.test(s[p])) p--;
+      let q = m.index + m[0].length;
+      while (q < s.length && /\s/.test(s[q])) q++;
+      const callParen = s[q] === "(";
+      // the word before (`function`, `fn`, `new` …)
+      let w = p;
+      while (w >= 0 && /[\w$]/.test(s[w])) w--;
+      const prevWord = s.slice(w + 1, p + 1);
+      const beforeWord = (() => { let z = w; while (z >= 0 && /\s/.test(s[z])) z--; return z >= 0 ? s[z] : ""; })();
+      if (!closure || !callParen) { c.other++; continue; }
+      if (prevWord === "function") { if (beforeWord !== "." && beforeWord !== "*") c.decls++; else c.other++; continue; }
+      // a call: the token stands where an expression starts — after a punctuator that is no member access, sigil or
+      // generator star, or after a word that takes an operand; anything else (prose in a comment, `fn N(`, `new N(`)
+      // is no call this rule reads
+      if (prevWord !== "" ? !SERVER_CALL_AFTER_WORD.has(prevWord) : (p >= 0 && /[.@#*'"`\\]/.test(s[p]))) { c.other++; continue; }
+      c.calls++;
+    }
+  }
+  for (const [n, c] of cand) {
+    const stub = stubDefs.get(n)[0].stub;
+    if (c.decls === 1 && c.other === 0 && (tokens.get(stub) ?? 0) === c.calls + 1) out.add(n);
+  }
+  return out;
+}
+
+export function inPlaceMutationSite(src, exempt) {
   const s = String(src ?? "");
   let first = -1;
   const take = (at) => { if (first < 0 || at < first) first = at; };
@@ -6934,6 +7039,10 @@ export function inPlaceMutationSite(src) {
     const nm = m[1];
     if (nm !== undefined) {
       if (INPLACE_CALL_NOT_CALLEE.has(nm)) continue;
+      // s492-fix-s66-grants-r6: a call of a function impl#1 places on the server (serverFreshCallees — every source
+      // occurrence of the name is its one declaration or a call it compiles to the fetch stub) — its arguments cross the
+      // wire as serialized copies (ruling:user-voice-scrml.md-S492-server-call-result-fresh)
+      if (exempt instanceof Set && exempt.has(nm)) continue;
       // a declaration's name: `function f(` / `fn f(`
       if (/(?:^|[^\w$])(?:function|fn)\s*\*?\s*$/.test(s.slice(Math.max(0, m.index - 12), m.index))) continue;
     }
@@ -9068,12 +9177,32 @@ function fixS66Unguarded(source, opts = {}) {
     }
     return writeSiteMaps.get(fi).get(name) ?? [];
   };
+  // s492-fix-s66-grants-r6 (ruling:user-voice-scrml.md-S492-server-call-result-fresh): the program's own functions impl#1's
+  // compile of the final text places on the server (serverFreshCallees — read from the emitted JS, and from every file's
+  // text: this file, its project files, the files scanned beside it). A compile that throws or reports an error places
+  // nothing (fail closed — the tape rule refuses such a file anyway).
+  let serverFreshMemo; // Set of names
+  const serverFresh = () => {
+    if (serverFreshMemo === undefined) {
+      const rd0 = compiledReadingOf(src);
+      serverFreshMemo = !rd0 || rd0.errs.length > 0 ? new Set() : serverFreshCallees(rd0.js, [
+        { text: src, closure: true },
+        // a host (`.js` / `.ts`) module of the closure: any mention of the name there is one this rule does not read
+        ...project.map(([p, s]) => ({ text: s, closure: /\.scrml$/i.test(p) })),
+        ...scanOnly.map(([, s]) => ({ text: s, closure: false })),
+      ]);
+    }
+    return serverFreshMemo;
+  };
   let inPlaceMemo; // { fi, at } | null — the project's first possible in-place mutation (text superset)
   const inPlaceSite = () => {
     if (inPlaceMemo === undefined) {
       inPlaceMemo = null;
-      for (let fi = 0; fi < cellFiles.length && !inPlaceMemo; fi++) {
-        const at = inPlaceMutationSite(cellFiles[fi].source ?? "");
+      // the server-placed callees are read (an impl#1 compile) only when some text holds a possible in-place write
+      const any = cellFiles.some((f) => inPlaceMutationSite(f.source ?? "") >= 0);
+      const exempt = any ? serverFresh() : null;
+      for (let fi = 0; any && fi < cellFiles.length && !inPlaceMemo; fi++) {
+        const at = inPlaceMutationSite(cellFiles[fi].source ?? "", exempt);
         if (at >= 0) inPlaceMemo = { fi, at };
       }
     }
@@ -9234,7 +9363,10 @@ function fixS66Unguarded(source, opts = {}) {
           grants.add(e.grant);
           // a whole value that may be held elsewhere (`@x = v`), or an element written in that may be (`[...@x, t]`) —
           // on a scalar tape too: impl#1 does not check that `t` is a primitive (r5, scalarLie above)
-          if (!e.fresh && (e.grant === "replace" || e.grant === "append" || e.grant === "prepend")) shareable ??= `${e.why}${at}${scalar && e.grant !== "replace" && !e.prim ? ` (a \`${elem}\` tape — but impl#1 does not check a tape's element type: the value written in may be an object)` : ""}`;
+          // s492-fix-s66-grants-r6: the result of a call impl#1 places on the server is fresh (decoded off the wire, no other
+          // holder — ruling:user-voice-scrml.md-S492-server-call-result-fresh); any other call's result may be held elsewhere
+          const fresh = e.fresh || (Array.isArray(e.freshCalls) && e.freshCalls.every((c) => serverFresh().has(c)));
+          if (!fresh && (e.grant === "replace" || e.grant === "append" || e.grant === "prepend")) shareable ??= `${e.why}${at}${scalar && e.grant !== "replace" && !e.prim ? ` (a \`${elem}\` tape — but impl#1 does not check a tape's element type: the value written in may be an object)` : ""}`;
           // a write that puts a value in (not `pop` / `shift` / `filter` / `reverse`, which keep the tape's own elements) that
           // is not a primitive by construction (a FRESH `{ n: 1 }` is still an object)
           if (scalar && !e.prim && (e.grant === "replace" || e.grant === "append" || e.grant === "prepend" || (e.grant === "write" && !e.keeps && !e.selfEdit))) scalarLie ??= `${e.why}${at}`;
