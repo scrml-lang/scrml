@@ -21,8 +21,8 @@ Also absent: the §34 diagnostic-code total. It is load-bearing but not reliably
 | fact | value |
 |---|---|
 | compiler version | `0.8.0` |
-| live compiler source (`compiler/src`) | 376,366 lines across 335 files |
-| test files | 1,913 |
+| live compiler source (`compiler/src`) | 376,806 lines across 336 files |
+| test files | 1,914 |
 | specification lines (`compiler/SPEC.md`) | 60,412 |
 | conformance cases | 2178 |
 | standard-library modules | 22 |
