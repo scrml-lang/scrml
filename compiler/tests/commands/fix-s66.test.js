@@ -8283,20 +8283,31 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
       // O08 (j1): the route a stub fetches is read from ITS body only — a later function's fetch is not its route
       sf([cli("async function _scrml_fetch_load_4() {\n  return 1;\n}\nfunction other() {\n  return _scrml_fetch_with_csrf_retry(\"" + R + "\", \"POST\", \"{}\");\n}\n_scrml_fetch_load_4();"), srv(R)], [at1(S1)]),
     ].map((s) => [...s])).toEqual(Array(4).fill([]));
-    // r7 LOW-2 (j3 comment / j5): the r6 review's f1 / f2 balances, unit — each an uncounted "call" cancelling a doubled
-    // stub reference in (j4)'s count
+    // r7 LOW-2 (j3 comment / j5): the r6 review's f1 / f2 balances, unit — each a "call" that is none cancelling a doubled
+    // stub reference in (j4)'s count. r8: a commented `load()` is not read at all (no call to count), so the doubled
+    // reference stands and (j4) refuses
     expect([
       // f2: a commented "call" (each comment form)
       sf(ok2, [at1(S1 + "\n// then return load() again")]),
       sf(ok2, [at1(S1 + "\n/* then return load() again */")]),
       sf(ok2, [at1(S1 + "\n<!-- then return load() again -->")]),
-      // f1: a server body's in-process `load()` (the server artifact holds the token `load`)
+      // f1: a server body's in-process `load()` (the server artifact holds the identifier `load`)
       sf([ok2[0], srv(R, "\nasync function h() { const b = await load(); }")], [at1(S1 + "\nfunction load2() { return load() }")]),
-      // a `//` in a string marks the rest of its line as comment (an over-read — refuses more, never less)
-      sf(ok2, [at1(S1 + "\nconst u = \"a//b\"; return load()")]),
-    ].map((s) => [...s])).toEqual(Array(5).fill([]));
+      // r8: a quoted "call" is no call either
+      sf(ok2, [at1(S1 + "\nconst u = \"then return load() again\"")]),
+      sf(ok2, [at1(S1 + "\nconst u = 'then return load() again'")]),
+      sf(ok2, [at1(S1 + "\nconst u = `then return load() again`")]),
+    ].map((s) => [...s])).toEqual(Array(7).fill([]));
     // the same shape, balanced honestly (a second real call; the server artifact does not name `load`): admitted
     expect([...sf(ok2, [at1(S1 + "\nreturn load()")])]).toEqual(["load"]);
+    // r8 LOW-2: the source scan reads strings, so a comment opener INSIDE one opens nothing — r7 read `"a//b"` as a `//`
+    // comment hiding the real second call (refused); and a template's `${…}` is code — its call counts
+    expect([
+      sf(ok2, [at1(S1 + "\nconst u = \"a//b\"; return load()")]),
+      sf(ok2, [at1(S1 + "\nconst u = 'a/*b'; return load()")]),
+      sf(ok2, [at1(S1 + "\nconst u = `a ${ load() } b`")]),
+      sf(ok2, [at1(S1 + "\nconst u = `a ${ `b ${ load() }` } c` + \"}\"")]), // nested template; a `}` in a string closes nothing
+    ].map((s) => [...s])).toEqual(Array(4).fill(["load"]));
     // r7 LOW-3: a client artifact whose LABEL spells `(serverJs` (a closure file `h(serverJs.scrml`) is still a client
     // artifact — its client body of `load` refuses (by label it would read as the server's, and its body unseen)
     expect([...sf([...ok, cli("function _scrml_load_7() {}", "h(serverJs.scrml (clientJs)")], [at1(S1)])]).toEqual([]);
@@ -8327,7 +8338,8 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     const DB = (b) => `<program db="sqlite:./app.db">\n${T}<xs>: Task[] = []\n<ys>: Task[] = load()\n${b}\n<button onclick={ const o = { a: 1 }; o.a = 2; @xs = load() !{ .Transport(_) :> return }; }>go</button>\n<p>\${@xs.length} \${@ys.length}</p>\n</program>\n`;
     refused("a cell initialiser's doubled stub reference", DB(LOAD), SHARED);
     // LOW-2, the r6 review's f2: a commented `load()` balanced that doubled reference (3 text calls, 4 references) — impl#1's
-    // tree holds 2 calls, so the text's third is no call (j3'): refused
+    // tree holds 2 calls, so the text's third is no call. r8: a comment is not read (j3), so the count is 2 calls against
+    // 4 references and (j4) refuses
     refused("f2: a commented call", DB(`${LOAD}\n\${ // then return load() again\n}`), SHARED);
     // LOW-2, the r6 review's f1: a server body's in-process `load()` balanced it — the server artifact names `load` (j5): refused
     refused("f1: a server body calls load()", DB(`${LOAD}\n\${ function load2() { const a = ?{\`SELECT id, text FROM t\`}.all() !{ _ :> [] }; const b = load(); return a } }\n<button onclick={ @xs = load2() !{ .Transport(_) :> return }; }>go2</button>`), SHARED);
@@ -8340,5 +8352,72 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
       expect([filePath, reasons(r)]).toEqual([filePath, expect.not.stringContaining("written sequence")]);
       expect([filePath, r.output.includes("<xs:Task[replace]=[]/>")]).toEqual([filePath, true]);
     }
+  });
+
+  test("(38) r8 (the r7 review's LOWs): emitted JS is read as JS, source text with its literals skipped; every output key classified", () => {
+    const SHARED = "a written value that may also be held elsewhere";
+    const fn = (name) => `\${ function ${name}() { return ?{\`SELECT id, text FROM t\`}.all() !{ _ :> [] }; } }`;
+    const H = (name) => `<program db="sqlite:./app.db">\n${T}<xs>: Task[] = []\n${fn(name)}\n<button onclick={ @xs = ${name}() !{ .Transport(_) :> return }; }>go</button>\n<ul><each in=@xs as t><li>\${t.text}</li></each></ul>\n</program>\n`;
+    // LOW-1: the headline program with `load` renamed to a word impl#1's runtime spells as a property / in a comment
+    // (`.count`, `double-submit cookie`, `.get(`, `.query(`) — granted at r6, refused at r7 (a token scan of the server
+    // artifact), granted again: those words are no identifier of the compiled program. Two stay refused, each for an
+    // IDENTIFIER of the compiled program: `fetch` (the client runtime references the host's `fetch` — (j2)) and `run`
+    // (the server runtime binds a parameter / local `run` — (j5)); telling a local binding from the program's `N` is
+    // scope and value flow (the PERMANENT form, g-fix-s66-server-call-fresh-interim-s492), not this rule
+    for (const name of ["submit", "count", "get", "query"]) grants(`server ${name}`, H(name), "<xs:Task[replace]=[]/>");
+    for (const name of ["fetch", "run"]) refused(`server ${name}`, H(name), "the project may mutate a value in place");
+    // the unit: a server artifact naming `load` only as a comment, a string, a template chunk, a property key or member
+    // name, a label — granted; as an identifier (a declaration, a reference, a shorthand property's value, a computed
+    // member, an import specifier) — refused (j5). The client side reads the same way (j2)
+    const sf = FIX_S66.serverFreshCallees;
+    const R = "/_scrml/__ri_route_load_1";
+    const stub = `async function _scrml_fetch_load_4() {\n  const _scrml_resp = await _scrml_fetch_with_csrf_retry("${R}", "POST", "{}");\n  return _scrml_resp;\n}\n_scrml_fetch_load_4();\n`;
+    const srv = (extra) => ({ label: "s", key: "serverJs", code: `export const r = { path: "${R}" };\n${extra}` });
+    const cli = (extra, key = "clientJs") => ({ label: "c", key, code: stub + extra });
+    const S1 = [{ text: "function load() { return 1 }\n<b onclick={ @xs = load() }/>", closure: true }];
+    const NAMES = ["// load() in process", "/* load */", "const s = \"load\";", "const t = `load ${1}`;", "const o = { load: 1 };", "o.load(); o?.load;", "class K { load() {} }", "load: for (;;) break load;"];
+    const CODE = ["async function load() {}", "const b = await load();", "const o = { load };", "o[load];", "import { load } from \"./m.js\";","const { load: x } = o; x(load);"];
+    expect(NAMES.map((x) => [x, [...sf([cli(""), srv(x)], S1)]])).toEqual(NAMES.map((x) => [x, ["load"]]));
+    expect(NAMES.map((x) => [x, [...sf([cli(x), srv("")], S1)]])).toEqual(NAMES.map((x) => [x, ["load"]]));
+    expect(CODE.map((x) => [x, [...sf([cli(""), srv(x)], S1)]])).toEqual(CODE.map((x) => [x, []]));
+    expect(CODE.map((x) => [x, [...sf([cli(x), srv("")], S1)]])).toEqual(CODE.map((x) => [x, []]));
+    // f1 (a server body calls `load()` in process): impl#1's peer `async function load(` and the call are identifiers —
+    // still refused (compiled: §38x (37) "f1: a server body calls load()", whose count balances, so only (j5) refuses it)
+    // JS acorn cannot parse admits nothing (fail closed), on either side
+    expect([[...sf([cli(""), srv("const = ;")], S1)], [...sf([cli("const = ;"), srv("")], S1)]]).toEqual([[], []]);
+    // LOW-2: the r7 review's p3 / p6 — a real comment opener after a `//` inside a string (`"http://x" /*`) or a URL
+    // (`https://… <!--`). r7 masked from the `//` to the line's end, missed the opener, and read the comment's `return
+    // load()` as a third call, balancing the cell initialiser's doubled stub reference (granted). r8 reads the string /
+    // the URL, the comment as a comment, and the body is not read: 2 calls against 4 references — (j4) refuses, exactly
+    // as the same program without the comment does (§38x (37), "a cell initialiser's doubled stub reference")
+    const D = (b) => `<program db="sqlite:./app.db">\n${T}<xs>: Task[] = []\n<ys>: Task[] = load()\n${fn("load")}\n${b}\n<button onclick={ const o = { a: 1 }; o.a = 2; @xs = load() !{ .Transport(_) :> return }; }>go</button>\n<p>\${@xs.length} \${@ys.length}</p>\n</program>\n`;
+    refused("p3: a block comment after a string holding //", D(`\${ const u = "http://x" /*\n then return load() again\n*/ }`), SHARED);
+    refused("p6: an HTML comment after a URL", D(`<p>see https://example.com</p> <!--\n then return load() again\n-->`), SHARED);
+    // LOW-3: every output key is read — a library / worker / tool / test artifact is client-side, its client body of
+    // `load` (`_scrml_load_7`) or identifier `load` refuses (as the server's it would be unread by (j2))
+    for (const key of ["libraryJs", "workerBundles", "toolJs", "testJs", "machineTestJs"]) {
+      expect([key, [...sf([cli(""), srv(""), { label: "x", key, code: "function _scrml_load_7() {}" }], S1)]]).toEqual([key, []]);
+      expect([key, [...sf([cli(""), srv(""), { label: "x", key, code: "load();" }], S1)]]).toEqual([key, []]);
+    }
+    // compiled: a worker (§4.12.4) whose body calls `load()` — impl#1 emits the identifier `load` into the worker bundle
+    // (j2: refused). Its third source call balances the cell initialiser's doubled reference, so a reading that skipped
+    // the worker bundle would grant
+    refused("a worker calls load()", D(`<program name="w">\n    \${ when message(data) { let r = load() } }\n</>`), SHARED);
+    // the collection (compiledReading → outputJsArtifacts): every JS key read, a worker Map by name; an unclassified key,
+    // or a JS key holding no string / Map of strings, is UNREAD (fail closed)
+    const oja = FIX_S66.outputJsArtifacts;
+    const outs = new Map([["/d/a.scrml", { sourceFile: "/d/a.scrml", html: "<p/>", css: "", clientJsMap: "{}", serverJsMap: "{}", serverJs: "s", clientJs: "c", libraryJs: "l", toolJs: "t", testJs: null, machineTestJs: "m", workerBundles: new Map([["w", "wj"]]) }]]);
+    expect(oja(outs, "/d")).toEqual({ js: [
+      { label: "a.scrml (serverJs)", code: "s", key: "serverJs" }, { label: "a.scrml (clientJs)", code: "c", key: "clientJs" },
+      { label: "a.scrml (libraryJs)", code: "l", key: "libraryJs" }, { label: "a.scrml (toolJs)", code: "t", key: "toolJs" },
+      { label: "a.scrml (machineTestJs)", code: "m", key: "machineTestJs" }, { label: "a.scrml (workerBundles) w", code: "wj", key: "workerBundles" },
+    ], unread: [] });
+    expect(oja(new Map([["/d/a.scrml", { clientJs: "c", channelJs: "x" }]]), "/d").unread).toEqual(["a.scrml (channelJs)"]);
+    expect(oja(new Map([["/d/a.scrml", { clientJs: 1, workerBundles: new Map([["w", 2]]) }]]), "/d").unread).toEqual(["a.scrml (clientJs)", "a.scrml (workerBundles)"]);
+    // the classification is CLOSED over impl#1's `CgFileOutput` (codegen/index.ts): a key added there fails this test
+    const cg = readFileSync(join(import.meta.dir, "../../src/codegen/index.ts"), "utf8");
+    const body = cg.match(/export interface CgFileOutput \{\n([^]*?)\n\}\n/)[1].replace(/\/\*[^]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
+    const cgKeys = [...body.matchAll(/^\s*([A-Za-z_$][\w$]*)\??\s*:/gm)].map((m) => m[1]).sort();
+    expect(cgKeys).toEqual(Object.keys(FIX_S66.OUTPUT_KEY_CLASSES).sort());
   });
 });

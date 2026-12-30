@@ -2954,24 +2954,55 @@ function compiledReading(filePath, source, auxSources) {
     }
     const codes = [...(r.errors ?? []), ...(r.warnings ?? [])].map((d) => d?.code).filter((c) => typeof c === "string" && !SHAPE_LINT_CODES.has(c)).sort();
     // s490-fix-s66-grants-r5: every JS artifact of the compile (the program that runs — hostRebindSiteJs reads it),
-    // labelled by the source it came from relative to the scratch project
-    const js = [];
-    // s492-fix-s66-grants-r7 LOW-3: `key` is the output key the artifact came from (`serverJs`, `clientJs`, …) — the
-    // structured field a reader classifies by; `label` is for messages only (a file path may spell `(serverJs`)
-    const collect = (label, v, key) => {
-      if (typeof v === "string") js.push({ label, code: v, key });
-      else if (v instanceof Map) for (const [k, x] of v) collect(`${label} ${k}`, x, key);
-    };
-    for (const [fp, out] of r.outputs ?? []) {
-      const rel = relative(dir, String(fp));
-      for (const [k, v] of Object.entries(out ?? {})) if (/Js$|Bundles$/.test(k)) collect(`${rel} (${k})`, v, k);
-    }
-    return { codes, errs: errorSeverityCodes(r), js };
+    // labelled by the source it came from relative to the scratch project (outputJsArtifacts)
+    const { js, unread } = outputJsArtifacts(r.outputs, dir);
+    return { codes, errs: errorSeverityCodes(r), js, unread };
   } catch {
     return null;
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+/**
+ * s492-fix-s66-grants-r8 NIT: the output keys of impl#1's per-file output record (`CgFileOutput`, codegen/index.ts, plus
+ * nothing api.js adds), CLOSED: each is a JS artifact (`"js"` — a string, or a Map of strings for `workerBundles`) or
+ * text that holds no program code the browser or the server runs from this record (`"text"`: the source path, the page
+ * HTML — impl#1 wires every handler from `clientJs` — the CSS, the source maps). A key not listed here, or a JS key whose
+ * value is neither a string, absent, nor a Map of strings, is UNREAD: compiledReading reports it in `unread` and every
+ * reader of the JS refuses (fail closed). A unit test (§38x (38)) fails when `CgFileOutput` gains a key this list lacks.
+ */
+export const OUTPUT_KEY_CLASSES = Object.freeze({
+  serverJs: "js", clientJs: "js", libraryJs: "js", toolJs: "js", testJs: "js", machineTestJs: "js", workerBundles: "js",
+  sourceFile: "text", html: "text", css: "text", clientJsMap: "text", serverJsMap: "text",
+});
+
+/**
+ * Every JS artifact of a compile's `outputs` (Map: source path → output record): `{ js: [{ label, code, key }], unread }`.
+ * `key` is the output key the artifact came from (`serverJs`, `clientJs`, `workerBundles`, …) — the structured field a
+ * reader classifies by (r7 LOW-3); `label` (the source path relative to `dir`, the key, a worker's name) is for messages
+ * only — a file path may spell `(serverJs`. `unread`: `"<path> (<key>)"` for each key OUTPUT_KEY_CLASSES does not
+ * classify, or a JS key holding a value of no known shape (r8 NIT — fail closed).
+ */
+export function outputJsArtifacts(outputs, dir = "") {
+  const js = [];
+  const unread = [];
+  for (const [fp, out] of outputs ?? []) {
+    const rel = dir ? relative(dir, String(fp)) : String(fp);
+    for (const [k, v] of Object.entries(out ?? {})) {
+      const cls = Object.hasOwn(OUTPUT_KEY_CLASSES, k) ? OUTPUT_KEY_CLASSES[k] : null;
+      if (cls === "text") continue;
+      if (cls === null) { unread.push(`${rel} (${k})`); continue; }
+      if (v === null || v === undefined) continue;
+      if (typeof v === "string") { js.push({ label: `${rel} (${k})`, code: v, key: k }); continue; }
+      if (v instanceof Map && [...v.values()].every((x) => typeof x === "string")) {
+        for (const [name, x] of v) js.push({ label: `${rel} (${k}) ${name}`, code: x, key: k });
+        continue;
+      }
+      unread.push(`${rel} (${k})`);
+    }
+  }
+  return { js, unread };
 }
 
 /** The codes alone (compiledReading), or null. */
@@ -6671,13 +6702,8 @@ const CODE_FROM_TEXT_CALLEES = new Set(["eval", "Function"]);
 const TIMER_CALLEES = new Set(["setTimeout", "setInterval", "setImmediate"]);
 const JS_SKIP_KEYS = new Set(["type", "start", "end", "loc", "range"]);
 export function hostRebindSiteJs(code) {
-  let ast = null;
-  const base = { ecmaVersion: "latest", allowReturnOutsideFunction: true, allowHashBang: true, allowAwaitOutsideFunction: true, allowImportExportEverywhere: true };
-  try { ast = acornParse(code, { ...base, sourceType: "script" }); } catch {
-    try { ast = acornParse(code, { ...base, sourceType: "module" }); } catch (e) {
-      return { at: typeof e?.pos === "number" ? e.pos : 0, why: "JS the tool cannot parse (its writes are unread)" };
-    }
-  }
+  const { ast, error: e } = parseEmittedJs(code);
+  if (!ast) return { at: typeof e?.pos === "number" ? e.pos : 0, why: "JS the tool cannot parse (its writes are unread)" };
   // ---- pass 1: scopes and their declared names (hoisting: a name is in scope anywhere in its scope) ----
   const scopeOf = new Map(); // scope-creating node → { parent, fn, names }
   const mk = (parent, fn) => ({ parent, fn, names: new Set() });
@@ -6886,64 +6912,66 @@ const QUERY_TERMINALS = new Set(["all", "get", "run", "first", "prepare"]);
  * F1 rule — any call is one — is lifted for it, and only for it), and its result is a FRESH value.
  * ⚠ INTERIM (g-fix-s66-server-call-fresh-interim-s492): PERMANENT is value flow over the compiled JS.
  *
- * Placement is read from what impl#1 EMITS, never from a `server` keyword, a name or a guess at §12 inference. A name `N`
- * is admitted only when ALL hold (anything else — F1 as before, fail closed):
- *   (j1) a client-side artifact defines exactly one fetch stub `async function _scrml_fetch_N_k(…)` whose body fetches a
- *        route `"/_scrml/…"` (`_scrml_fetch_with_csrf_retry("…"`) that a SERVER artifact serves (`path: "…"`);
- *   (j2) no client-side artifact (every artifact but the server's) holds a client body or a split of `N`
- *        (`_scrml_N_k`, `_scrml_cps_N_k`, a second stub), nor the token `N` itself (any spelling: an unmangled local,
- *        a property, a string — fail closed);
- *   (j3) in the source text of every file (`sources`: `{ text, closure }`) every occurrence of the token `N` is either
- *        its ONE declaration `function N(` in a file of the import closure, or a plain call `N(` in one (not `.N(`,
- *        `@N`, `N?.(`, `new N(`, `fn N(`; an import, a parameter, a binding, a field — refused); and (r7 LOW-2) no
- *        occurrence stands in a comment (`//` to the line's end, `/* … *\/`, `<!-- … -->` — read with no regard for
- *        strings, so a `//` in a string or a URL marks MORE text as comment: an over-read only refuses more);
- *   (j4) the client-side artifacts reference the stub exactly once per source call, plus its definition (a call impl#1
- *        emits twice — a cell initialiser `<ys> = N()` is one — or not at all, refuses);
- *   (j5) r7 LOW-2: no SERVER artifact holds the token `N` (any spelling — a server body that calls `N` runs it in
- *        process, no wire between: a call of program code, F1; the route and handler impl#1 emits for `N` are
- *        `__ri_route_…` / `_scrml_…` tokens, never `N`).
- * WHAT CARRIES SOUNDNESS (r7, the r6 review's LOW-2 — f1 / f2 balanced (j4)'s count: a doubled stub reference cancelled
- * an uncounted "call" — a server body's in-process `N()`, now (j5); a commented `N()`, now (j3)): (j2) + (j5) say the
- * compiled program holds N's code only behind the route — no client artifact names `N` or holds a body of it, no
- * server artifact names it — so EVERY invocation of `N` the program can make is a fetch through the stub. That is
- * what the exemption needs: the in-place scan skips only text `N(`, and a text `N(` that is no call (prose, a string —
- * `"x, N()"`) skips nothing that could write; `freshCalls` names only `call` nodes of impl#1's tree. (j3)'s count and
- * (j4) are a cross-check on top (each source call compiled to the stub once), not the proof: a call-shaped string
- * can still over-count (j3) and a doubled emission over-count (j4), and the two can still cancel — harmlessly, by
- * the argument above.
- * Linear: one token pass over each text and each artifact. `js`: `[{ label, code, key }]` (compiledReading — `key` is
- * the output key, `serverJs` the server's; the label is never read). Returns a Set of names.
+ * Placement is read from what impl#1 EMITS, never from a `server` keyword, a name or a guess at §12 inference. Every
+ * artifact is read AS JS (r8, the r7 review's LOW-1 and its class): acorn parses it (jsCodeReading) and a name counts
+ * only where it is an IDENTIFIER IN A CODE POSITION — a binding or a reference — never in a comment, a string, a
+ * template chunk, a non-computed property key / member name / method name, or a label. impl#1's runtime and its own
+ * comments spell everyday words (`get`, `fetch`, `count`, `submit`, `query`, `run` …) as property names and prose; a
+ * token scan read each as the program's `N` and refused it. An artifact acorn cannot parse admits no name (fail closed).
+ * A name `N` is admitted only when ALL hold (anything else — F1 as before, fail closed):
+ *   (j1) a client-side artifact defines exactly one fetch stub — an `async` function named `_scrml_fetch_N_k` — whose
+ *        own body (not a nested function's) calls `_scrml_fetch_with_csrf_retry` first with a string-literal route
+ *        `"/_scrml/…"` that a SERVER artifact serves (a non-computed property `path` whose value is that string);
+ *   (j2) no client-side artifact (every artifact but the server's) holds a client body or a split of `N` (an identifier
+ *        `_scrml_N_k` / `_scrml_cps_N_k`, a second stub), nor the identifier `N` itself, declared or referenced;
+ *   (j3) in the source text of every file (`sources`: `{ text, closure }`), read with its comments and its string and
+ *        template literals skipped (sourceNonCodeMask — a template's `${…}` is code and is read), every occurrence of
+ *        the token `N` is either its ONE declaration `function N(` in a file of the import closure, or a plain call `N(`
+ *        in one (not `.N(`, `@N`, `N?.(`, `new N(`, `fn N(`; an import, a parameter, a binding, a field — refused);
+ *   (j4) the client-side artifacts reference the stub (as an identifier) exactly once per source call, plus its
+ *        definition (a call impl#1 emits twice — a cell initialiser `<ys> = N()` is one — or not at all, refuses);
+ *   (j5) no SERVER artifact holds the identifier `N`, declared or referenced (r7 LOW-2: a server body that calls `N`
+ *        runs it in process — impl#1 emits an in-process peer `async function N(`, no wire between: a call of program
+ *        code, F1; the route and handler impl#1 emits for `N` are `__ri_route_…` / `_scrml_…` identifiers, never `N`).
+ * WHAT CARRIES SOUNDNESS: (j2) + (j5). Code of the compiled program reaches a function only through a binding — an
+ * identifier that declares or references it — or holds a body of it (`_scrml_N_k`, a split); a string or a property
+ * NAME binds nothing (`obj.load` / `obj["load"]` reach a property, and no artifact holds `N`'s code under any binding
+ * but the route's handler). So no client artifact names `N` or holds a body of it and no server artifact names it:
+ * EVERY invocation of `N` the program can make is a fetch through the stub. That is what the exemption needs: the
+ * in-place scan skips only text `N(`, and a text `N(` that is no call (prose, a string — `"x, N()"`) skips nothing that
+ * could write; `freshCalls` names only `call` nodes of impl#1's tree. (j3)'s count and (j4) are a cross-check on top
+ * (each source call compiled to the stub once), not the proof: a mention (j3) reads as a call that is none — markup
+ * prose `<p>(N()</p>`, a regex literal, a line a misread quote hides (sourceNonCodeMask) — and a doubled emission (j4)
+ * can still cancel, harmlessly, by the argument above.
+ * Linear: one parse and one walk of each artifact, one pass over each text. `js`: `[{ label, code, key }]`
+ * (compiledReading / outputJsArtifacts — `key` is the output key, `serverJs` the server's; any other key is client-side
+ * and the label is never read). Returns a Set of names.
  */
 const SERVER_CALL_AFTER_WORD = new Set(["return", "await", "else", "do", "case", "typeof", "void", "in", "of", "yield", "throw"]);
 export function serverFreshCallees(js, sources) {
   const out = new Set();
   const isServer = (a) => a.key === "serverJs";
-  const clientArts = (js ?? []).filter((a) => !isServer(a) && typeof a.code === "string");
-  const serverArts = (js ?? []).filter((a) => isServer(a) && typeof a.code === "string");
+  const arts = (js ?? []).filter((a) => typeof a.code === "string");
   const served = new Set();
-  const serverWords = new Set(); // (j5) every token of a server artifact
-  for (const a of serverArts) {
-    for (const m of a.code.matchAll(/\bpath:\s*"([^"\\]+)"/g)) served.add(m[1]);
-    for (const m of a.code.matchAll(/(?<![\w$])[A-Za-z_$][\w$]*/g)) serverWords.add(m[0]);
-  }
-  // the client side: stub definitions (name → [{ stub, route }]), every token, every stub reference
+  const serverIds = new Set(); // (j5) every code identifier of a server artifact
   const stubDefs = new Map(); // N → [{ stub, route }]
-  const blocked = new Set(); // names a client body / split / bare token shows
-  const tokens = new Map(); // a `_scrml_fetch_N_k` token → its count
-  for (const a of clientArts) {
-    for (const m of a.code.matchAll(/(?<![\w$])async\s+function\s+(_scrml_fetch_([A-Za-z_$][\w$]*?)_(\d+))\s*\(/g)) {
-      // the route the stub fetches: the first `_scrml_fetch_with_csrf_retry("…"` before the next `function` keyword
-      const rest = a.code.slice(m.index + m[0].length, m.index + m[0].length + 4096);
-      const r = rest.match(/^(?:(?!\bfunction\b)[^])*?_scrml_fetch_with_csrf_retry\(\s*"([^"\\]+)"/);
-      if (!stubDefs.has(m[2])) stubDefs.set(m[2], []);
-      stubDefs.get(m[2]).push({ stub: m[1], route: r ? r[1] : null });
+  const blocked = new Set(); // (j2) names a client identifier, body or split shows
+  const tokens = new Map(); // (j4) a `_scrml_fetch_N_k` identifier → its count
+  for (const a of arts) {
+    const rd = jsCodeReading(a.code);
+    if (!rd) return out; // JS acorn cannot parse: nothing in the program is read — no name is admitted
+    if (isServer(a)) {
+      for (const p of rd.paths) served.add(p);
+      for (const n of rd.ids.keys()) serverIds.add(n);
+      continue;
     }
-    for (const m of a.code.matchAll(/(?<![\w$])[A-Za-z_$][\w$]*/g)) {
-      const t = m[0];
+    for (const { stub, n, route } of rd.stubs) {
+      if (!stubDefs.has(n)) stubDefs.set(n, []);
+      stubDefs.get(n).push({ stub, route });
+    }
+    for (const [t, k] of rd.ids) {
       if (!t.startsWith("_scrml_")) { blocked.add(t); continue; }
-      const f = t.match(/^_scrml_fetch_([A-Za-z_$][\w$]*?)_(\d+)$/);
-      if (f) { tokens.set(t, (tokens.get(t) ?? 0) + 1); continue; }
+      if (/^_scrml_fetch_[A-Za-z_$][\w$]*?_\d+$/.test(t)) { tokens.set(t, (tokens.get(t) ?? 0) + k); continue; }
       const c = t.match(/^_scrml_(?:cps_)?([A-Za-z_$][\w$]*?)_(\d+)$/);
       if (c) blocked.add(c[1]);
     }
@@ -6951,16 +6979,18 @@ export function serverFreshCallees(js, sources) {
   // the source side: per candidate name, declarations / calls / anything else
   const cand = new Map(); // N → { decls, calls, other }
   for (const [n, defs] of stubDefs) {
-    if (defs.length === 1 && defs[0].route && served.has(defs[0].route) && !blocked.has(n) && !serverWords.has(n)) cand.set(n, { decls: 0, calls: 0, other: 0 });
+    if (defs.length === 1 && defs[0].route && served.has(defs[0].route) && !blocked.has(n) && !serverIds.has(n)) cand.set(n, { decls: 0, calls: 0, other: 0 });
   }
   if (cand.size === 0) return out;
   for (const { text, closure } of sources ?? []) {
     const s = String(text ?? "");
-    const inComment = commentMask(s);
+    const nonCode = sourceNonCodeMask(s);
     for (const m of s.matchAll(/(?<![\w$])[A-Za-z_$][\w$]*/g)) {
       const c = cand.get(m[0]);
       if (!c) continue;
-      if (inComment[m.index]) { c.other++; continue; } // (j3) a mention in a comment is no call
+      // (j3) r8 LOW-2: a mention in a comment or a string / template literal is no code — not read (a commented or quoted
+      // `N()` is neither a call to count nor a use to refuse; soundness is (j2) + (j5), above)
+      if (nonCode[m.index]) continue;
       let p = m.index - 1;
       while (p >= 0 && /\s/.test(s[p])) p--;
       let q = m.index + m[0].length;
@@ -6974,8 +7004,8 @@ export function serverFreshCallees(js, sources) {
       if (!closure || !callParen) { c.other++; continue; }
       if (prevWord === "function") { if (beforeWord !== "." && beforeWord !== "*") c.decls++; else c.other++; continue; }
       // a call: the token stands where an expression starts — after a punctuator that is no member access, sigil or
-      // generator star, or after a word that takes an operand; anything else (prose in a comment, `fn N(`, `new N(`)
-      // is no call this rule reads
+      // generator star, or after a word that takes an operand; anything else (prose, `fn N(`, `new N(`) is no call this
+      // rule reads
       if (prevWord !== "" ? !SERVER_CALL_AFTER_WORD.has(prevWord) : (p >= 0 && /[.@#*'"`\\]/.test(s[p]))) { c.other++; continue; }
       c.calls++;
     }
@@ -6987,22 +7017,132 @@ export function serverFreshCallees(js, sources) {
   return out;
 }
 
+/** acorn's options for impl#1's emitted JS (hostRebindSiteJs, jsCodeReading): a script, else a module. */
+const JS_PARSE_BASE = { ecmaVersion: "latest", allowReturnOutsideFunction: true, allowHashBang: true, allowAwaitOutsideFunction: true, allowImportExportEverywhere: true };
+/** `code` parsed by acorn as a script, else as a module: `{ ast }` or `{ error }` (acorn's error, for its offset). */
+function parseEmittedJs(code) {
+  try { return { ast: acornParse(code, { ...JS_PARSE_BASE, sourceType: "script" }) }; } catch {
+    try { return { ast: acornParse(code, { ...JS_PARSE_BASE, sourceType: "module" }) }; } catch (error) { return { error }; }
+  }
+}
+
 /**
- * r7 (serverFreshCallees (j3)): a mask of the offsets a comment may cover — `//` to the end of its line, `/* … *\/`, and
- * `<!-- … -->` (an unclosed one to the end of the text). Strings are NOT skipped: a `//` or `/*` inside a string (or a
- * URL) marks text that is no comment, which only makes the caller refuse more; no comment escapes it. Linear.
+ * The edges of an ESTree node on which an Identifier is a NAME, not code (r8): a non-computed member name, property key
+ * (object, pattern, class member — a shorthand `{ N }` property's VALUE is still read), a label, `new.target` /
+ * `import.meta`. Every other Identifier is a binding or a reference (an import / export specifier's names included —
+ * fail closed).
  */
-function commentMask(s) {
+const jsNameEdge = (parent, key) => {
+  switch (parent.type) {
+    case "MemberExpression": return key === "property" && !parent.computed;
+    case "Property": case "MethodDefinition": case "PropertyDefinition": return key === "key" && !parent.computed;
+    case "LabeledStatement": case "BreakStatement": case "ContinueStatement": return key === "label";
+    case "MetaProperty": return true;
+    default: return false;
+  }
+};
+
+/**
+ * s492-fix-s66-grants-r8 (serverFreshCallees): one emitted JS artifact read AS JS — null when acorn cannot parse it, else
+ * `{ ids, stubs, paths }`: `ids` every identifier in a code position (jsNameEdge) → its count; `stubs` each `async`
+ * function named `_scrml_fetch_N_k` → `{ stub, n, route }`, `route` the string-literal first argument of the first
+ * `_scrml_fetch_with_csrf_retry(…)` call (in source order) of its own body — nested functions are not its body — or
+ * null; `paths` the string value of every non-computed `path:` property. Linear (one iterative walk).
+ */
+function jsCodeReading(code) {
+  const { ast } = parseEmittedJs(code);
+  if (!ast) return null;
+  const ids = new Map();
+  const stubs = [];
+  const paths = [];
+  const isFn = (n) => n.type === "FunctionDeclaration" || n.type === "FunctionExpression" || n.type === "ArrowFunctionExpression";
+  // [node, owning function (the nearest enclosing one), parent, edge key]
+  const stack = [[ast, null, null, null]];
+  const firstFetch = new Map(); // a stub's function node → the first `_scrml_fetch_with_csrf_retry` call in its own body
+  while (stack.length) {
+    const [n, fn, parent, key] = stack.pop();
+    if (n.type === "Identifier" && !(parent && jsNameEdge(parent, key))) ids.set(n.name, (ids.get(n.name) ?? 0) + 1);
+    if (n.type === "Property" && !n.computed && !n.method && ((n.key.type === "Identifier" && n.key.name === "path") || (n.key.type === "Literal" && n.key.value === "path")) && n.value.type === "Literal" && typeof n.value.value === "string") paths.push(n.value.value);
+    if (n.type === "CallExpression" && fn && firstFetch.has(fn) && n.callee.type === "Identifier" && n.callee.name === "_scrml_fetch_with_csrf_retry") {
+      const prev = firstFetch.get(fn);
+      if (prev === null || n.start < prev.start) firstFetch.set(fn, n);
+    }
+    let own = fn;
+    if (isFn(n)) {
+      own = n;
+      const m = n.async && n.id ? n.id.name.match(/^_scrml_fetch_([A-Za-z_$][\w$]*?)_(\d+)$/) : null;
+      if (m) { stubs.push({ stub: m[0], n: m[1], node: n }); firstFetch.set(n, null); }
+    }
+    for (const k of Object.keys(n)) {
+      if (JS_SKIP_KEYS.has(k)) continue;
+      const v = n[k];
+      if (Array.isArray(v)) { for (const x of v) if (x && typeof x.type === "string") stack.push([x, own, n, k]); } else if (v && typeof v.type === "string") stack.push([v, own, n, k]);
+    }
+  }
+  const routeOf = (node) => {
+    const call = firstFetch.get(node);
+    const a0 = call?.arguments?.[0];
+    return a0 && a0.type === "Literal" && typeof a0.value === "string" ? a0.value : null;
+  };
+  return { ids, stubs: stubs.map((s) => ({ stub: s.stub, n: s.n, route: routeOf(s.node) })), paths };
+}
+
+/**
+ * r8 (serverFreshCallees (j3), the r7 review's LOW-2): a mask of the offsets of a source text that are NOT code — a
+ * comment (`//` to the end of its line, `/* … *\/`, `<!-- … -->`; an unclosed one to the end of the text), or a string
+ * or template literal (quotes included); a template's `${ … }` IS code (nested templates and strings inside it read the
+ * same way, braces counted). One forward pass with a stack — linear — so an opener inside a string (`"http://x" /*`) is
+ * string, and a comment opener after it is a comment. Exactly:
+ *   - `"…"` and `'…'` end at their unescaped quote or at the end of the line (a string cannot cross a line); a `'`
+ *     opens a string only where no identifier character stands right before it (prose `don't`, `it's` opens none);
+ *   - a backtick opens a template that may cross lines; an unclosed one runs to the end of the text;
+ *   - `//` opens a comment except right after a `:` (a URL `https://…` in markup prose is no comment);
+ *   - a regex literal is not recognized (its text is read as code).
+ * A source text mixes markup prose and code; this pass does not know which is which, so it reads prose's quotes as
+ * literals too. Its misreads: a quote in prose (`<p>"</p>`, `<p>'x</p>`) marks the rest of ITS LINE as string; an
+ * unclosed backtick in prose marks the rest of the text; a regex's `"` / `'` / backtick / `//` / `/*` is read as an
+ * opener. A misread hides text from (j3) (a hidden declaration or call makes (j4)'s count refuse, unless a doubled
+ * emission balances it) or reads literal text as code (a call-shaped mention counts, or refuses) — the cross-check, never
+ * the proof (serverFreshCallees: soundness is (j2) + (j5)).
+ */
+function sourceNonCodeMask(s) {
   const mask = new Uint8Array(s.length + 1);
+  const frames = []; // open `${` interpolations: the brace depth inside each
+  let inTpl = false;
   let i = 0;
+  const lineEnd = (j) => { const e = s.indexOf("\n", j); return e === -1 ? s.length : e; };
   while (i < s.length) {
+    const ch = s[i];
+    if (inTpl) {
+      if (ch === "\\") { mask.fill(1, i, Math.min(i + 2, s.length)); i += 2; continue; }
+      if (ch === "`") { mask[i] = 1; inTpl = false; i++; continue; }
+      if (ch === "$" && s[i + 1] === "{") { frames.push(0); inTpl = false; i += 2; continue; }
+      mask[i] = 1; i++; continue;
+    }
+    // code
+    if (ch === "`") { mask[i] = 1; inTpl = true; i++; continue; }
+    if (ch === '"' || (ch === "'" && !(i > 0 && /[\w$]/.test(s[i - 1])))) {
+      const e = lineEnd(i);
+      let j = i + 1;
+      while (j < e && s[j] !== ch) j += s[j] === "\\" ? 2 : 1;
+      const end = Math.min(j < e ? j + 1 : e, s.length);
+      mask.fill(1, i, end);
+      i = end;
+      continue;
+    }
     let end = -1;
-    if (s[i] === "/" && s[i + 1] === "/") { end = s.indexOf("\n", i); if (end === -1) end = s.length; }
-    else if (s[i] === "/" && s[i + 1] === "*") { end = s.indexOf("*/", i + 2); end = end === -1 ? s.length : end + 2; }
-    else if (s.startsWith("<!--", i)) { end = s.indexOf("-->", i + 4); end = end === -1 ? s.length : end + 3; }
-    if (end === -1) { i++; continue; }
-    mask.fill(1, i, end);
-    i = end;
+    if (ch === "/" && s[i + 1] === "/" && s[i - 1] !== ":") end = lineEnd(i);
+    else if (ch === "/" && s[i + 1] === "*") { end = s.indexOf("*/", i + 2); end = end === -1 ? s.length : end + 2; }
+    else if (ch === "<" && s.startsWith("<!--", i)) { end = s.indexOf("-->", i + 4); end = end === -1 ? s.length : end + 3; }
+    if (end !== -1) { mask.fill(1, i, end); i = end; continue; }
+    if (frames.length) {
+      if (ch === "{") frames[frames.length - 1]++;
+      else if (ch === "}") {
+        if (frames[frames.length - 1] === 0) { frames.pop(); inTpl = true; i++; continue; }
+        frames[frames.length - 1]--;
+      }
+    }
+    i++;
   }
   return mask;
 }
@@ -9230,7 +9370,7 @@ function fixS66Unguarded(source, opts = {}) {
       // r7 NIT: the calls of every `.scrml` project file (`auxSources`) are counted. Safe: a project file the compile does
       // not reach compiles to no stub reference here, so its calls only make (j4)'s count refuse; one it reaches is in
       // `rd0.js` (its client artifact's references count, its server artifact is read by (j5))
-      serverFreshMemo = !rd0 || rd0.errs.length > 0 ? new Set() : serverFreshCallees(rd0.js, [
+      serverFreshMemo = !rd0 || rd0.errs.length > 0 || rd0.unread.length > 0 ? new Set() : serverFreshCallees(rd0.js, [
         { text: src, closure: true },
         // a host (`.js` / `.ts`) module of the closure: any mention of the name there is one this rule does not read
         ...project.map(([p, s]) => ({ text: s, closure: /\.scrml$/i.test(p) })),
@@ -9311,6 +9451,8 @@ function fixS66Unguarded(source, opts = {}) {
     const rd = compiledReadingOf(src);
     if (rd === null) return (tapeProgramMemo = "impl#1's compile of the file threw — the legacy program's meaning is unread");
     if (rd.errs.length > 0) return (tapeProgramMemo = `impl#1's compile of the file reports ${rd.errs.length === 1 ? "an error" : "errors"} (${rd.errs.join(", ")}) — the legacy program's meaning is unread`);
+    // r8 NIT: an output the tool does not classify (OUTPUT_KEY_CLASSES) may hold program code it would not read — refused
+    if (rd.unread.length > 0) return (tapeProgramMemo = `impl#1's compile emits an output the tool does not read (${rd.unread.join(", ")}) — the program it compiles is unread`);
     // the import closure's non-`.scrml` files (a `.js` / `.ts` host module) are not compiled: their own text is read with
     // the same rule (one acorn cannot parse — TypeScript, say — refuses); one absent from `auxSources` is unresolved
     // (`usesUnknown`, above)
