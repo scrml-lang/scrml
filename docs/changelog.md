@@ -2,6 +2,13 @@
 
 A rolling log of what just landed and what's actively underway in the compiler. For the full spec and pipeline docs see `compiler/SPEC.md` and `compiler/PIPELINE.md`.
 
+## S490 — 2026-12-20 → 12-29 (bryan · theRog): bootstrap analyzer rulings, scrml:reply in SPEC, 21 PRs
+
+- **Bootstrap:** #2450 `asIs` as a written local type — accepted only in six uses (untyped local/return, condition, `==`/`!=`, presence test, markup/attribute/SQL parameter), every other use refused by name · #2446 a call through a function-typed parameter resolves to the functions passed at its visible call sites (§6.7.4 rule 4) · #2422 `Promise` reserved, `arguments` refused, `log()` built · #2413 / #2401 / #2406 / #2399 `new` and object-reflection follow-ups · #2418 conformance cases carry their parameter types (§7.5).
+- **SPEC:** #2416 / #2419 / #2444 `scrml:reply` (addHeaders, same-origin redirects, reply replay), sliding sessions, session expiry, logic-string escapes · #2453 nine rulings — annotated `handle()` parameters accepted, recursive self-pass, 29 §66.15 component siblings, U+2028/2029 end a line, `slice` shrink shapes, an unequal-payload self-write commits, a type-only import does not bring an engine · #2398 / #2402 S489 rulings, `~` struck.
+- **Tooling:** #2411 `scrml fix --s66` arm binders (split arrows, product arms). **Visible:** `engines.bun` is now `>=1.4.3` (#2453).
+- **In flight:** #2447 (`fix --s66` sequence grants, r5 owes review) · #2423 (parse refusal hygiene, r6 owed). See `hand-off.md`.
+
 ## S491 — 2026-12-24 → 12-25 (peter · P-Tech1): impl#1 adopter issues and silent bugs — 11 PRs, two issues closed
 
 - **Issues closed:** #2424 (#2333, `scrml dev`) · #2426 (#2335, string escapes in logic).

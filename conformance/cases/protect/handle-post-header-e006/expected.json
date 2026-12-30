@@ -4,13 +4,15 @@
   "language-version": "1.0",
   "spec": "§14.8.9",
   "source-test": "compiler/tests/integration/protect-handle-response-egress.test.js",
-  "rationale": "MEASURED at base 2dd6d35d9 (S456, g-handle-globalthis-response-ships-protected-columns): compiled at exit 0 and the emitted server answered HTTP 200 with the passwordHash in the body. §14.8.9 closed-world precondition: an author-constructed Response (§40) that carries a protected-origin column SHALL fail closed; Sinks: every argument of an author-built Response, Response.json, Response.redirect; the S447 r8 rule that a value read from the global heap resolves to its named path whether spelled or aliased.",
+  "rationale": "MEASURED at base 2dd6d35d9 (S456, g-handle-globalthis-response-ships-protected-columns): compiled at exit 0 and the emitted server answered HTTP 200 with the passwordHash in the body. §14.8.9 closed-world precondition: an author-constructed Response (§40) that carries a protected-origin column SHALL fail closed; Sinks: every argument of an author-built Response, Response.json, Response.redirect; the S447 r8 rule that a value read from the global heap resolves to its named path whether spelled or aliased. S490: the same `r.headers.set(…)` is also E-MW-HEADERS-MUTATION (§41.23 \"Host header mutation in `handle()`\", ruling:user-voice-scrml.md-S490-reply-add-headers) — the two stack: one is confidentiality (what the header carries), the other integrity (the host `Headers` methods reach the compiler-owned headers).",
   "expect": {
     "codes": [
-      "E-PROTECT-006"
+      "E-PROTECT-006",
+      "E-MW-HEADERS-MUTATION"
     ],
     "severity": {
-      "E-PROTECT-006": "error"
+      "E-PROTECT-006": "error",
+      "E-MW-HEADERS-MUTATION": "error"
     }
   },
   "xfail": {
@@ -18,7 +20,9 @@
       "gap": "g-impl1-db-item-body-s489",
       "fails": {
         "codes": [
+          "missing:E-MW-HEADERS-MUTATION",
           "missing:E-PROTECT-006",
+          "severity:code 'E-MW-HEADERS-MUTATION' did not fire (expected severity error)",
           "severity:code 'E-PROTECT-006' did not fire (expected severity error)"
         ]
       }

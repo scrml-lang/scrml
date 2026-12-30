@@ -7,33 +7,33 @@ PURE bootstrap (`compiler/self-host-v2/` front end + printer + runtime, no impl#
 Bucket definitions: the header of `scripts/bootstrap-conformance.ts`. A TRACKING number, not a gate.
 It is a run, not a static count, so it is NOT a `docs/FACTS.md` row (FACTS excludes run-derived figures).
 
-Scope: **2132 of 2132 cases attempted** — every attempted case reached the pure bootstrap (no impl#1 stage).
+Scope: **2138 of 2138 cases attempted** — every attempted case reached the pure bootstrap (no impl#1 stage).
 
 | bucket | cases | share of attempted |
 |---|---:|---:|
-| PASS | 1045 | 49.0% |
+| PASS | 1055 | 49.3% |
 | CODES-ONLY | 0 | 0.0% |
-| FAIL | 45 | 2.1% |
+| FAIL | 42 | 2.0% |
 | LEGACY | 0 | 0.0% |
-| NOT-TWINNED | 559 | 26.2% |
-| UNSUPPORTED | 483 | 22.7% |
+| NOT-TWINNED | 559 | 26.1% |
+| UNSUPPORTED | 482 | 22.5% |
 | CRASH | 0 | 0.0% |
 | INVALID | 0 | 0.0% |
 
-**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 1090; of those, 1045 hold (95.9%). Runtime half executed on the bootstrap for 357 case(s).
+**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 1097; of those, 1055 hold (96.2%). Runtime half executed on the bootstrap for 357 case(s).
 
-- **Vacuous** passes: 20 of 1045 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **1025**.
-- FAILs whose required code appears nowhere in the bootstrap's sources (check not implemented): 16 of 45; the other 29 are implemented checks that answered wrong.
+- **Vacuous** passes: 19 of 1055 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **1036**.
+- FAILs whose required code appears nowhere in the bootstrap's sources (check not implemented): 17 of 42; the other 25 are implemented checks that answered wrong.
 
 LEGACY by marker (a case may carry several): none.
-UNSUPPORTED by reason: bootstrap-unsupported 483.
+UNSUPPORTED by reason: bootstrap-unsupported 482.
 
-UNSUPPORTED by feature (483 cases; a case counts once per distinct feature it is refused for — **sole** = the case's only refused feature, **clean** = sole and no other unexpected Error code beside the refusal; ordered by sole, then cases):
+UNSUPPORTED by feature (482 cases; a case counts once per distinct feature it is refused for — **sole** = the case's only refused feature, **clean** = sole and no other unexpected Error code beside the refusal; ordered by sole, then cases):
 
-- 38 · sole 13 · clean 10 — type:asIs
 - 75 · sole 12 · clean 2 — type:member-access-untyped
-- 52 · sole 10 · clean 10 — call:method
+- 54 · sole 10 · clean 10 — call:method
 - 11 · sole 9 · clean 9 — element:md
+- 33 · sole 8 · clean 5 — type:asIs
 - 11 · sole 8 · clean 8 — refinement:runtime-check
 - 10 · sole 7 · clean 7 — element:api
 - 11 · sole 6 · clean 6 — element:outlet
@@ -50,7 +50,7 @@ UNSUPPORTED by feature (483 cases; a case counts once per distinct feature it is
 - 4 · sole 4 · clean 2 — failable:in-expression
 - 4 · sole 4 · clean 3 — if-value:branch-shape
 - 59 · sole 3 · clean 3 — auth:program-auth
-- 19 · sole 3 · clean 0 — call:function-value
+- 23 · sole 3 · clean 0 — call:function-value
 - 6 · sole 3 · clean 3 — foreign:server-fn
 - 6 · sole 3 · clean 3 — program:nested
 - 3 · sole 3 · clean 3 — decl:opener-word
@@ -106,7 +106,7 @@ UNSUPPORTED by feature (483 cases; a case counts once per distinct feature it is
 - 1 · sole 1 · clean 1 — refinement:url-predicate
 - 1 · sole 1 · clean 1 — stdlib:uncompiled:scrml:data/validate.scrml
 - 79 · sole 0 · clean 0 — db:tables
-- 18 · sole 0 · clean 0 — other: `…`
+- 20 · sole 0 · clean 0 — other: `…`
 - 16 · sole 0 · clean 0 — element:formFor
 - 16 · sole 0 · clean 0 — stdlib:uncompiled:scrml:data/form-for.scrml
 - 14 · sole 0 · clean 0 — stdlib:uncompiled:scrml:data/schema-for.scrml
@@ -166,11 +166,11 @@ UNSUPPORTED by feature (483 cases; a case counts once per distinct feature it is
 - 1 · sole 0 · clean 0 — type:union
 - 1 · sole 0 · clean 0 — write:part-through-optional
 
-UNSUPPORTED cases that ALSO emit an unexpected Error code (a blocker the refusal does not name), by code: E-TYPE-STRUCT-CONTEXT 49 · E-PARAM-TYPE-REQUIRED 27 · E-SCOPE-001 17 · E-ERROR-002 16 · E-ROUTE-001 12 · E-SQL-004 8 · E-STRUCTURAL-ELEMENT-MISPLACED 7 · E-ERROR-009 6 · E-ERROR-010 6 · E-STATE-UNDECLARED 6 · E-COND-NOT-BOOLEAN 5 · E-TYPE-031 4 · E-OPERATOR-OPERAND-TYPE 3 · E-SCOPE-010 3 · E-TEXT-NON-PRIMITIVE 3 · E-TYPE-VARIANT 3 · E-VALUE-SERVER-CALL 3 · E-WRITE-NOT-GRANTED 3 · E-DEFER-UNHANDLED-FAILABLE 2 · E-LIN-001 2 · E-RETURN-INCOMPLETE 2 · E-TYPE-046 2 · E-TYPE-062 2 · E-TYPE-080 2 · E-TYPE-UNKNOWN 2 · E-VALUE-WRITE-UNPROVEN 2 · E-VALUE-WRITES-STATE 2 · E-ARM-TAIL-VALUE 1 · E-ASSIGN-POSITION 1 · E-ASSIGN-TARGET 1 · E-BOOTSTRAP-REDECLARE 1 · E-CHANNEL-HANDLER-SHADOW 1 · E-ERROR-013 1 · E-GRANT-LET-ON-SEQUENCE 1 · E-RI-002 1 · E-SCHEMA-001 1 · E-TAPE-JS-METHOD 1 · E-TYPE-043 1.
+UNSUPPORTED cases that ALSO emit an unexpected Error code (a blocker the refusal does not name), by code: E-TYPE-STRUCT-CONTEXT 51 · E-PARAM-TYPE-REQUIRED 31 · E-SCOPE-001 17 · E-ERROR-002 16 · E-ROUTE-001 10 · E-SQL-004 8 · E-STRUCTURAL-ELEMENT-MISPLACED 7 · E-ERROR-009 6 · E-ERROR-010 6 · E-STATE-UNDECLARED 6 · E-COND-NOT-BOOLEAN 5 · E-TYPE-031 4 · E-OPERATOR-OPERAND-TYPE 3 · E-SCOPE-010 3 · E-TEXT-NON-PRIMITIVE 3 · E-TYPE-VARIANT 3 · E-VALUE-SERVER-CALL 3 · E-WRITE-NOT-GRANTED 3 · E-DEFER-UNHANDLED-FAILABLE 2 · E-LIN-001 2 · E-RETURN-INCOMPLETE 2 · E-TYPE-046 2 · E-TYPE-062 2 · E-TYPE-080 2 · E-TYPE-UNKNOWN 2 · E-VALUE-WRITE-UNPROVEN 2 · E-VALUE-WRITES-STATE 2 · E-ARM-TAIL-VALUE 1 · E-ASSIGN-POSITION 1 · E-ASSIGN-TARGET 1 · E-BOOTSTRAP-REDECLARE 1 · E-CHANNEL-HANDLER-SHADOW 1 · E-ERROR-013 1 · E-GRANT-LET-ON-SEQUENCE 1 · E-RI-002 1 · E-SCHEMA-001 1 · E-TAPE-JS-METHOD 1 · E-TYPE-043 1.
 
 ### §66 twins (S449 dialect ruling 1 — generated at test time by the `scrml fix` §66 rules)
 
-Legacy-dialect cases graded on their generated §66 twin: **1022** — PASS 616 · FAIL 28 · UNSUPPORTED 378. Twin holds 616 (non-vacuous 601). Every twin verdict above is included in the bucket table.
+Legacy-dialect cases graded on their generated §66 twin: **1027** — PASS 621 · FAIL 24 · UNSUPPORTED 382. Twin holds 621 (non-vacuous 607). Every twin verdict above is included in the bucket table.
 - `dialect.s66` overrides: 8 replace a twin's expectations · 23 exclude a case.
 - Superseded-code mappings applied: 8 case(s) (E-ENGINE-INITIAL-INVALID-VARIANT→E-TYPE-VARIANT, E-ENGINE-RULE-INVALID-VARIANT→E-DECL-STATE-CHILD, E-ENGINE-STATE-CHILD-INVALID-VARIANT→E-DECL-STATE-CHILD, E-ENGINE-VAR-DUPLICATE→E-SCOPE-010). Rows: E-ENGINE-VAR-DUPLICATE→E-SCOPE-010 [applied] · E-ENGINE-STATE-CHILD-INVALID-VARIANT→E-DECL-STATE-CHILD [applied] · E-ENGINE-RULE-INVALID-VARIANT→E-DECL-STATE-CHILD [applied] · E-ENGINE-INITIAL-INVALID-VARIANT→E-TYPE-VARIANT [applied] · E-CELL-NO-RENDER-SPEC→∅ [owed] · E-CELL-RENDER-SPEC-NOT-BINDABLE→∅ [owed] · E-DECL-RHS-INTERP-WRAPPED→∅ [owed] · E-COMPONENT-010→∅ [owed].
 
@@ -293,7 +293,7 @@ NOT-TWINNED by reason (559 cases; a case counts once per distinct reason; **sole
 | channel | 49 | 19 | · | 1 | · | 8 | 21 | · | · |
 | codegen | 4 | 3 | · | · | · | 1 | · | · | · |
 | components | 93 | 26 | · | 1 | · | 65 | 1 | · | · |
-| condition | 37 | 29 | · | · | · | 2 | 6 | · | · |
+| condition | 37 | 34 | · | · | · | 2 | 1 | · | · |
 | control-flow | 78 | 48 | · | 1 | · | 22 | 7 | · | · |
 | defer | 51 | 29 | · | 2 | · | 1 | 19 | · | · |
 | derived | 6 | 2 | · | · | · | 3 | 1 | · | · |
@@ -303,7 +303,7 @@ NOT-TWINNED by reason (559 cases; a case counts once per distinct reason; **sole
 | engine | 113 | 52 | · | 5 | · | 51 | 5 | · | · |
 | enum | 2 | 2 | · | · | · | · | · | · | · |
 | equality | 12 | 9 | · | · | · | 3 | · | · | · |
-| error | 80 | 55 | · | 4 | · | 6 | 15 | · | · |
+| error | 81 | 60 | · | · | · | 6 | 15 | · | · |
 | error-boundary | 11 | 1 | · | · | · | · | 10 | · | · |
 | files | 1 | 1 | · | · | · | · | · | · | · |
 | fn | 31 | 23 | · | · | · | 1 | 7 | · | · |
@@ -325,7 +325,7 @@ NOT-TWINNED by reason (559 cases; a case counts once per distinct reason; **sole
 | match-leave | 46 | 29 | · | · | · | 8 | 9 | · | · |
 | md | 18 | 1 | · | 3 | · | 3 | 11 | · | · |
 | meta | 69 | 64 | · | · | · | 5 | · | · | · |
-| middleware | 6 | 3 | · | · | · | · | 3 | · | · |
+| middleware | 9 | 3 | · | 1 | · | · | 5 | · | · |
 | module | 53 | 32 | · | 2 | · | 11 | 8 | · | · |
 | navigate | 3 | · | · | · | · | · | 3 | · | · |
 | outlet | 7 | · | · | · | · | 1 | 6 | · | · |
@@ -339,7 +339,7 @@ NOT-TWINNED by reason (559 cases; a case counts once per distinct reason; **sole
 | raw-content | 9 | 8 | · | · | · | 1 | · | · | · |
 | reactive | 140 | 97 | · | 1 | · | 31 | 11 | · | · |
 | refinement | 57 | 18 | · | 2 | · | 23 | 14 | · | · |
-| reply | 12 | · | · | 1 | · | · | 11 | · | · |
+| reply | 14 | · | · | 1 | · | · | 13 | · | · |
 | route-region | 1 | · | · | · | · | · | 1 | · | · |
 | schema | 13 | 8 | · | · | · | · | 5 | · | · |
 | schema-for | 15 | · | · | 2 | · | · | 13 | · | · |
@@ -354,7 +354,7 @@ NOT-TWINNED by reason (559 cases; a case counts once per distinct reason; **sole
 | tool | 12 | 12 | · | · | · | · | · | · | · |
 | type-state-codes | 32 | 13 | · | · | · | 6 | 13 | · | · |
 
-### FAIL (45)
+### FAIL (42)
 
 - `auth/program-two-top-level-one-wrapped-pos` (parse-reject)
   - missing E-PROGRAM-002
@@ -400,14 +400,6 @@ NOT-TWINNED by reason (559 cases; a case counts once per distinct reason; **sole
   - missing E-ENGINE-010
   - severity: E-ENGINE-010 did not fire (expected error)
   - E-UNQUOTED-DISPLAY-TEXT: display text in a `<program>` body is declared — a markup element (`<p>}</p>`) or a quoted display-text literal (`"}"`): a bare run there is code, and this one is not valid code (§40.8, §4.18.7)
-- `error/failable-fn-value-passed-handled-neg` (twin · twin-extra-error)
-  - twin emitted unasserted error(s): E-VALUE-WRITE-UNPROVEN
-- `error/handler-exhaustive-neg` (twin · twin-extra-error)
-  - twin emitted unasserted error(s): E-ERROR-012
-- `error/handler-non-exhaustive` (twin · twin-extra-error)
-  - twin emitted unasserted error(s): E-ERROR-012
-- `error/handler-wildcard-escape` (twin · twin-extra-error)
-  - twin emitted unasserted error(s): E-ERROR-012
 - `linear/lin-004-recurring-ctx-timer-neg` (twin · parse-reject)
   - E-PARSE-EXPECTED: expected `}`, found `token`
   - E-PARSE-TRAILING: unexpected `token` after the expression
@@ -431,6 +423,9 @@ NOT-TWINNED by reason (559 cases; a case counts once per distinct reason; **sole
   - E-PARSE-EXPECTED: expected `}`, found nothing (the text ends here)
   - E-PARSE-UNCLOSED: `<md>` is never closed
   - E-PARSE-UNCLOSED: `<div>` is never closed
+- `middleware/redirect-origins-invalid-pos` (codes; not in the bootstrap: E-MW-010)
+  - missing E-MW-010
+  - severity: E-MW-010 did not fire (expected error)
 - `module/e-export-002-component-multiroot-reject` (twin · parse-reject; not in the bootstrap: E-EXPORT-002)
   - missing E-EXPORT-002
   - E-PARSE-EXPORT: `export` applies to a declaration, not to markup
@@ -518,7 +513,7 @@ none
 
 none
 
-### PASS / CODES-ONLY (1045)
+### PASS / CODES-ONLY (1055)
 
 - `apply/apply-arbitrary-value-pos` — PASS
 - `apply/apply-bare-clean-pos` — PASS
@@ -687,9 +682,14 @@ none
 - `condition/presence-bare-optional-if-ternary-pos` — PASS
 - `condition/presence-bare-optional-markup-pos` — PASS
 - `condition/presence-bare-optional-while-pos` — PASS
+- `condition/unresolved-call-markup-neg` — PASS
+- `condition/unresolved-call-neg` — PASS
 - `condition/unresolved-explicit-fix-pos` — PASS (also emitted, unasserted: E-TYPE-001)
+- `condition/unresolved-operand-markup-neg` — PASS
+- `condition/unresolved-operand-not-neg` — PASS
 - `condition/unresolved-operand-outside-condition-pos` — PASS (also emitted, unasserted: E-TYPE-001)
 - `condition/unresolved-sql-row-neg` — PASS
+- `condition/unresolved-ternary-arm-neg` — PASS
 - `condition/unresolved-unannotated-param-neg` — PASS (also emitted, unasserted: E-PARAM-TYPE-REQUIRED)
 - `control-flow/chain-comment-css-between-members-pos` — PASS
 - `control-flow/ctrl-001-orphan-else-neg` — PASS · TWIN
@@ -914,6 +914,8 @@ none
 - `error/fail-variant-payload-arity-too-few-neg` — PASS · TWIN
 - `error/fail-variant-sqlerror-undeclared-neg` — PASS · TWIN
 - `error/fail-variant-undeclared-neg` — PASS · TWIN
+- `error/failable-fn-value-escapes-pos` — PASS · TWIN
+- `error/failable-fn-value-passed-handled-neg` — PASS · TWIN
 - `error/failable-handler-lift` — PASS · TWIN
 - `error/failable-handler-lift-success` — PASS · TWIN
 - `error/failable-handler-lift-timeout` — PASS · TWIN
@@ -925,13 +927,16 @@ none
 - `error/failable-match-wildcard-absorbs-error-neg` — PASS · TWIN
 - `error/for-await-not-in-scrml` — PASS · TWIN
 - `error/handler-else-covers-errors-rt` — PASS · TWIN
+- `error/handler-exhaustive-neg` — PASS · TWIN
 - `error/handler-failable-guard-and-plain-reference-neg` — PASS · TWIN
 - `error/handler-guard-in-match-arm-rt` — PASS · TWIN
+- `error/handler-non-exhaustive` — PASS · TWIN
 - `error/handler-pipeless-arms-rt` — PASS · TWIN
 - `error/handler-recovery-into-cell` — PASS · TWIN
 - `error/handler-unhandled-failable-bare-and-expr-pos` — PASS · TWIN
 - `error/handler-unhandled-failable-multi-stmt-pos` — PASS · TWIN
 - `error/handler-unhandled-failable-one-stmt-pos` — PASS · TWIN
+- `error/handler-wildcard-escape` — PASS · TWIN
 - `error/implicit-tx-explicit-transaction-block` — PASS (also emitted, unasserted: W-DEPRECATED-SERVER-MODIFIER, W-UNUSED-BINDING)
 - `error/match-failable-ok-arm-rt` — PASS · TWIN
 - `error/propagate-in-non-failable-fn-neg` — PASS · TWIN
@@ -1161,7 +1166,7 @@ none
 - `match-codes/e-type-024-enum-subject-neg` — PASS · TWIN
 - `match-codes/e-type-024-match-no-for-pos` — PASS
 - `match-codes/e-type-024-struct-subject-pos` — PASS · TWIN
-- `match-codes/e-type-025-enum-subject-neg` — PASS · TWIN · VACUOUS
+- `match-codes/e-type-025-enum-subject-neg` — PASS · TWIN
 - `match-codes/e-type-026-match-in-logic-neg` — PASS · TWIN · VACUOUS
 - `match-codes/e-type-026-match-in-markup-pos` — PASS · TWIN
 - `match-codes/is-variant-test-rt` — PASS · TWIN
@@ -1566,7 +1571,7 @@ none
 - `type-state-codes/e-type-any-forbidden-pos` — PASS · TWIN
 - `type-state-codes/e-type-lifecycle-on-engine-cell-neg` — PASS · TWIN · VACUOUS
 
-### UNSUPPORTED (483)
+### UNSUPPORTED (482)
 
 - `api/api-base-missing-neg` — bootstrap-unsupported: `<api>` is a scrml structural element (§60), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
 - `api/api-clean-pos` — twin · bootstrap-unsupported: `<api>` is a scrml structural element (§60), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
@@ -1627,34 +1632,29 @@ none
 - `capability/inline-block-covered` — bootstrap-unsupported: a foreign code block in a web application's server function — read and checked (§23.2.4), but its emission there (a sealed, server-side slice of its `in:{}` crossings, awaited at the boundary, §23.2.3
 - `capability/inline-block-undeclared` — bootstrap-unsupported: a foreign code block in a web application's server function — read and checked (§23.2.4), but its emission there (a sealed, server-side slice of its `in:{}` crossings, awaited at the boundary, §23.2.3
 - `capability/undeclared-with-foreign` — bootstrap-unsupported: `use foreign:` (§23.4) is not in the bootstrap yet; it is refused here by name rather than misread
-- `channel/handler-onclient-arity` — twin · bootstrap-unsupported: the built-in type `asIs` (§14.1.2) is not in the bootstrap — its type system has no unresolved-value type; give the value a declared type
-- `channel/handler-onclient-arity-ok` — twin · bootstrap-unsupported: the built-in type `asIs` (§14.1.2) is not in the bootstrap — its type system has no unresolved-value type; give the value a declared type
+- `channel/handler-onclient-arity` — twin · bootstrap-unsupported: the built-in type `asIs` (§14.7) here — the bootstrap builds `asIs` only as the written type of a local (`const v: asIs = …;`); as a parameter, return, field, cell, tape-element or union-member type, 
+- `channel/handler-onclient-arity-ok` — twin · bootstrap-unsupported: the built-in type `asIs` (§14.7) here — the bootstrap builds `asIs` only as the written type of a local (`const v: asIs = …;`); as a parameter, return, field, cell, tape-element or union-member type, 
 - `channel/handler-onclient-arity-string-comma-ok` — twin · bootstrap-unsupported: `onclient:open=onOpen(…)` passes the WebSocket event object (§38.10.1) — not in the bootstrap: its type system has no type for the host event value a handler would receive; write `onclient:open=onOpen
-- `channel/handler-onclient-inferred-broadcast` — twin · bootstrap-unsupported: the built-in type `asIs` (§14.1.2) is not in the bootstrap — its type system has no unresolved-value type; give the value a declared type
-- `channel/handler-onclient-inferred-cell-write-ok` — twin · bootstrap-unsupported: the built-in type `asIs` (§14.1.2) is not in the bootstrap — its type system has no unresolved-value type; give the value a declared type
-- `channel/handler-onclient-inferred-nested-broadcast` — twin · bootstrap-unsupported: the built-in type `asIs` (§14.1.2) is not in the bootstrap — its type system has no unresolved-value type; give the value a declared type
-- `channel/handler-onclient-inferred-sql` — twin · bootstrap-unsupported: the built-in type `asIs` (§14.1.2) is not in the bootstrap — its type system has no unresolved-value type; give the value a declared type
-- `channel/handler-onclient-inferred-t5-only-ok` — twin · bootstrap-unsupported: the built-in type `asIs` (§14.1.2) is not in the bootstrap — its type system has no unresolved-value type; give the value a declared type
-- `channel/handler-onclient-server-fn` — twin · bootstrap-unsupported: the built-in type `asIs` (§14.1.2) is not in the bootstrap — its type system has no unresolved-value type; give the value a declared type
-- `channel/handler-onclient-server-fn-imported` — twin · bootstrap-unsupported: the built-in type `asIs` (§14.1.2) is not in the bootstrap — its type system has no unresolved-value type; give the value a declared type
-- `channel/handler-onclient-server-fn-ok` — twin · bootstrap-unsupported: the built-in type `asIs` (§14.1.2) is not in the bootstrap — its type system has no unresolved-value type; give the value a declared type
+- `channel/handler-onclient-inferred-broadcast` — twin · bootstrap-unsupported: the built-in type `asIs` (§14.7) here — the bootstrap builds `asIs` only as the written type of a local (`const v: asIs = …;`); as a parameter, return, field, cell, tape-element or union-member type, 
+- `channel/handler-onclient-inferred-cell-write-ok` — twin · bootstrap-unsupported: the built-in type `asIs` (§14.7) here — the bootstrap builds `asIs` only as the written type of a local (`const v: asIs = …;`); as a parameter, return, field, cell, tape-element or union-member type, 
+- `channel/handler-onclient-inferred-nested-broadcast` — twin · bootstrap-unsupported: the built-in type `asIs` (§14.7) here — the bootstrap builds `asIs` only as the written type of a local (`const v: asIs = …;`); as a parameter, return, field, cell, tape-element or union-member type, 
+- `channel/handler-onclient-inferred-sql` — twin · bootstrap-unsupported: the built-in type `asIs` (§14.7) here — the bootstrap builds `asIs` only as the written type of a local (`const v: asIs = …;`); as a parameter, return, field, cell, tape-element or union-member type, 
+- `channel/handler-onclient-inferred-t5-only-ok` — twin · bootstrap-unsupported: the built-in type `asIs` (§14.7) here — the bootstrap builds `asIs` only as the written type of a local (`const v: asIs = …;`); as a parameter, return, field, cell, tape-element or union-member type, 
+- `channel/handler-onclient-server-fn` — twin · bootstrap-unsupported: the built-in type `asIs` (§14.7) here — the bootstrap builds `asIs` only as the written type of a local (`const v: asIs = …;`); as a parameter, return, field, cell, tape-element or union-member type, 
+- `channel/handler-onclient-server-fn-imported` — twin · bootstrap-unsupported: the built-in type `asIs` (§14.7) here — the bootstrap builds `asIs` only as the written type of a local (`const v: asIs = …;`); as a parameter, return, field, cell, tape-element or union-member type, 
+- `channel/handler-onclient-server-fn-ok` — twin · bootstrap-unsupported: the built-in type `asIs` (§14.7) here — the bootstrap builds `asIs` only as the written type of a local (`const v: asIs = …;`); as a parameter, return, field, cell, tape-element or union-member type, 
 - `channel/handler-onclient-server-fn-sibling-const-ok` — twin · bootstrap-unsupported: the initializer of the file-scope constant `onOpen` holds a function value — the bootstrap does not judge a function value's body per artifact at module initialization yet (INTERIM, g-boot-file-scope-
-- `channel/handler-onclient-server-fn-toplevel` — twin · bootstrap-unsupported: the built-in type `asIs` (§14.1.2) is not in the bootstrap — its type system has no unresolved-value type; give the value a declared type
-- `channel/handler-onclient-shadow` — twin · bootstrap-unsupported: the built-in type `asIs` (§14.1.2) is not in the bootstrap — its type system has no unresolved-value type; give the value a declared type
-- `channel/handler-onclient-shadow-later-const-ok` — twin · bootstrap-unsupported: the built-in type `asIs` (§14.1.2) is not in the bootstrap — its type system has no unresolved-value type; give the value a declared type
-- `channel/handler-onclient-shadow-ok` — twin · bootstrap-unsupported: the built-in type `asIs` (§14.1.2) is not in the bootstrap — its type system has no unresolved-value type; give the value a declared type
-- `channel/handler-onserver-message-arity` — twin · bootstrap-unsupported: the built-in type `asIs` (§14.1.2) is not in the bootstrap — its type system has no unresolved-value type; give the value a declared type
-- `channel/handler-onserver-message-arity-ok` — twin · bootstrap-unsupported: the built-in type `asIs` (§14.1.2) is not in the bootstrap — its type system has no unresolved-value type; give the value a declared type
+- `channel/handler-onclient-server-fn-toplevel` — twin · bootstrap-unsupported: the built-in type `asIs` (§14.7) here — the bootstrap builds `asIs` only as the written type of a local (`const v: asIs = …;`); as a parameter, return, field, cell, tape-element or union-member type, 
+- `channel/handler-onclient-shadow` — twin · bootstrap-unsupported: the built-in type `asIs` (§14.7) here — the bootstrap builds `asIs` only as the written type of a local (`const v: asIs = …;`); as a parameter, return, field, cell, tape-element or union-member type, 
+- `channel/handler-onclient-shadow-later-const-ok` — twin · bootstrap-unsupported: the built-in type `asIs` (§14.7) here — the bootstrap builds `asIs` only as the written type of a local (`const v: asIs = …;`); as a parameter, return, field, cell, tape-element or union-member type, 
+- `channel/handler-onclient-shadow-ok` — twin · bootstrap-unsupported: the built-in type `asIs` (§14.7) here — the bootstrap builds `asIs` only as the written type of a local (`const v: asIs = …;`); as a parameter, return, field, cell, tape-element or union-member type, 
+- `channel/handler-onserver-message-arity` — twin · bootstrap-unsupported: the built-in type `asIs` (§14.7) here — the bootstrap builds `asIs` only as the written type of a local (`const v: asIs = …;`); as a parameter, return, field, cell, tape-element or union-member type, 
+- `channel/handler-onserver-message-arity-ok` — twin · bootstrap-unsupported: the built-in type `asIs` (§14.7) here — the bootstrap builds `asIs` only as the written type of a local (`const v: asIs = …;`); as a parameter, return, field, cell, tape-element or union-member type, 
 - `channel/inside-page` — twin · bootstrap-unsupported: member access `.length` on a value that is not a struct or an instance is not in bootstrap slice M2
 - `channel/server-fn-uses-arg` — twin · bootstrap-unsupported: `broadcast()` is not in the bootstrap — the channel's server-side fan-out (§38.6, the §12.2 Trigger 7 server placement of `tally()`) is not built; the channel's cells still synchronize across its clie
 - `channel/watches-broadcast-member-call-ok` — bootstrap-unsupported: `.broadcast(…)` is not in the bootstrap — only calls of a named function, `Date.now()`, `.filter(x => …)` / `.map(x => …)` / `.some(x => …)` / `.every(x => …)` / `.includes(x)` / `.sort(…)` / `.revers
 - `components/invalid-prop-decl-syntax-reject` — bootstrap-unsupported: `props={…}` on `<div>` — a `{…}` value on an attribute that is not an event handler is one expression (§5.2.4), which the bootstrap does not lower; it would be written as `props=""` and the value drop
 - `condition/given-rebind-no-presence-lint` — twin · bootstrap-unsupported: `given` over a value that is not an instance handle is not in bootstrap slice M2 (O56: writes through it would be errors)
-- `condition/unresolved-call-markup-neg` — bootstrap-unsupported: the built-in type `asIs` (§14.1.2) is not in the bootstrap — its type system has no unresolved-value type; give the value a declared type
-- `condition/unresolved-call-neg` — bootstrap-unsupported: the built-in type `asIs` (§14.1.2) is not in the bootstrap — its type system has no unresolved-value type; give the value a declared type
-- `condition/unresolved-operand-markup-neg` — bootstrap-unsupported: the built-in type `asIs` (§14.1.2) is not in the bootstrap — its type system has no unresolved-value type; give the value a declared type
-- `condition/unresolved-operand-not-neg` — bootstrap-unsupported: the built-in type `asIs` (§14.1.2) is not in the bootstrap — its type system has no unresolved-value type; give the value a declared type
-- `condition/unresolved-ternary-arm-neg` — bootstrap-unsupported: the built-in type `asIs` (§14.1.2) is not in the bootstrap — its type system has no unresolved-value type; give the value a declared type
 - `control-flow/ctrl-002-orphan-else-if-neg` — twin · bootstrap-unsupported: `.eq(…)` is not in the bootstrap — only calls of a named function, `Date.now()`, `.filter(x => …)` / `.map(x => …)` / `.some(x => …)` / `.every(x => …)` / `.includes(x)` / `.sort(…)` / `.reverse()` / 
 - `control-flow/ctrl-010-for-lift-in-match-arm-neg` — twin · bootstrap-unsupported: `for … else { … }` (the empty-state block, §17.4a) is not in the bootstrap yet — test `xs.length == 0` before the loop
 - `control-flow/ctrl-025-arm-body-statement-is-side-effect-pos` — twin · bootstrap-unsupported: a branch of an `if` used as a value that holds statements before its `lift` is not in the bootstrap yet — the bootstrap builds a branch that is ONE value, `{ e }` or `{ lift e; }` (§17.6.8's single-li
@@ -1669,7 +1669,7 @@ none
 - `defer/cps-after-last-continuation` — twin · bootstrap-unsupported: `save()` both uses a `?{}` query and writes `@busy`, so it is split across the client/server boundary (§19.9.5: "A function whose body mixes a server-trigger statement with a reactive-assignment state
 - `defer/cps-batch0-failure` — twin · bootstrap-unsupported: markup as an attribute value (`fallback={<tag …>…</>}`, a markup value §7.4.1) is not in the bootstrap yet (`fallback=` is `<errorBoundary>`'s markup value, §19.6, which the bootstrap does not build);
 - `defer/cps-batch1-failure` — twin · bootstrap-unsupported: markup as an attribute value (`fallback={<tag …>…</>}`, a markup value §7.4.1) is not in the bootstrap yet (`fallback=` is `<errorBoundary>`'s markup value, §19.6, which the bootstrap does not build);
-- `defer/deferred-host-error-runs-rest` — twin · bootstrap-unsupported: the built-in type `asIs` (§14.1.2) is not in the bootstrap — its type system has no unresolved-value type; give the value a declared type
+- `defer/deferred-host-error-runs-rest` — twin · bootstrap-unsupported: the built-in type `asIs` (§14.7) here — the bootstrap builds `asIs` only as the written type of a local (`const v: asIs = …;`); as a parameter, return, field, cell, tape-element or union-member type, 
 - `defer/deferred-server-call-completes` — twin · bootstrap-unsupported: a client call of the server function `ping` (§19.9.10) stands in a `defer` body — a deferred body cannot wait (C16; §19.16.6 async `defer` arrives with its own slice)
 - `defer/hoist-structural` — twin · bootstrap-unsupported: a tape destructuring pattern `[x, y]` is not in the bootstrap yet — whether a pattern longer than the tape traps like an index read (§66.12.8) or binds `not` is unruled; read the elements by index: `c
 - `defer/hoist-structural-twin` — twin · bootstrap-unsupported: a tape destructuring pattern `[x, y]` is not in the bootstrap yet — whether a pattern longer than the tape traps like an index read (§66.12.8) or binds `not` is unruled; read the elements by index: `c
@@ -1768,7 +1768,7 @@ none
 - `match-block/value-decl-block-arm-lift-anchors` — twin · bootstrap-unsupported: member access `.n` on a value that is not a struct or an instance is not in bootstrap slice M2
 - `match-codes/e-type-006-multi-scrutinee-exhaustive-neg` — twin · bootstrap-unsupported: `multi-scrutinee match` (§18.19) is not in the bootstrap yet; it is refused here by name rather than misread — match one value, and nest a second `match` in its arms
 - `match-codes/e-type-006-multi-scrutinee-union-pos` — twin · bootstrap-unsupported: `multi-scrutinee match` (§18.19) is not in the bootstrap yet; it is refused here by name rather than misread — match one value, and nest a second `match` in its arms
-- `match-codes/e-type-025-asis-subject-pos` — twin · bootstrap-unsupported: the built-in type `asIs` (§14.1.2) is not in the bootstrap — its type system has no unresolved-value type; give the value a declared type
+- `match-codes/e-type-025-asis-subject-pos` — twin · bootstrap-unsupported: the built-in type `asIs` (§14.7) here — the bootstrap builds `asIs` only as the written type of a local (`const v: asIs = …;`); as a parameter, return, field, cell, tape-element or union-member type, 
 - `match-leave/argument-match-arm-labelled-break-outer-neg` — twin · bootstrap-unsupported: a `{ … }` arm with statements, or a leaving arm (`return`, `fail`, `break`, `continue`), in a `match` whose value is used in this position — inside a larger expression (an argument, an operand, an int
 - `match-leave/argument-match-arm-return-with-lambda-neg` — twin · bootstrap-unsupported: `multi-scrutinee match` (§18.19) is not in the bootstrap yet; it is refused here by name rather than misread — match one value, and nest a second `match` in its arms
 - `match-leave/decl-arm-propagate` — twin · bootstrap-unsupported: a handled failable (`?`, `!{ … }`, `match`) is in the bootstrap only as a statement's whole value (`f() !{ … }` / `match f() { … }` alone, `let x = …`, `x = …`, `@c = …`, `return …`) — inside a larger
@@ -1791,6 +1791,8 @@ none
 - `md/url-scheme-literal-refused` — bootstrap-unsupported: `<md>` is a scrml structural element (§67 markdown), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
 - `middleware/duplicate-handle-neg` — twin · bootstrap-unsupported: only a declared scrml function is callable in the bootstrap — `resolve` names a value (a local, a parameter, a field), and calling a function VALUE is not in the bootstrap
 - `middleware/duplicate-handle-pos` — twin · bootstrap-unsupported: only a declared scrml function is callable in the bootstrap — `resolve` names a value (a local, a parameter, a field), and calling a function VALUE is not in the bootstrap
+- `middleware/handle-headers-mutation-pos` — twin · bootstrap-unsupported: only a declared scrml function is callable in the bootstrap — `resolve` names a value (a local, a parameter, a field), and calling a function VALUE is not in the bootstrap
+- `middleware/handle-headers-read-neg` — twin · bootstrap-unsupported: only a declared scrml function is callable in the bootstrap — `resolve` names a value (a local, a parameter, a field), and calling a function VALUE is not in the bootstrap
 - `middleware/ratelimit-invalid-unit-neg` — bootstrap-unsupported: `<program ratelimit="100/min">` is not in the bootstrap — it emits no request pipeline (§40.2), so the limit would be dropped
 - `module/e-import-003-host-import-inside-logic-reject` — twin · bootstrap-unsupported: member access `.length` on a value that is not a struct or an instance is not in bootstrap slice M2
 - `module/e-import-004-stdlib-name-exported-clean` — twin · bootstrap-unsupported: `isValid` cannot be imported from `scrml:data` on the bootstrap: its source `scrml:data/validate.scrml` does not compile on the bootstrap yet (83 errors; the first: [E-STMT-MISSING-SEMICOLON] Expected
@@ -1907,6 +1909,8 @@ none
 - `refinement/union-nonprimitive-member-reject-rt` — twin · bootstrap-unsupported: a parameter the bootstrap cannot read (a default value `b: int = 1` or a rest parameter `...xs: T[]` is not in the bootstrap) — write a plain `name: Type` parameter
 - `refinement/union-shaped-member-accept-neg` — twin · bootstrap-unsupported: the union type `number(>0) | date` is not in the bootstrap — its type system has `T | not` only (§66.2.4 admits any union here, S451)
 - `refinement/url-executable-scheme-literal-pos` — twin · bootstrap-unsupported: the refinement `string(url)` on `@link` — whether the literal `"javascript:alert(1)"` satisfies it is not decided by the bootstrap (the normative `url` predicate is the WHATWG URL parser with the §5.2
+- `reply/add-headers-crlf` — twin · bootstrap-unsupported: `scrml:reply` — the bootstrap cannot import this stdlib module: the build supplied no source for it that the bootstrap compiles, so none of its names are imported (§41.5)
+- `reply/add-headers-owned` — twin · bootstrap-unsupported: `scrml:reply` — the bootstrap cannot import this stdlib module: the build supplied no source for it that the bootstrap compiles, so none of its names are imported (§41.5)
 - `reply/endpoint-arms-clean` — twin · bootstrap-unsupported: `scrml:reply` — the bootstrap cannot import this stdlib module: the build supplied no source for it that the bootstrap compiles, so none of its names are imported (§41.5)
 - `reply/header-crlf` — twin · bootstrap-unsupported: `scrml:reply` — the bootstrap cannot import this stdlib module: the build supplied no source for it that the bootstrap compiles, so none of its names are imported (§41.5)
 - `reply/header-owned-content-type` — twin · bootstrap-unsupported: `scrml:reply` — the bootstrap cannot import this stdlib module: the build supplied no source for it that the bootstrap compiles, so none of its names are imported (§41.5)
@@ -2042,7 +2046,7 @@ none
 - `type-state-codes/e-type-022-engine-named-binding-neg` — twin · bootstrap-unsupported: `title` on the state-child `<Loaded>` is not in the bootstrap — a state-child reads only `rule=` (§66.13.2); the attribute would be ignored — if it is a bareword (`<Loaded title>`) or named (`<Loaded 
 - `type-state-codes/e-type-022-engine-named-binding-pos` — twin · bootstrap-unsupported: `bogus` on the state-child `<Loaded>` is not in the bootstrap — a state-child reads only `rule=` (§66.13.2); the attribute would be ignored — if it is a bareword (`<Loaded bogus>`) or named (`<Loaded 
 - `type-state-codes/e-type-081-partial-match-render-pos` — twin · bootstrap-unsupported: `partial match` (§18.18) is not in the bootstrap yet; it is refused here by name rather than misread — write a full `match` with an `else :>` arm
-- `type-state-codes/e-type-any-forbidden-neg` — twin · bootstrap-unsupported: the built-in type `asIs` (§14.1.2) is not in the bootstrap — its type system has no unresolved-value type; give the value a declared type
+- `type-state-codes/e-type-any-forbidden-neg` — twin · bootstrap-unsupported: the built-in type `asIs` (§14.7) here — the bootstrap builds `asIs` only as the written type of a local (`const v: asIs = …;`); as a parameter, return, field, cell, tape-element or union-member type, 
 - `type-state-codes/e-type-lifecycle-on-engine-cell-pos` — twin · bootstrap-unsupported: the lifecycle `(.Idle to .Active)` is not in the bootstrap yet — it builds only the presence lifecycle `(not to T)` (§14.12.3, §14.12.6.1); a variant progression `(.A to .B)` (§14.12.6.2) is not built
 - `type-state-codes/e-type-lifecycle-variant-not-transitioned-neg` — twin · bootstrap-unsupported: the lifecycle `(.Draft to .Published)` is not in the bootstrap yet — it builds only the presence lifecycle `(not to T)` (§14.12.3, §14.12.6.1); a variant progression `(.A to .B)` (§14.12.6.2) is not b
 - `type-state-codes/e-type-lifecycle-variant-not-transitioned-pos` — twin · bootstrap-unsupported: the lifecycle `(.Draft to .Published)` is not in the bootstrap yet — it builds only the presence lifecycle `(not to T)` (§14.12.3, §14.12.6.1); a variant progression `(.A to .B)` (§14.12.6.2) is not b

@@ -1,0 +1,38 @@
+{
+  "id": "program-from-component-config-unread-pos-s66",
+  "description": "§66.15 sibling of `auth/program-from-component-config-unread-pos` (S490): the same contract, with the component written in the §66.15 form — a declaration with typed attributes and `renders` (`<x:struct/>` + `renders` for a zero-prop one) — and the rest of the program in the §66 dialect. Added to the legacy contract: `notCodes` E-MARKUP-001 — the declaration is read as a declaration, not an unknown element. Legacy description: §4.12 (S445 review F2) — a `<program auth=\"required\">` that only becomes the file's top-level program through a component expansion (`const Svc = <div><program …>…</program></div>` + `<Svc/>`) has never had its configuration read, so the compiler refuses it with E-PROGRAM-CONFIG-UNREAD rather than guessing. Before S445 it compiled at exit 0 and its server functions answered anonymous callers (reviewer-executed: 200 \"s3cret\").",
+  "language-version": "1.0",
+  "spec": "§4.12, §40.8",
+  "provenance": "ruling:user-voice-scrml.md-S490-component-migration-siblings;lane:s490-spec-rulings2",
+  "rationale": "§4.12: 'a top-level `<program>` that only exists after component expansion has never had its configuration read, and SHALL be a compile error (`E-PROGRAM-CONFIG-UNREAD`), never a guessed configuration.' (§66.15 sibling — ruling:user-voice-scrml.md-S490-component-migration-siblings: the component is setup here, not the subject; §66.15.1: \"A declaration with typed attributes and a `renders` clause IS the component.\")",
+  "expect": {
+    "codes": [
+      "E-PROGRAM-CONFIG-UNREAD"
+    ],
+    "notCodes": [
+      "E-MARKUP-001"
+    ],
+    "severity": {
+      "E-PROGRAM-CONFIG-UNREAD": "error"
+    },
+    "codeCounts": {
+      "E-PROGRAM-CONFIG-UNREAD": 1
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-s66-component-decl-unimplemented-s490",
+      "fails": {
+        "codes": [
+          "codeCounts:code 'E-PROGRAM-CONFIG-UNREAD' fired 0 time(s), expected exactly 1",
+          "emitted:E-MARKUP-001=2",
+          "emitted:E-PROGRAM-NESTED-AUTH=1",
+          "emitted:E-STMT-NO-EFFECT=1",
+          "forbidden:E-MARKUP-001",
+          "missing:E-PROGRAM-CONFIG-UNREAD",
+          "severity:code 'E-PROGRAM-CONFIG-UNREAD' did not fire (expected severity error)"
+        ]
+      }
+    }
+  }
+}

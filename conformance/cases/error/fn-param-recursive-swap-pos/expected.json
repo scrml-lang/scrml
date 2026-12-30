@@ -1,0 +1,27 @@
+{
+  "id": "error-fn-param-recursive-swap-pos",
+  "description": "§6.7.4 rule 4 (S490) — the twin of fn-param-recursive-self-pass-neg where the recursive call SWAPS two function-typed parameters (`alternate(g, f, f(n), k - 1)`): `g` passed into `f`'s position is not `f` passed back into its own position, so it is a non-declared-function argument, `f`'s set is not known, and the call `f(n)` reached from `${total()}` fails closed: E-VALUE-WRITE-UNPROVEN.",
+  "language-version": "1.0",
+  "spec": "§6.7.4",
+  "provenance": "ruling:user-voice-scrml.md-S490-fn-param-recursive-self-pass;ruling:user-voice-scrml.md-S490-fn-param-known-set;lane:s490-spec-rulings2",
+  "rationale": "§6.7.4 rule 4 (S490, ruling:user-voice-scrml.md-S490-fn-param-recursive-self-pass — \"passing the parameter itself back into the same function's own parameter position adds nothing to the set … any other non-declared-function argument still makes it unknown → fail closed\"). The exemption is for a parameter passed into its OWN position only (lane reading, owner veto): another parameter of the same function, passed into this one's position, is any other non-declared-function argument.",
+  "expect": {
+    "codes": [
+      "E-VALUE-WRITE-UNPROVEN"
+    ],
+    "severity": {
+      "E-VALUE-WRITE-UNPROVEN": "error"
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-value-writes-state-codes-unimplemented-s449",
+      "fails": {
+        "codes": [
+          "missing:E-VALUE-WRITE-UNPROVEN",
+          "severity:code 'E-VALUE-WRITE-UNPROVEN' did not fire (expected severity error)"
+        ]
+      }
+    }
+  }
+}

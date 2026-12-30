@@ -40,7 +40,7 @@ No runtime feature-flag system. Program-level switches are SPEC attributes (e.g.
 
 ## Config Files
 ### package.json
-scripts: see build.map.md; engines.bun: >=1.3.13; bin.scrml: compiler/bin/scrml.js; files: the publish allowlist (compiler/{bin,src,native-parser,runtime}, stdlib, README.md, LICENSE)
+scripts: see build.map.md; engines.bun: >=1.4.3 (S491); bin.scrml: compiler/bin/scrml.js; files: the publish allowlist (compiler/{bin,src,native-parser,runtime}, stdlib, README.md, LICENSE)
 ### bunfig.toml
 [test].root: compiler/tests/ (a plain `bun test` never reaches compiler/self-host-v2); [test].preload: tmp-root-preload.js. There is deliberately no timeout key (bun's default is 5000 ms per test)
 ### scrml.toml (project manifest, SPEC §22.13)

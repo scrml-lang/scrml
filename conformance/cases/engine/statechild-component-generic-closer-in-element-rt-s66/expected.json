@@ -1,0 +1,56 @@
+{
+  "id": "engine-statechild-component-generic-closer-in-element-rt-s66",
+  "description": "§66.15 sibling of `engine/statechild-component-generic-closer-in-element-rt` (S490): the same contract, with the component written in the §66.15 form — a declaration with typed attributes and `renders` (`<x:struct/>` + `renders` for a zero-prop one) — and the rest of the program in the §66 dialect. Added to the legacy contract: `notCodes` E-MARKUP-001 — the declaration is read as a declaration, not an unknown element. Legacy description: A component closed with the generic closer </> inside two lowercase elements inside an engine state-child. The state-child parser once let the component's </> pop the innermost lowercase element, consumed the state-child's own </> one level early, and read <Card> as a sibling state-child (false E-ENGINE-STATE-CHILD-MISSING + E-ENGINE-STATE-CHILD-INVALID-VARIANT). Drive On -> Off -> On: the state-child re-renders its component on re-entry and the sibling button after the wrappers stays in the state-child.",
+  "language-version": "1.0",
+  "spec": "§51.0.B",
+  "provenance": "ruling:user-voice-scrml.md-S490-component-migration-siblings;lane:s490-spec-rulings2",
+  "source-test": "compiler/tests/unit/engine-statechild-closer-stack.test.js",
+  "rationale": "§51.0.B a state-child body is markup rendered when the engine is in that variant; a nested <tag> (here a component call closed with </>, which closes the most-recently-opened element) is markup-as-value. The engine has both state-children, so no state-child diagnostic fires, and re-entering .On renders its body again. (§66.15 sibling — ruling:user-voice-scrml.md-S490-component-migration-siblings: the component is setup here, not the subject; §66.15.1: \"A declaration with typed attributes and a `renders` clause IS the component.\")",
+  "expect": {
+    "codes": [],
+    "notCodes": [
+      "E-ENGINE-STATE-CHILD-MISSING",
+      "E-ENGINE-STATE-CHILD-INVALID-VARIANT",
+      "W-ENGINE-MATCH-IN-STATE-CHILD",
+      "E-MARKUP-001"
+    ],
+    "input": [
+      {
+        "click": "#off"
+      },
+      {
+        "click": "#on"
+      }
+    ],
+    "state": {
+      "phase": "On"
+    },
+    "domAnchored": [
+      {
+        "selector": "#phase",
+        "text": "Phase: On"
+      },
+      {
+        "selector": ".card #inner",
+        "text": "inner"
+      }
+    ]
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-s66-component-decl-unimplemented-s490",
+      "fails": {
+        "codes": [
+          "emitted:E-ATTR-001=3",
+          "emitted:E-COMPONENT-035=2",
+          "emitted:E-MARKUP-001=3",
+          "emitted:E-STATE-UNDECLARED=3",
+          "emitted:E-STMT-NO-EFFECT=1",
+          "emitted:E-UNQUOTED-DISPLAY-TEXT=1",
+          "forbidden:E-MARKUP-001"
+        ],
+        "runtime": "sha256:af7e196b96e41a3e"
+      }
+    }
+  }
+}

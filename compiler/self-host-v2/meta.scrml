@@ -1795,6 +1795,21 @@ ${
     // An annotated local whose value is a bare variant the annotated enum does not
     // declare is E-TYPE-063 (§14.10 — S482 r3, review LOW-1: the annotation names
     // the enum, so the check needs no type check).
+    // s490 (lane s490-analyze-fn-param-set; #2422 r1 review, probe m05) — ONE REPORT PER TOKEN. A destructuring
+    // step the parser writes for `const { arguments } = v` (parse.scrml stepStmts: `const arguments =
+    // destructured#N.arguments`, both at the one token the author wrote) reads member `arguments` AND binds
+    // `arguments`. The binding is the token's report (fxBindName, E-ARGUMENTS-NOT-IN-SCRML — §7.2.1 Amendment S490
+    // "reported once, at the bound name"), so the step's member read is walked as its root alone, never also refused
+    // as a member (E-META-001, fMember). `{ arguments: a }` binds `a`: its member read keeps its refusal.
+    fn selfStepInit(n: string, init: AExpr) -> AExpr {
+        if (n != "arguments") return init;
+        return match init.k {
+            .Member(obj: o, name: m) :> (m == n && primName(o).indexOf("destructured#") == 0) ? o : init,
+            // no-default-arm: one question of a local's initializer — is it a destructuring step's member read
+            _ :> init
+        };
+    }
+
     fn fLocalInit(env: MEnv, x: FX, ty: AType | not, init: AExpr) -> FX {
         const y: FX = fExpr(env, x, init);
         if (ty is not) {
@@ -1828,7 +1843,7 @@ ${
         const k: AStmtK = s.k;
         return match k {
             .Eval(e: e) :> fExpr(env, x, e),
-            .Local(name: n, mutable: mu, ty: ty, init: init) :> fxBindName(fxDeclareT(fLocalInit(env, x, ty, init), n, localTy(env, mu, ty, init)), n, s.span),
+            .Local(name: n, mutable: mu, ty: ty, init: init) :> fxBindName(fxDeclareT(fLocalInit(env, x, ty, selfStepInit(n, init)), n, localTy(env, mu, ty, init)), n, s.span),
             .Return(e: e) :> fReturn(env, x, e),
             .If(cond: cond, thenB: tb, elseB: eb) :> fIf(env, x, cond, tb, eb),
             .Given(name: n, subject: subj, body: b) :> fBlock(env, fxBindName(fExpr(env, x, subj), n, s.span), b, [n]),

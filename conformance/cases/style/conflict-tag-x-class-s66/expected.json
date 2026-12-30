@@ -1,0 +1,36 @@
+{
+  "id": "style-conflict-tag-x-class-s66",
+  "description": "§66.15 sibling of `style/conflict-tag-x-class` (S490): the same contract, with the component written in the §66.15 form — a declaration with typed attributes and `renders` (`<x:struct/>` + `renders` for a zero-prop one) — and the rest of the program in the §66 dialect. Added to the legacy contract: `notCodes` E-MARKUP-001 — the declaration is read as a declaration, not an unknown element. Legacy description: §65.2.1 — the flagship. Two UNCONDITIONAL component-scope `#{}` rules (`button {}` and `.btn {}`) both provably match one element (`<button class=\"btn\">`) and set the same property (`color`) at the same precedence level → E-STYLE-CONFLICT (hard, error). The styling analog of an exhaustive `match`: the compiler refuses to silently pick a winner. The HARD path is exercised only by a component scope (`@scope`-donut bounded, decidable element set); no soft W-STYLE-CONFLICT-POSSIBLE fires.",
+  "language-version": "1.0",
+  "spec": "§65.2.1, §65.2.4",
+  "provenance": "ruling:user-voice-scrml.md-S490-component-migration-siblings;lane:s490-spec-rulings2",
+  "source-test": "compiler/tests/unit/css-conflict-check.test.js",
+  "rationale": "§65.2.1: an UNCONDITIONAL same-property overlap on a provably-shared element, between two rules at the same precedence level, is E-STYLE-CONFLICT. The `tag × class` shape (broad `button` fighting specific `.btn` on a `<button class=\"btn\">`) is the canonical shape (§65.2.4 decidable core). Component scope is decidable → HARD-eligible. E-STYLE-CONFLICT partitions into the fatal errors stream (§65.10 Error row); the soft W-STYLE-CONFLICT-POSSIBLE is NOT emitted for a proven overlap. (§66.15 sibling — ruling:user-voice-scrml.md-S490-component-migration-siblings: the component is setup here, not the subject; §66.15.1: \"A declaration with typed attributes and a `renders` clause IS the component.\")",
+  "expect": {
+    "codes": [
+      "E-STYLE-CONFLICT"
+    ],
+    "notCodes": [
+      "W-STYLE-CONFLICT-POSSIBLE",
+      "E-MARKUP-001"
+    ],
+    "severity": {
+      "E-STYLE-CONFLICT": "error"
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-s66-component-decl-unimplemented-s490",
+      "fails": {
+        "codes": [
+          "emitted:E-MARKUP-001=2",
+          "emitted:E-STMT-NO-EFFECT=1",
+          "forbidden:E-MARKUP-001",
+          "forbidden:W-STYLE-CONFLICT-POSSIBLE",
+          "missing:E-STYLE-CONFLICT",
+          "severity:code 'E-STYLE-CONFLICT' did not fire (expected severity error)"
+        ]
+      }
+    }
+  }
+}
