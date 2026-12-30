@@ -531,7 +531,12 @@ jobs:
   # (M1's suite re-run on the LOWERED core, SLICE_CORE=lowered, is its own step), slice-m3, slice-codec
   # (§57), and the e2e-render-map tier's assertions (S427) — runs WHOLE in exactly one leg (a pure deal
   # of the script's list over N). `gate` reconciles the slice-m4 junit reports as an exact partition.
-  # 3 legs (S487: at 2, leg 2 reached 20–24 min and was CANCELLED at the 25-min timeout in the merge queue for #2303); the leg COUNT is written once, as the matrix list. (S437: the native
+  # 4 legs (S487: at 2, leg 2 reached 20–24 min and was CANCELLED at the 25-min timeout in the merge queue for #2303;
+  # S492: at 3, leg 2 still ran 14–20 min and was CANCELLED on #2447/#2450/#2453 — NOT a deal problem: 149 of 390
+  # slice-m4 files were missing from scripts/ci-test-timings.json, bun weighs a missing file at the table median
+  # (~87 ms), and they all landed in leg 2's contiguous range. The table was refreshed, unmeasured files now get an
+  # estimate + a ::warning::, and the 4th leg is headroom for 1.7× runner variance — see the ci-slices.ts header).
+  # The leg COUNT is written once, as the matrix list. (S437: the native
   # bootstrap lives outside the bunfig test root, so a plain `bun test` never runs it; S468:
   # self-host-v2-lexer runs in `integration`, not here.)
   # ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -542,7 +547,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        leg: [1, 2, 3]
+        leg: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
