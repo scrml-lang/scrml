@@ -64,3 +64,42 @@ origin/main merged in again (#2433, #2434); base for this round is main 912908f7
 Checked: the reviewer's c1-c13 against their base and old-head results; 26 component/field shapes clicked on base and here; the parity probes;
 ESM output executed, a component page included; 352 corpus files equal to main (one stdlib file differs in its path-derived build id).
 `@zork = 3` is refused in some positions and accepted in others (table in the ledger), so "any undeclared write" was too wide a claim.
+
+## S493 — landing bar, written BEFORE this round's evidence
+The PR's own required property is PARITY: "an importer behaves exactly like the declaring file; a legal
+write that works today still works; nothing else changes."
+Bar: **#2436 merges when no shape exists where a write to an IMPORTED engine behaves differently from the
+same shape in the declaring file.** A hole that affects the declaring file equally is NOT this PR's to
+close: it is filed and fixed on its own. Absolute-consequence worsenings that parity alone does not cover
+are weighed separately, on measured adopter exposure, and recorded either way.
+
+## S493 — r2 MED: reproduced, and it is PRE-EXISTING, not this PR's
+Probe `zz-probe-s493.browser.test.js` (deleted before commit; cases folded into the real test file).
+Engine: `Idle -rule-> Busy -rule-> Done`. The move attempted is the ILLEGAL `Idle -> Done`.
+
+| shape | main 4cbc2eadc | this branch 83109a1f9 |
+|---|---|---|
+| component (its file imports the engine) in a PLAIN slot | write LOST to a phantom cell, silent | **refused, E-ENGINE-INVALID-TRANSITION** ✓ |
+| same component in an `<each>` row | write LOST to a phantom cell, silent | commits UNCHECKED, Idle→Done |
+| same, callback in an interpolated attribute | write LOST, silent | commits UNCHECKED |
+| same, with `show=(…)` present | write LOST, silent | commits UNCHECKED |
+| **same-file engine, block arrow in an `<each>` row** | **commits UNCHECKED** | commits UNCHECKED (unchanged) |
+| same-file engine, bare assign in an `<each>` row | refused ✓ | refused ✓ |
+| same-file engine, block arrow in a PLAIN slot | refused ✓ | refused ✓ |
+
+So PARITY HOLDS on the branch: in an `<each>` row the importer and the declaring file both commit
+unchecked. The hole is NOT introduced here — it is live on main today for a file's OWN engine.
+
+## S493 — root, traced (the brief's locus did NOT cover this)
+`emitEngineHandlerBody` (codegen/emit-each.ts:4588) intercepts exactly two TOP-LEVEL shapes:
+`node.kind === "assign"` with an engine-var target, and `node.kind === "call"` of `@engine.advance`.
+A handler whose write is NESTED — a block arrow `${() => { @phase = Phase.Done }}`, an expression arrow,
+a callback, an interpolated attribute, `show=(…)` — parses as `arrow`/`call`/etc., falls through both
+branches, returns `null`, and the fallback emits a bare `_scrml_cs_reactive_set("phase", v)`.
+Emitted proof, same page, same chunk: plain slot gets
+`const { __scrml_engine_port_phase: … } = _scrml_modules[…]` + `…_port.set(v)`; the `<each>` row gets
+`_scrml_cs_reactive_set("phase", Phase.Done)` and no port alias at all (the alias is then pruned by the
+post-emit unused-port sweep in emit-client.ts, because nothing references it).
+The resolver is NOT at fault: with S493_DEBUG the engines map is identical for both pages
+(`app.scrml … resolved=["phase"]`), so `buildEngineBindingsMap` carries the port in both.
+`<each>` and `${for…lift}` share this interceptor (Bug 65, S157), so both row forms have the hole.

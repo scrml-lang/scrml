@@ -309,6 +309,34 @@ describe("a component reads and writes the engine its own file imports", () => {
       expect(new Set(shown())).toEqual(new Set(["[BUSY]"]));
     }, 30000);
   }
+
+  // S493 — PARITY PIN, not a pin of correct behaviour. In an `<each>` row the row-handler builder is
+  // handed no engine context (`emit-each.ts finishEachExprHandler`), so a write nested in a block arrow
+  // reaches the cell UNCHECKED. That hole is `g-engine-write-in-function-handler-bypasses-rule-s491`
+  // ("<each> row handlers … emit-each.ts passes no engine context"), it is live on main for a file's OWN
+  // engine, and this PR neither opens nor closes it. What this PR owes is PARITY, and that is what is
+  // asserted: an importer in an `<each>` row behaves exactly as the declaring file does there. When the
+  // each-row hole is closed, BOTH sides become refusals and this test must be updated in step.
+  test("in an <each> row the importer matches the declaring file — both unchecked (known gap)", async () => {
+    const row = (body) => `<rows> = [{ id: 1 }]\n<ul><each in=@rows key=@.id><li>${body}</li></each></ul>`;
+
+    const imported = mount({ "eng.scrml": ENG, "pad.scrml": pad(), "app.scrml": page(PAD, row("<Pad/>")) });
+    expect(imported.errors).toEqual([]);
+    expect(imported.slots("phase").length).toBe(1);
+    // b0 is the ILLEGAL Idle -> Done move.
+    expect(await click("#b0")).toBe("");
+    const importerPhase = imported.read("phase");
+
+    const declaring = mount(inOneFile({
+      decls: "<rows> = [{ id: 1 }]",
+      body: row(handlers((t) => `\${() => { @phase = Phase.${t} }}`)),
+    }));
+    expect(declaring.errors).toEqual([]);
+    expect(await click("#b0")).toBe("");
+
+    expect(importerPhase).toBe(declaring.read("phase"));
+    expect(importerPhase).toBe("Done"); // unchecked on BOTH sides — the gap above
+  }, 30000);
 });
 
 describe("a cell that only shares the engine's name is not the engine", () => {

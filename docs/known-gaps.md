@@ -7376,7 +7376,11 @@ intercepted and validated against the FROM-state's `rule=`"; §51.0.D: an import
 
 `@phase.advance(Phase.Nope)` on an imported engine always throws the TypeError, under `rule=*` too. A module compiled in LIBRARY mode refuses
 every engine write (E-CODEGEN-INVALID-LOGIC), its own engine's included; a `<engine name=Flow for=Phase>` cannot be imported as `Flow` for
-`@st: Flow` (E-IMPORT-004); and `<phase/>` for an engine exported by list is E-ENGINE-MOUNT-NOT-ENGINE. None of these is silent.
+`@st: Flow` (E-IMPORT-004); and `<phase/>` for an engine exported by list is E-ENGINE-MOUNT-NOT-ENGINE. In a COMPONENT's file every bare
+PAYLOAD variant form is E-CODEGEN-INVALID-LOGIC — `@phase = .Busy(4)`, `() => @phase = .Busy(4)`, `@phase.advance(.Busy(4))` and its arrow
+form alike — where the same four on a PAGE that imports the engine are accepted; measured unchanged on main 4cbc2eadc and on this branch,
+so the newly-accepting claim above is the page's, not a component's (write `Phase.Busy(4)` there). Related, narrower:
+[[g-engine-bare-variant-write-in-block-arrow-s491]]. None of these is silent.
 
 ### g-component-cell-name-clash-unchecked-s491 — two components import different engines both named `phase`, or the page has its own `<phase>`: their writes are unchecked and share one cell, exit 0 — `NEW S491; HIGH; open`
 
