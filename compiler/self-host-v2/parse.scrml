@@ -3866,6 +3866,11 @@ ${
     // `;`, or before the first depth-0 token on a later line (the old line-end recovery,
     // skipToLineEnd), the enclosing block's closer or the end of the tokens — each of which
     // ends a statement, so the close counts as found.
+    // s492-parse-hygiene-r8 (#2423 r7 review LOW-3) — KNOWN GAP g-boot-gen-body-markup-text-brace-s492: the brace
+    // match counts a `}` / `{` in markup TEXT (`const m = <p>}{</p>;` in a generator's body), so the refusal ends
+    // inside the element and the rest of the body is read as code (r7 review b03, b12, e25). impl#1 and this file's
+    // plain-function reader mis-split the same text (b01, x02, x03) — the §4.6 block-splitter class, not the
+    // refusal's; pinned in parse-refusal-hygiene-s490.test.js ("r8 LOW-3").
     type RefusedEnd:struct = { end: int, closed: boolean }
 
     fn refusedEnd(tp: TP, from: int, want: string) -> RefusedEnd {
@@ -12413,6 +12418,14 @@ ${
     //     arbitrary expressions"), never the next declaration: `cb: Fn = function inner(x: int) -> int { … }`,
     //     `o: Obj = { run: function* step() { … } }`, `k: int =⏎ given x { … }`. After a token that ENDS an operand
     //     (`g(a: int function okE()`) the stops stand.
+    //   - s492-parse-hygiene-r8 (#2423 r7 review LOW-1) — the accepted trade-off: on MALFORMED input whose last head
+    //     token wants an operand (`a: int =`, `foo(`, `[1,`, `x +`, `x >`, `x *`, `x!`, `f(x in`), a line-start NAMED
+    //     function on the next line is read as the value, so the refusal takes it (its own errors unreported) and the
+    //     unclosed head leaks a parse cascade — the file is refused either way. The well-formed n15
+    //     (`a: int =⏎function okF() … },⏎b: int) { … }`) reads the same up to okF's `}`, and the ruling's SHALL
+    //     (pa-ruled S490-gen-refusal-extent-own-braces) is about well-formed input, so n15 wins. Refinement idea, not
+    //     built: exempt a line-start named `function` in value position only when its `}` is followed by `,`, `)` or
+    //     an operator. Pinned as current behavior ("r8 LOW-1").
     // Every token it reads is inside the refusal, so a block of malformed heads is read linearly.
     fn genFallbackEnd(tp: TP, from0: int) -> GenEnd {
         let open: string[] = [];
@@ -12531,6 +12544,10 @@ ${
     // (Not: `lift`, `fail`, `return` and the declarations — §7.2.2 rule 3: "a declaration, `return`, `fail` or `lift`
     // is a statement, not an expression"; `server` — §7 gives no `server` function EXPRESSION; `try` and `import(…)` —
     // not scrml, §19 / §21.3.2. `new`, a lambda, markup `<…>` and a template begin an expression but are no stop.)
+    // s492-parse-hygiene-r8 (#2423 r7 review NIT O8) — `match` here is DEAD: no stop it could suppress fires at a
+    // `match`. The line-start stop already exempts it unconditionally (isMatchKw), and the other two stops are
+    // function-only (genFnAhead: `function*` / `fn*`; namedFnAt: a named `function` / `fn` / `server`). It is kept
+    // so the list stays SPEC's list of expression-starting words (deleting it is a no-op; the r7 mutant survived).
     fn genValueKwAt(tp: TP, j: int, open: string[]) -> boolean {
         const at: TP = tpAtTok(tp, j);
         if (!(isWord(at, "function") || isWord(at, "fn") || isWord(at, "match") || isWord(at, "given") || isWord(at, "if"))) return false;
@@ -12541,6 +12558,16 @@ ${
     // r7 — toks[k] wants an operand after it: `=`, an opener `(` / `[`, `,`, `:`, `?`, `=>`, an arm's `:>`, a prefix
     // `!`, a binary operator (not the `>` of a `->` — a type follows that), a spread `...`, or a word that takes a value
     // (`return`, `yield`, `throw`, `await`, `in`, `of`, `else`, `lift`, `fail`).
+    // s492-parse-hygiene-r8 (#2423 r7 review LOW-2) — two entries of the list never match a token, as lex.scrml
+    // tokenizes: an arm's `:>` is TWO tokens, `:` then `>` (there is no `:>` token kind), and the `>` entry covers it
+    // (the r7 mutant dropping the `:>` entry is equivalent); a spread `...` is THREE Dots (munchDot), so the spread
+    // entry is dead and a word after a spread is NOT in value position here — KNOWN GAP
+    // g-boot-gen-fallback-spread-not-operand-s492 (`xs: int[] = [0, ...⏎if (c) { … } else { … }]` stops at the
+    // line-start `if`; a code change, out of r8's comment-only scope). `!` is read as the PREFIX operator §7.2.2 rule
+    // 2 lists; a `!` glued after an operand is never negation in scrml — it opens a `!{ … }` failure handler (§19)
+    // or marks a failable function head (`fn(x: int)! -> T`, §19.4.1) — and in those well-formed uses the next token
+    // is `{`, an error type or `->`, never a word genValueKwAt exempts, so the prefix reading changes nothing there;
+    // a bare `x!` ending a line is no scrml form (r7 review m14: the LOW-1 trade-off in genFallbackEnd's comment).
     fn genWantsOperand(tp: TP, k: int) -> boolean {
         const p: PTok = tp.toks[k];
         if (p.cls == TC.Punct) {

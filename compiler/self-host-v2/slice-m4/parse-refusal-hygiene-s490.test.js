@@ -1089,3 +1089,126 @@ describe("r7 — value position: the operand test's edges (pins for the r7 mutan
     expect(shown(src)).toContain(T031);
   });
 });
+
+// ---- r8 (#2423 r7 review: CLEAN with LOWs) — pins only; parse.scrml changed in comments alone ----------------------
+describe("r8 LOW-2 — pins for the r7 review's surviving operand-test mutants: each operand-wanting token, in value position", () => {
+  // The r7 review mutated genWantsOperand's token list one entry at a time; eleven mutants survived because no pin put
+  // a STOP-firing word (a named `function` / `fn` mid-line, a line-start `if`, a named `function*` in an expression's
+  // `{`) right after that token. Each probe below is well-formed (§7.3.2 "Default values are arbitrary expressions";
+  // §7.2.2 rule 2 lists each token as one that cannot end an expression) and reaches the fallback (its message carries
+  // READ); the refusal runs through the generator's body and the next declaration's E-TYPE-031 and the markup's
+  // E-SCOPE-001 are kept. (O15, the spread `...` entry, is not pinned: a spread lexes as three Dots, so that entry
+  // never matches — see genWantsOperand's comment and gap g-boot-gen-fallback-spread-not-operand-s492.)
+  const OKE = "function okE() -> int { const bad: int = \"s\"; return 1; }";
+  const T031 = "E-TYPE-031@\"s\"";
+  const Q = "E-SCOPE-001@undeclaredQ";
+  const R = (decl) => P(`\${\n${decl}\n${OKE}\n}\n<p>\${undeclaredQ}</p>`);
+  const whole = (decl) => {
+    const src = R(decl);
+    expect(shown(src).sort()).toEqual([UNS + "@" + decl, Q, T031].sort());
+    expect(errs(src).find((d) => d.code === UNS).message).toContain(READ);
+  };
+  const first = (src) => { const e = errs(src)[0]; return src.slice(e.span.start, e.span.end); };
+  test("O1 `<` (a comparison: its `<` group is skipped by genInner, the token still wants an operand)", () => {
+    whole("function* g(b: bool = x < function k() -> int { return 1; }) {\n  yield 1;\n}");
+  });
+  test("O2 `?` (a spaced conditional `?`, §7.2.2 rule 2) before a NAMED function", () => {
+    whole("function* g(cb: Fn = c ? function k(x: int) -> int { return x; } : d) {\n  yield 1;\n}");
+  });
+  test("O3 `=>` (the reviewer's v10: a lambda whose body is a named function)", () => {
+    whole("function* g(cb: Fn = (x) => function k() -> int { return 1; }) {\n  yield 1;\n}");
+  });
+  test("O4 prefix `!` before a named `fn`", () => {
+    whole("function* g(a: bool = !fn k() -> bool { return true; }) {\n  yield 1;\n}");
+  });
+  test("O11 `+` at a line end, a line-start `if` expression after it", () => {
+    whole("function* g(a: int = 1 +\n    if (c) { 1 } else { 2 }) {\n  yield a;\n}");
+  });
+  test("O12 `??` (the reviewer's v16) before a named function", () => {
+    whole("function* g(cb: Fn = d ?? function k() -> int { return 1; }) {\n  yield 1;\n}");
+  });
+  test("O13 a value-match arm's `:>` inside an expression's `{e`: a named `function*` there is the arm's value", () => {
+    whole("function* g(o: Fn = match x { _ :> function* step() { yield 2; } }) {\n  yield 1;\n}");
+  });
+  test("O14 the infix `in` (§7.2.2 rule 2) at a line end, a line-start `if` expression after it", () => {
+    whole("function* g(a: bool = key in\n    if (c) { m } else { n }) {\n  yield 1;\n}");
+  });
+  test("O10 an ANONYMOUS generator's `(` is its own parameter list (`(p`): a default in it is `(d`, its named function the value", () => {
+    whole("function* (cb: Fn = function inner(x: int) -> int { return x; }) {\n  yield 1;\n}");
+  });
+  test("O9 a `,` ends the default even with a comparison `<` open above it (genInner, not the stack top): a parameter follows", () => {
+    // m02-style (malformed: the list never closes) — after the `,` the scan is back in the parameter list, so the
+    // line-start declaration is the next declaration: the refusal stops before it and its own error is reported.
+    const src = R("function* g(a: bool = x < y,\n" + OKE);
+    expect(first(src)).toBe("function* g(a: bool = x < y,");
+    expect(shown(src)).toContain(T031);
+  });
+});
+
+describe("r8 LOW-1 — a MALFORMED head whose last token wants an operand takes the next named function (accepted trade-off, pinned)", () => {
+  // CURRENT behavior, pinned on purpose. The fallback cannot tell `a: int =⏎function okF() … }` (malformed: the default
+  // and the list never close) from the well-formed n15 `a: int =⏎function okF() … },⏎b: int) { … }` until AFTER
+  // okF's `}` — at the line-start `function` both read the same, and r7 (genValueKwAt) gives the word to the value,
+  // which n15 needs (the ruling's SHALL is about WELL-FORMED input; pa-ruled S490-gen-refusal-extent-own-braces).
+  // The cost on malformed input: okF is inside the refusal (its own E-TYPE-031 "t" is not reported) and the unclosed
+  // head leaks a parse cascade; the file is refused either way. Refinement idea (not built — a code change, out of
+  // this round): exempt a line-start NAMED `function` in value position only when its `}` is followed by `,` `)` or
+  // an operator (parse.scrml genFallbackEnd's comment says the same).
+  const OKF = "function okF() -> int { const bad2: int = \"t\"; return 1; }";
+  const OKE = "function okE() -> int { const bad: int = \"s\"; return 1; }";
+  const M = (head) => P(`\${\n${head}\n${OKF}\n${OKE}\n}\n<p>\${undeclaredQ}</p>`);
+  const takesNext = (head) => {
+    const src = M(head);
+    const es = errs(src);
+    expect(src.slice(es[0].span.start, es[0].span.end)).toBe(head + "\n" + OKF);
+    const s = shown(src);
+    expect(s).not.toContain("E-TYPE-031@\"t\"");
+    expect(s).toContain("E-TYPE-031@\"s\"");
+    expect(es.map((d) => d.code).sort()).toEqual([UNS, "E-PARSE-TRAILING", "E-PARSE-UNCLOSED", "E-TYPE-031"]);
+  };
+  test("m01 `=`, m04 an open call `(`, m10 an open array `[1,`, m17 `in` in an open call", () => {
+    takesNext("function* g(a: int =");
+    takesNext("function* g(a: int = foo(");
+    takesNext("function* g(a: int[] = [1,");
+    takesNext("function* g(a: int = f(x in");
+  });
+  test("m05 `+`, m06 `>`, m13 `*` at the line end", () => {
+    takesNext("function* g(a: int = x +");
+    takesNext("function* g(a: bool = x >");
+    takesNext("function* g(a: int = x *");
+  });
+  test("m14 `x!` — a `!` glued AFTER an operand is no prefix `!`, but genWantsOperand reads every `!` as one (no form follows it here)", () => {
+    // In scrml a `!` after an operand is never negation: it begins a `!{ … }` failure handler (§19, `expr !{ … }`) or
+    // marks a failable function head (`fn(x: int)! -> T`, §19.4.1); §7.2.2 rule 2 lists `!` only as a PREFIX operator.
+    // A bare `!` ending a line after an operand is no scrml form, so this input is malformed whichever way `!` is
+    // read; in the well-formed postfix uses the next token is `{`, an error type or `->` — never an exempted word.
+    takesNext("function* g(a: int = x!");
+  });
+  test("CONTRAST n15 (well-formed: okF IS the default, then `,` and another parameter): one refusal through the body", () => {
+    const decl = "function* g(a: int =\n" + OKF + ",\nb: int) { yield a; }";
+    const src = P(`\${\n${decl}\n${OKE}\n}\n<p>\${undeclaredQ}</p>`);
+    expect(shown(src).sort()).toEqual([UNS + "@" + decl, "E-SCOPE-001@undeclaredQ", "E-TYPE-031@\"s\""].sort());
+  });
+});
+
+describe("r8 LOW-3 — markup text `}` in a generator body ends the refusal (gap g-boot-gen-body-markup-text-brace-s492, pinned)", () => {
+  // CURRENT behavior, pinned; filed as its own gap (docs/known-gaps.md). The body's brace match (refusedEnd) counts a
+  // `}` in markup TEXT (`<p>}{</p>`): the refusal ends inside the element, the rest of the body is read as code (its
+  // `yield` refused again) and later errors can be lost (e25: the markup's E-SCOPE-001). impl#1 and the bootstrap's
+  // PLAIN function reader mis-split the same text (below) — the §4.6 block-splitter class, not this PR's.
+  const OKE = "function okE() -> int { const bad: int = \"s\"; return 1; }";
+  const B = (decl) => P(`\${\n${decl}\n${OKE}\n}\n<p>\${undeclaredQ}</p>`);
+  test("e25 `<p>}{</p>`, b03 `<p>}</p>`, b12 (`<p>}</p>` after a default — the fallback's own brace match)", () => {
+    expect(shown(B("function* g(a: int) {\n    const m = <p>}{</p>;\n    yield a;\n}"))).toEqual([
+      UNS + "@function* g(a: int) {\n    const m = <p>}", UNS + "@yield", "E-TYPE-031@\"s\""]);
+    expect(shown(B("function* g(a: int) {\n    const m = <p>}</p>;\n    yield a;\n}"))).toEqual([
+      UNS + "@function* g(a: int) {\n    const m = <p>}", "E-UNQUOTED-DISPLAY-TEXT@}", UNS + "@yield", "E-TYPE-031@\"s\""]);
+    expect(shown(B("function* g(a: int = 1) {\n    const m = <p>}</p>;\n    yield a;\n}"))).toEqual([
+      UNS + "@function* g(a: int = 1) {\n    const m = <p>}", "E-UNQUOTED-DISPLAY-TEXT@}", UNS + "@yield", "E-TYPE-031@\"s\""]);
+  });
+  test("the same text in a PLAIN function (b01 / x03) is mis-split by the plain reader too: not this PR's class", () => {
+    const s = shown(B("function h(a: int) -> int {\n    const m = <p>}{</p>;\n    return a;\n}"));
+    expect(s).toContain("E-CELL-ANGLE-READ@<p>");
+    expect(s).toContain("E-PARSE-EXPR@<");
+  });
+});
