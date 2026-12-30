@@ -6989,7 +6989,8 @@ export function serverFreshCallees(js, sources) {
       const c = cand.get(m[0]);
       if (!c) continue;
       // (j3) r8 LOW-2: a mention in a comment or a string / template literal is no code — not read (a commented or quoted
-      // `N()` is neither a call to count nor a use to refuse; soundness is (j2) + (j5), above)
+      // `N()` is neither a call to count nor a use to refuse; soundness is (j2) + (j5), above). r7's reading (such a mention
+      // refuses — the review's A6, inverted) is sound too, only narrower: it refuses a program for a comment (§38x (38) pin)
       if (nonCode[m.index]) continue;
       let p = m.index - 1;
       while (p >= 0 && /\s/.test(s[p])) p--;
@@ -7132,6 +7133,8 @@ function sourceNonCodeMask(s) {
     }
     let end = -1;
     if (ch === "/" && s[i + 1] === "/" && s[i - 1] !== ":") end = lineEnd(i);
+    // (an unclosed `/*` runs to the end — mutant A4, ending it nowhere, is equivalent: in a logic block impl#1 refuses the
+    // compile (E-CTX-003, measured r8), so no name is admitted, and in prose the mask only feeds the cross-check)
     else if (ch === "/" && s[i + 1] === "*") { end = s.indexOf("*/", i + 2); end = end === -1 ? s.length : end + 2; }
     else if (ch === "<" && s.startsWith("<!--", i)) { end = s.indexOf("-->", i + 4); end = end === -1 ? s.length : end + 3; }
     if (end !== -1) { mask.fill(1, i, end); i = end; continue; }

@@ -8361,8 +8361,8 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     // LOW-1: the headline program with `load` renamed to a word impl#1's runtime spells as a property / in a comment
     // (`.count`, `double-submit cookie`, `.get(`, `.query(`) — granted at r6, refused at r7 (a token scan of the server
     // artifact), granted again: those words are no identifier of the compiled program. Two stay refused, each for an
-    // IDENTIFIER of the compiled program: `fetch` (the client runtime references the host's `fetch` — (j2)) and `run`
-    // (the server runtime binds a parameter / local `run` — (j5)); telling a local binding from the program's `N` is
+    // IDENTIFIER of the compiled program: `fetch` (the server runtime references the host's `fetch`) and `run` (the
+    // server runtime binds a parameter / local `run`) — (j5); telling a local binding from the program's `N` is
     // scope and value flow (the PERMANENT form, g-fix-s66-server-call-fresh-interim-s492), not this rule
     for (const name of ["submit", "count", "get", "query"]) grants(`server ${name}`, H(name), "<xs:Task[replace]=[]/>");
     for (const name of ["fetch", "run"]) refused(`server ${name}`, H(name), "the project may mutate a value in place");
@@ -8383,8 +8383,29 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     expect(CODE.map((x) => [x, [...sf([cli(x), srv("")], S1)]])).toEqual(CODE.map((x) => [x, []]));
     // f1 (a server body calls `load()` in process): impl#1's peer `async function load(` and the call are identifiers —
     // still refused (compiled: §38x (37) "f1: a server body calls load()", whose count balances, so only (j5) refuses it)
+    // the source side: a mention in a comment or a string literal is not read — granted (r7 refused a comment mention)
+    const SRC = ["// load() fetches the rows", "/* load */", "<!-- load() -->", "const u = \"load()\"", "const u = 'load'", "const u = `load()`"];
+    expect(SRC.map((x) => [x, [...sf([cli(""), srv("")], [{ text: S1[0].text + "\n" + x, closure: true }])]])).toEqual(SRC.map((x) => [x, ["load"]]));
+    // ... and the lexer's edges, each with a REAL second call it must read (two stub references): a prose apostrophe opens
+    // no string; a string ends at its line; a `//` right after `:` (a URL) opens no comment; braces inside a template's
+    // `${…}` are counted (an object literal's `}` does not end it); an escaped backtick does not end a template
+    const two = [cli("_scrml_fetch_load_4();"), srv("")];
+    const EDGE = ["<p>don't</p> <b onclick={ @xs = load() }/>", "<p>say \"hi</p>\n<b onclick={ @xs = load() }/>", "<p>https://x.org</p> <b onclick={ @xs = load() }/>", "const u = `${ {} + \"`\" }`; return load()"];
+    expect(EDGE.map((x) => [x, [...sf(two, [{ text: S1[0].text + "\n" + x, closure: true }])]])).toEqual(EDGE.map((x) => [x, ["load"]]));
+    expect([...sf([cli(""), srv("")], [{ text: S1[0].text + "\nconst u = `a \\` load()`", closure: true }])]).toEqual(["load"]);
     // JS acorn cannot parse admits nothing (fail closed), on either side
     expect([[...sf([cli(""), srv("const = ;")], S1)], [...sf([cli("const = ;"), srv("")], S1)]]).toEqual([[], []]);
+    // ... including a THIRD artifact beside a well-formed pair: what it holds is unread, so nothing is admitted
+    expect([...sf([cli(""), srv(""), { label: "x", key: "libraryJs", code: "load( ;" }], S1)]).toEqual([]);
+    // (j1) read as JS: the route is the string first argument of the stub's own first `_scrml_fetch_with_csrf_retry` call
+    // (another call before it is not its route — granted); a fetch in a function NESTED in the stub is not its body; a
+    // route is served only by a `path:` property (another key with the route's value serves nothing)
+    const stubWith = (body) => ({ label: "c", key: "clientJs", code: `async function _scrml_fetch_load_4() {\n${body}\n}\n_scrml_fetch_load_4();\n` });
+    expect([
+      [...sf([stubWith(`  other("/_scrml/x");\n  return await _scrml_fetch_with_csrf_retry("${R}", "POST", "{}");`), srv("")], S1)],
+      [...sf([stubWith(`  const g = () => _scrml_fetch_with_csrf_retry("${R}", "POST", "{}");\n  return 1;`), srv("")], S1)],
+      [...sf([cli(""), { label: "s", key: "serverJs", code: `export const r = { route: "${R}" };` }], S1)],
+    ]).toEqual([["load"], [], []]);
     // LOW-2: the r7 review's p3 / p6 — a real comment opener after a `//` inside a string (`"http://x" /*`) or a URL
     // (`https://… <!--`). r7 masked from the `//` to the line's end, missed the opener, and read the comment's `return
     // load()` as a third call, balancing the cell initialiser's doubled stub reference (granted). r8 reads the string /
