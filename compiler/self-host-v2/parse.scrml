@@ -12325,7 +12325,9 @@ ${
         if (bad >= 0 && tp.i + bad < from) from = tp.i + bad;
         const pn: int = genParamNotName(view, h.params);
         if (pn >= 0 && tp.i + pn < from) from = tp.i + pn;
-        if (bad < 0 && pn < 0 && h.tp.i < view.toks.length - 1) {
+        // (a head the reader read to its view's end stopped at the bound — a later head, a declaration word, a `;`, a
+        // closer, the end: never `route` nor `{` — so it takes the fallback below)
+        if (bad < 0 && pn < 0) {
             // a server generator's author route (§37.3), after the head
             const t: TP = genRouteAttr(tpAtTok(tp, from));
             if (isP(t, "{")) {
@@ -12439,9 +12441,10 @@ ${
         return { r: { end: tp.toks.length - 1, closed: false }, note: genNoBodyNote() };
     }
 
-    // The open groups after toks[j] (genFallbackEnd's kinds). A `<` opens only outside an expression `{e` (there it
-    // is a comparison), and a `>` closes one (an arrow's `>`, touching its `-`, never does); a closer first closes
-    // the `<`s left open above its own group (a comparison read as one), then its group if that is its kind.
+    // The open groups after toks[j] (genFallbackEnd's kinds). A `<` opens one (inside an expression `{e` — a
+    // comparison — it is never consulted: no stop applies there, and the `{e`'s `}` closes past it), and a `>` closes
+    // one (an arrow's `>`, touching its `-`, never does); a closer first closes the `<`s left open above its own group
+    // (a comparison read as one: `a: bool = x < y)`), then its group if that is its kind.
     fn genGroups(tp: TP, j: int, open: string[]) -> string[] {
         const x: PTok = tp.toks[j];
         if (x.cls != TC.Punct) return open;
@@ -12450,10 +12453,7 @@ ${
             if (open.indexOf("{e") < 0 && genTypeBrace(tp, j, open)) return open.concat(["{t"]);
             return open.concat(["{e"]);
         }
-        if (tk(x, "<")) {
-            if (open.indexOf("{e") < 0) return open.concat(["a"]);
-            return open;
-        }
+        if (tk(x, "<")) return open.concat(["a"]);
         if (tk(x, ">")) {
             if (genArrowAt(tp, j)) return open;
             if (open.length > 0 && open[open.length - 1] == "a") return open.slice(0, open.length - 1);

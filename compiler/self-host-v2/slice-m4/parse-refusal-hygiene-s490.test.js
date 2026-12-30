@@ -37,6 +37,8 @@ const ROLE = "type Role:enum = { Admin, Editor, Viewer }\n";
 const NOT_FOUND = "its close was not found";
 // r6 — a generator whose head the function-head reader does not read: its extent read by the head's brackets
 const READ = "its extent is read by the head's brackets: the refusal runs through the body written after it";
+// r6 — a generator whose head the reader reads and whose body closes: the message carries no note at all
+const PROVEN = /so the whole declaration is refused and its body is not read$/;
 
 // ---- item 1: one mechanism (parse.scrml refusedEnd / refuseWhole) ----------------------------------
 // Red on base: the refusal named a HEAD (`transitions {`, `const`, the `<` of a lifted element, a parameter
@@ -450,11 +452,11 @@ describe("r2 LOW-2 + LOW-3 — a generator's head is read by the parser's own fu
       "server function* g() route=\"/a\" { yield 1; }",          // G01
       "function* g() -> fn (x: int) => int { yield 1; }",       // a `fn` TYPE is a type, not the next declaration
     ]) {
-      expect(whole(decl)).not.toContain(NOT_FOUND);
+      expect(whole(decl)).toMatch(PROVEN);
     }
     // K11: the `:` spelling is the reader's own named E-PARSE-FN — it reads on, so a body on the next line is the body
-    expect(whole("function* g(): int\n{ yield 1; }")).not.toContain(NOT_FOUND);
-    expect(whole("function* g()! : E\n{ yield 1; }")).not.toContain(NOT_FOUND);
+    expect(whole("function* g(): int\n{ yield 1; }")).toMatch(PROVEN);
+    expect(whole("function* g()! : E\n{ yield 1; }")).toMatch(PROVEN);
   });
   test("r6: a head the reader rejects, continued on the next lines (`(…)`, then an Allman `{`), is one declaration — refused whole", () => {
     // (r2–r5 cut it at the head's first line and read `(a: T)` and the body as code)
@@ -668,7 +670,7 @@ describe("r4 MED-1 — a generator refused fail-closed covers its BALANCED state
     }
     // read as ever (the reader takes the head; its body found): d2 (`:` named), d6 (failable), d12 (export)
     for (const decl of ["function* g(): int {\n  yield 1;\n}", "function* g()! MyErr -> int {\n  yield 1;\n}", "export function* g() -> int {\n  yield 1;\n}"]) {
-      expect(whole(decl)).not.toContain(NOT_FOUND);
+      expect(whole(decl)).toMatch(PROVEN);
     }
   });
   test("a2–a8: a `{` on the head's line after text the reader does not take, a lambda / match default, keyword-named fields", () => {
@@ -756,7 +758,7 @@ describe("r4 LOW-2 — a generator's refusal never ends inside a template litera
     const slot = "function* g() -> int x = `a${\n1}b`";
     expect(shown(L(slot + "\n" + OKE))).toEqual([UNS + "@" + slot, "E-TYPE-031@\"s\""]);
   });
-  test("the line cut (headLineEnd) carries the head's line to a template's END line", () => {
+  test("a template is one unit: a line start inside it is no line start (r6: the fallback's line rule; r4: headLineEnd)", () => {
     const src = L("function* g() -> (int x = `a${\n1}b`\n" + OKE);
     expect(shown(src)).toContain(UNS + "@function* g() -> (int x = `a${\n1}b`");
     expect(shown(src)).toContain("E-TYPE-031@\"s\"");
@@ -890,7 +892,7 @@ describe("r5 — the cut is the HEAD's, never the body's: once an author `{` is 
     // the `}` closed the enclosing block)
     const g3 = "function* g() -> int x = {\n  a: 1\n}";
     expect(shown(R(g3 + " " + h)).sort()).toEqual([UNS + "@" + g3, UNS + "@" + h, Q, T031].sort());
-    // inside a group left open: the extent is rejected, and the line cut (headLineEnd) stops before h too
+    // inside a group left open: the fallback stops before h too (r6; r5: the line cut, headLineEnd)
     const g2 = "function* g() -> (int";
     const src = R(g2 + " " + h);
     expect(shown(src)).toContain(UNS + "@" + g2);
@@ -921,9 +923,10 @@ describe("r6 — the generator's extent is the function declaration's: parseFnHe
       "function* g(\n  a: int,\n  b: int\n)\n  -> int\n{\n  yield a;\n}",  // every part on its own line
       "function* g(a: int)\n{\n  function helper() -> int { return 1; }\n  yield helper();\n}",  // a declaration in the body
       "function* g()! E\n{\n  yield 1;\n}",
+      "function* g()!\n{\n  yield 1;\n}",                                 // a bare `!`: the reader sees the body `{` (its view holds it)
       "server function* g() -> int\n  route=\"/a\"\n{\n  yield 1;\n}",
     ]) {
-      expect(whole(decl)).not.toContain(NOT_FOUND);
+      expect(whole(decl)).toMatch(PROVEN);
     }
   });
   test("MED-1: a head the reader does not read, continued on the next line with no bracket open — one refusal through the body", () => {
@@ -956,6 +959,10 @@ describe("r6 — the generator's extent is the function declaration's: parseFnHe
     // the reader takes `=`, `fn`, `(`, `x: int` as parameters and stops at the lambda's `)`: its `{` is NOT the body
     expect(whole("function* g(cb: int = fn(x: int) -> int {\n  return x;\n}) -> int {\n  yield 1;\n}")).toContain(READ);
     expect(whole("function* g(f = run(x) { return 1; }) {\n  yield 1;\n}")).toContain(READ);
+  });
+  test("a comparison `<` in a default is no group: the list's `)` closes past it (a `<` is closed by the closer of its group)", () => {
+    expect(whole("function* g(a: bool = x < y) {\n  yield 1;\n}")).toContain(READ);
+    expect(whole("function* g(a: bool = [x < y]) {\n  yield 1;\n}")).toContain(READ);
   });
   test("the fallback: a record type's `{` after `:` / `->` / `<` / `|` / a `,` in `<…>` is head text; after `=` an expression's", () => {
     expect(whole("function* g() -> Map<string, {a: int}> {\n  yield 1;\n}")).toContain(READ);
