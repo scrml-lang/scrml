@@ -8395,7 +8395,7 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     expect(EDGE.map((x) => [x, [...sf(two, [{ text: S1[0].text + "\n" + x, closure: true }])]])).toEqual(EDGE.map((x) => [x, ["load"]]));
     // (r9: the template's `load()` is a mention in a literal — refused; with the escape ignored it would be a call in code,
     // balancing the two stub references — granted)
-    expect([...sf(two, [{ text: S1[0].text + "\nconst u = `a \\` load()`", closure: true }])]).toEqual([]);
+    expect([...sf(two, [{ text: S1[0].text + "\nconst u = `a \\` x; load()`", closure: true }])]).toEqual([]);
     // JS acorn cannot parse admits nothing (fail closed), on either side
     expect([[...sf([cli(""), srv("const = ;")], S1)], [...sf([cli("const = ;"), srv("")], S1)]]).toEqual([[], []]);
     // ... including a THIRD artifact beside a well-formed pair: what it holds is unread, so nothing is admitted
@@ -8486,8 +8486,8 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     ]).toEqual(Array(6).fill([]));
     // a run the mask cannot close holds a CALL: refused, though read as code the count would balance (3 references for
     // 2 calls) — kills A4 (an unclosed `/*` ends nowhere) and O6 (an unclosed `<!--` ends nowhere)
-    expect([at("/* load()", 2), at("<!-- load()", 2), at("`load()", 2), at("const u = \"load()", 2)]).toEqual(Array(4).fill([]));
-    expect(at("load()", 2)).toEqual(["load"]); // the control: the same call in code balances
+    expect([at("/* x; load()", 2), at("<!-- x; load()", 2), at("`x; load()", 2), at("const u = \"x; load()", 2)]).toEqual(Array(4).fill([]));
+    expect(at("x; load()", 2)).toEqual(["load"]); // the control: the same call in code balances
     // O7 (a string's escaped quote): `"a\""` is ONE string — the call after it is code (granted); `"x\" load() \""` is one
     // string holding the mention (refused; read without escapes, the call is code and balances)
     expect([at("const u = \"a\\\"\"; return load()", 2), at("const u = \"x\\\" load() \\\"\";", 2)]).toEqual([["load"], []]);
@@ -8505,7 +8505,9 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
       [...sf([stubBody(`${f("/_scrml/x")}\n${f(R)}`), srv()], [{ text: S1, closure: true }])],
     ]).toEqual([["load"], []]);
     // NIT-2 O2: a stub is an `async` function — a plain `function _scrml_fetch_load_4` is none (nothing admitted)
-    expect([...sf([{ label: "c", key: "clientJs", code: STUB.replace("async ", "") + "_scrml_fetch_load_4();\n" }, srv()], [{ text: S1, closure: true }])]).toEqual([]);
+    // (its body parses without `async`: a plain `return` of the fetch — the async form of the same text is admitted)
+    const plain = (a) => ({ label: "c", key: "clientJs", code: `${a}function _scrml_fetch_load_4() {\n  return _scrml_fetch_with_csrf_retry("${R}", "POST", "{}");\n}\n_scrml_fetch_load_4();\n` });
+    expect([[...sf([plain(""), srv()], [{ text: S1, closure: true }])], [...sf([plain("async "), srv()], [{ text: S1, closure: true }])]]).toEqual([[], ["load"]]);
     // NIT-1: the compile RESULT's keys are closed (RESULT_KEY_CLASSES): each per-route chunk's `payloadJs` is client JS;
     // the runtime and the chunk boot script are not program code (not read); an unknown key or a chunk of no known shape
     // is unread
