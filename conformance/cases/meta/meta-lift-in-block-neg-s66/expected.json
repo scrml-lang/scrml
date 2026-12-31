@@ -1,0 +1,13 @@
+{
+  "id": "meta-lift-in-block-neg-s66",
+  "description": "§66.15 sibling of `meta/meta-lift-in-block-neg` (S492, lane s492-rulings-followup — the one case of the ruling's 40 with no blocker that #2453 had not siblinged): the same contract, with the component written in the §66.15 form — a zero-attribute declaration (`<myComponent:struct/>` + `renders`) — and lifted as markup (`lift(<myComponent/>)`), since a §66 declaration is not a value. Added to the legacy contract: `notCodes` E-MARKUP-001 — the declaration is read as a declaration, not an unknown element. Legacy description: §22.9 E-META-006 — `lift()` inside a `^{}` meta block. `lift` is a markup-context operation and meta is not markup context; a `^{}` block SHALL NOT contain `lift` calls (§22.9), so it fires E-META-006.",
+  "language-version": "1.0",
+  "spec": "§22.9",
+  "provenance": "ruling:user-voice-scrml.md-S490-component-migration-siblings;lane:s492-rulings-followup",
+  "rationale": "§22.9: a `^{}` block SHALL NOT contain `lift` calls (E-META-006). (§66.15 sibling — ruling:user-voice-scrml.md-S490-component-migration-siblings: the component is setup here, not the subject; §66.15.1: \"A declaration with typed attributes and a `renders` clause IS the component.\")",
+  "expect": {
+    "codes": ["E-META-006"],
+    "notCodes": ["E-MARKUP-001"],
+    "severity": { "E-META-006": "error" }
+  }
+}

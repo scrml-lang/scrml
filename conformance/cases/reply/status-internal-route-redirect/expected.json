@@ -3,6 +3,7 @@
   "description": "§41.23 A4 — a server function its page calls through the compiler's client stub returns `redirect(\"/home\")`: E-REPLY-STATUS-INTERNAL-ROUTE. The stub's client is the compiler, which cannot follow a redirect as data; the message names `navigate()` (§20.1).",
   "language-version": "1.0",
   "spec": "§41.23",
+  "provenance": "ruling:user-voice-scrml.md-S490-reply-form;lane:s490-spec-reply",
   "rationale": "§41.23 (S490, ruling:user-voice-scrml.md-S490-reply-form) A4: \"a server fn called via the compiler's client stub: 2xx only (INTERIM), other statuses a new code pointing at `fail` + `httpStatus` (§19.9.2) or `navigate()`\" — \"a `respond` whose literal status is outside 200–299, and any `redirect`, returned on that path is `E-REPLY-STATUS-INTERNAL-ROUTE`\".",
   "expect": {
     "codes": [

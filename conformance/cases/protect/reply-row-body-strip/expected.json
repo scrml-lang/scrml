@@ -3,6 +3,7 @@
   "description": "§41.23 / §14.8.9 — the scrml-source twin of `e-protect-005-pos`. A server function in a `protect=` file answers with `respond(200, headers, u)` (`scrml:reply`) instead of hand-building `new Response(JSON.stringify(u))`. The body is a value the COMPILER serializes, so E-PROTECT-005 does not fire, and the row is stripped at the egress sink like any returned row (I-PROTECT-STRIP-001).",
   "language-version": "1.0",
   "spec": "§41.23",
+  "provenance": "ruling:user-voice-scrml.md-S490-reply-form;lane:s490-spec-reply",
   "rationale": "§41.23 (S490, ruling:user-voice-scrml.md-S490-reply-form, A5): \"A `respond`, `redirect` or `noContent` call does not trigger `E-PROTECT-005`: its body is compiler-serialized\"; \"the `body` is the compiler-emitted client-egress serializer — a row is stripped by origin (`I-PROTECT-STRIP-001`)\". The original case pins what an author-serialized body costs (E-PROTECT-005, the S405 contract); this twin pins the form that keeps status and headers in the author's hands without giving up the redaction. A 2xx status on a stub-called server function is admitted (A4), so no E-REPLY-STATUS-INTERNAL-ROUTE.",
   "expect": {
     "codes": [

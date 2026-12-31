@@ -407,6 +407,9 @@ describe("helpers", () => {
     // s492 — the post-#2414 refusal of a function-value call in server code, and the no-source stdlib import
     expect(unsupportedFeature("this call through the function value `f` stands in a function that runs on the server — a function value there is not in the bootstrap (INTERIM)")).toBe("fn-value:server-call");
     expect(unsupportedFeature("`scrml:reply` — the bootstrap cannot import this stdlib module: the build supplied no source for it that the bootstrap compiles, so none of its names are imported (§41.5)")).toBe("stdlib:no-source:scrml:reply");
+    // s492 — markup used as a value in logic (`lift(<x/>)`), and a `lift` of markup outside a Tier-0 loop
+    expect(unsupportedFeature("markup as a value in logic (a function's return, an operand, an argument, a binding — §1.4, §7.4.1) is not built in the bootstrap yet")).toBe("markup:value-in-logic");
+    expect(unsupportedFeature("lifting MARKUP is in the bootstrap only in a Tier-0 `${ for (…) { … lift <li>…</li>; … } }` in markup (§17.4)")).toBe("markup:lift-target");
     // an unknown message is kept, visibly, under its backtick-stripped text — never dropped
     expect(unsupportedFeature("`zork(…)` frobs the `x` — not built")).toBe("other: `…` frobs the `…`");
     // ...but a head that is ONLY a name keeps the name, so unrelated refusals are not lumped as `other: `…``
@@ -534,12 +537,22 @@ describe("CLI — exit status is separate from the output (pa-base §8)", () => 
 // s492-rulings-followup (#2414 review, F-2414-2) — every refusal the REAL corpus produces has a feature row. A
 // message no row matches is keyed `other: …` (kept, never dropped), but an `other:` row in the report hides
 // what the bootstrap would have to build; when this fails, add a row to UNSUPPORTED_FEATURE_RULES for each
-// message it prints. Runs the whole default corpus on the bootstrap, in this process (the bundle is the one
-// `beforeAll` loaded) — the same run as `bun scripts/bootstrap-conformance.ts` (~70 s idle).
+// message it prints. Runs the whole default corpus on the bootstrap — `bun scripts/bootstrap-conformance.ts
+// --json` in a CHILD process (~70 s idle): in this process a case's runtime half can throw a trap from a
+// happy-dom event listener after its own test settled, and bun test reports that stray error as this
+// test's failure (measured S492 — `E-CONTRACT-001-RT` from a refinement case); the script tolerates it.
 describe("the real corpus: every UNSUPPORTED refusal is classified", () => {
-  test("no `other:` feature key and no message-less UNSUPPORTED (fails with the unclassified messages)", async () => {
-    const all = loadCases(join(REPO, "conformance", "cases"));
-    const r = await runBootstrapConformance(boot, all, all.length, null);
+  test("no `other:` feature key and no message-less UNSUPPORTED (fails with the unclassified messages)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "bootconf-real-"));
+    const out = join(dir, "real.json");
+    let r;
+    try {
+      const p = Bun.spawnSync(["bun", SCRIPT, "--json", out], { cwd: REPO, stdout: "pipe", stderr: "pipe" });
+      expect(p.exitCode).toBe(0);
+      r = JSON.parse(readFileSync(out, "utf8"));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
     const unclassified = [];
     for (const v of r.verdicts) {
       if (v.bucket !== "UNSUPPORTED") continue;

@@ -1293,6 +1293,8 @@ export const UNSUPPORTED_FEATURE_RULES: ReadonlyArray<[RegExp, string | ((m: Reg
   // markup
   [/^`<([\w-]+)>` is a scrml structural element/, (m) => `element:${m[1]}`],
   [/^markup as an attribute value/, "markup:attr-value"],
+  [/^markup as a value in logic/, "markup:value-in-logic"],
+  [/^lifting MARKUP is in the bootstrap only/, "markup:lift-target"],
   [/^statements in a `\$\{ … \}` logic block inside markup/, "markup:logic-statements"],
   [/at a file's top level, outside any `<program>`/, "markup:outside-program"],
   [/holds a `\$\{…\}` interpolation/, "attr:interp-template"],

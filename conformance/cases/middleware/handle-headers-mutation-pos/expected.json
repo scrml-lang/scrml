@@ -22,6 +22,7 @@
       "fails": {
         "codes": [
           "codeCounts:code 'E-MW-HEADERS-MUTATION' fired 0 time(s), expected exactly 2",
+          "emitted:E-TYPE-UNKNOWN-NAME=1",
           "missing:E-MW-HEADERS-MUTATION",
           "severity:code 'E-MW-HEADERS-MUTATION' did not fire (expected severity error)"
         ]

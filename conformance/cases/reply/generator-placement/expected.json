@@ -3,6 +3,7 @@
   "description": "§41.23 A4 — a reply yielded in a `server function*` is E-REPLY-PLACEMENT: a stream has one status, sent before its first frame, and a `yield` is frame data.",
   "language-version": "1.0",
   "spec": "§41.23",
+  "provenance": "ruling:user-voice-scrml.md-S490-reply-form;lane:s490-spec-reply",
   "rationale": "§41.23 (S490, ruling:user-voice-scrml.md-S490-reply-form) A4: \"not in `server function*` (INTERIM)\" — \"A reply returned or yielded there is `E-REPLY-PLACEMENT`\".",
   "expect": {
     "codes": [

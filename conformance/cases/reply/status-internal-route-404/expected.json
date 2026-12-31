@@ -3,6 +3,7 @@
   "description": "§41.23 A4 — a stub-called server function answers `respond(404, [])` on one path and `respond(200, [], d)` on the other: E-REPLY-STATUS-INTERNAL-ROUTE exactly once, at the 404; the 2xx reply is admitted. The message names `fail` with an `httpStatus` variant (§19.9.2).",
   "language-version": "1.0",
   "spec": "§41.23",
+  "provenance": "ruling:user-voice-scrml.md-S490-reply-form;lane:s490-spec-reply",
   "rationale": "§41.23 (S490, ruling:user-voice-scrml.md-S490-reply-form) A4: on the client-stub path a reply has \"a 2xx status only. INTERIM.\"; \"a `respond` whose literal status is outside 200–299 … returned on that path is `E-REPLY-STATUS-INTERNAL-ROUTE`, whose message names the capable forms: `fail` with an `httpStatus` variant for an error status (§19.9.2)\". The count pins that the 200 path is not reported.",
   "expect": {
     "codes": [

@@ -1,0 +1,47 @@
+{
+  "id": "engine-name-import-s66-neg",
+  "description": "§21.8 (S491) in the §66 dialect — the twin of `engine/engine-name-import-neg` and the clean control of `engine-type-only-import-s66-pos`: the same files, with the engine's NAME imported beside its type (`import { Phase, appPhase }`). `@appPhase` reads the imported `single` engine: no E-STATE-UNDECLARED, the program compiles clean, and the page shows the engine's initial variant.",
+  "language-version": "1.0",
+  "spec": "§21.8",
+  "provenance": "ruling:user-voice-scrml.md-S491-engine-type-only-import;lane:s492-rulings-followup",
+  "rationale": "§21.8 (S491): \"A program that mounts, writes or reads an imported engine SHALL import the engine's NAME (its auto-declared or `var=` variable).\" Imported by name, the read resolves; `initial` is `.Idle`.",
+  "expect": {
+    "codes": [],
+    "notCodes": [
+      "E-STATE-UNDECLARED",
+      "E-IMPORT-004",
+      "E-SCOPE-001"
+    ],
+    "notCodePrefixes": [
+      "E-"
+    ],
+    "domAnchored": [
+      {
+        "selector": "#s",
+        "text": "idle"
+      }
+    ]
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-s66-module-export-decl-s492",
+      "fails": {
+        "codes": [
+          "emitted:E-ATTR-001=3",
+          "emitted:E-COMPONENT-035=2",
+          "emitted:E-IMPORT-001=1",
+          "emitted:E-IMPORT-004=1",
+          "emitted:E-STATE-UNDECLARED=1",
+          "forbidden:E-IMPORT-004",
+          "forbidden:E-STATE-UNDECLARED",
+          "prefix:E-ATTR-001 (matches forbidden E-*)",
+          "prefix:E-COMPONENT-035 (matches forbidden E-*)",
+          "prefix:E-IMPORT-001 (matches forbidden E-*)",
+          "prefix:E-IMPORT-004 (matches forbidden E-*)",
+          "prefix:E-STATE-UNDECLARED (matches forbidden E-*)"
+        ],
+        "runtime": "sha256:80525b07e63cb7cf"
+      }
+    }
+  }
+}

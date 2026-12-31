@@ -3,6 +3,7 @@
   "description": "§41.23 A2 — `redirect` takes 301, 302, 303, 307 or 308; a literal `200` is E-REPLY-STATUS-INVALID.",
   "language-version": "1.0",
   "spec": "§41.23",
+  "provenance": "ruling:user-voice-scrml.md-S490-reply-form;lane:s490-spec-reply",
   "rationale": "§41.23 (S490, ruling:user-voice-scrml.md-S490-reply-form): the `redirect` row — \"`status` is one of 301, 302, 303, 307, 308\"; \"a literal `redirect` status SHALL be 301, 302, 303, 307 or 308 … Each is `E-REPLY-STATUS-INVALID`\". Design pass probe r1: `Response.redirect(\"/x\", 200)` is a RangeError on the platform.",
   "expect": {
     "codes": [
