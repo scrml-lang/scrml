@@ -2363,7 +2363,7 @@ function lowerEachExpr(text: string, iterVarName: string): string {
     // `_scrml_request_<id>`. No-op for non-request exprs (emitExpr consults
     // `requestIds` ONLY on a request-ref node), so the predicate/bare-variant
     // path stays byte-identical when the file has no registered request in `text`.
-    return emitExprField(node, preRewritten, { mode: "client", requestIds: _requestIds ?? undefined });
+    return eachMapBracketReads(emitExprField(node, preRewritten, { mode: "client", requestIds: _requestIds ?? undefined }));
   } catch (_e) {
     return preRewritten;
   }
@@ -4956,7 +4956,32 @@ function rewriteAtCellAccess(text: string): string {
   // S470 (s470-unit-variant-tag-read, review F1) — every caller emits the result as
   // CODE (a row expression, an `in=` / `of=` iterable, an `<empty :>` body), never
   // through the client pipeline: lower a `.variant` value read to the tag read here.
-  return eachVariantTagReads(out);
+  // §59.6 (S494) — and, for the same reason, lower a value-native map CELL's
+  // bracket READ: a row `if=@bans[@k] is not` / row text `${@bans["u1"]}` never
+  // reaches `rewrite.ts`'s Pass 20, so without this the row read stayed a RAW
+  // property read on the runtime map object (always `undefined` → a present key
+  // read as absent). ONE definition, shared with that pass.
+  // Gap: g-impl1-map-bracket-read-raw-outside-functions-s491.
+  return eachMapBracketReads(eachVariantTagReads(out));
+}
+
+/** The per-file map/set cell-name registry published by rewrite.ts (lazy require). */
+function eachRewriterMapCellNames(): ReadonlySet<string> | null {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { rewriterMapCellNames } = require("./rewrite.ts") as { rewriterMapCellNames: () => ReadonlySet<string> | null };
+  return rewriterMapCellNames();
+}
+
+/** rewrite.ts §59.6 Pass 20, on the row text path (lazy require: emit-each ↔ rewrite import order). */
+function eachMapBracketReads(code: string): string {
+  if (!code || !code.includes("[")) return code;
+  const names = eachRewriterMapCellNames() ?? _eachMapSetNames?.maps ?? null;
+  if (!names || names.size === 0) return code;
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { lowerMapCellBracketReads } = require("./map-bracket-read-lowering.ts") as {
+    lowerMapCellBracketReads: (c: string, n: ReadonlySet<string> | null) => string;
+  };
+  return lowerMapCellBracketReads(code, names);
 }
 
 /** rewrite.ts `rewriteVariantTagReads`, required lazily (emit-each ↔ rewrite import order). */
