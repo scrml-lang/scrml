@@ -27,7 +27,10 @@ import {
   isReservedPrefixExemptPath,
   reservedPrefixMessage,
 } from "../../src/validators/reserved-prefix.ts";
-import { mkdtempSync, writeFileSync, readFileSync, readdirSync, symlinkSync, mkdirSync, unlinkSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, readdirSync, mkdirSync, unlinkSync } from "node:fs";
+// S494 — both links below are DIRECTORY links, so win32 gets a junction (no privilege needed) and the
+// real-path assertions keep running there. See helpers/fs-links.js.
+import { dirLink } from "../helpers/fs-links.js";
 import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -332,7 +335,7 @@ describe("stdlib/ source is exempt by path; a lookalike is not", () => {
   test("a stdlib file reached through a symlink is exempt", () => {
     const dir = mkdtempSync(join(tmpdir(), "rsvprefix-link-"));
     const link = join(dir, "linked-stdlib");
-    symlinkSync(STDLIB, link, "dir");
+    dirLink(STDLIB, link);
     expect(isReservedPrefixExemptPath(join(link, "data", "messages.scrml"))).toBe(true);
   });
 
@@ -340,7 +343,7 @@ describe("stdlib/ source is exempt by path; a lookalike is not", () => {
     const userDir = mkdtempSync(join(tmpdir(), "rsvprefix-userdir-"));
     writeFileSync(join(userDir, "evil.scrml"), "${ function f() { return _scrml_sql } }\n");
     const linkInStdlib = join(STDLIB, `.rsvprefix-test-link-${process.pid}`);
-    symlinkSync(userDir, linkInStdlib, "dir");
+    dirLink(userDir, linkInStdlib);
     try {
       const p = join(linkInStdlib, "evil.scrml");
       expect(isReservedPrefixExemptPath(p)).toBe(false);
