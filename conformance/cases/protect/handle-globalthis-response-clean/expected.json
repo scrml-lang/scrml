@@ -4,12 +4,15 @@
   "language-version": "1.0",
   "spec": "§14.8.9",
   "source-test": "compiler/tests/integration/protect-handle-response-egress.test.js",
-  "rationale": "The S456 fix recognizes the Response constructor by value and makes handle()'s return a sink; neither may reject a handle() that sends only non-protected data (§40 keeps handle() an author-owned escape hatch).",
+  "rationale": "The S456 fix recognizes the Response constructor by value and makes handle()'s return a sink; neither may reject a handle() that sends only non-protected data (§40 keeps handle() an author-owned escape hatch). The `handle()` parameters carry the §40.3.2 annotations (ruling:user-voice-scrml.md-S490-handle-params-annotated; S492 r2, #2463 review LOW-3) so no E-PARAM-TYPE-REQUIRED rides along on the bootstrap. (impl#1 reads no `<db>` item body, g-impl1-db-item-body-s489, so it reports no E-TYPE-UNKNOWN-NAME for them here.) `notCodePrefixes: [\"E-\"]` makes the clean claim non-vacuous (S492 r2, #2463 review LOW-3).",
   "expect": {
     "codes": [],
     "notCodes": [
       "E-PROTECT-006",
       "E-PROTECT-005"
+    ],
+    "notCodePrefixes": [
+      "E-"
     ]
   }
 }

@@ -24,7 +24,7 @@
   },
   "xfail": {
     "impl1-ts": {
-      "gap": "g-impl1-s66-module-export-decl-s492",
+      "gap": "g-impl1-s66-decl-rulings-s488",
       "fails": {
         "codes": [
           "emitted:E-ATTR-001=3",

@@ -1,0 +1,37 @@
+{
+  "id": "protect-handle-post-header-mutation-stack-e006",
+  "description": "§41.23 / §14.8.9 (S490) — the two codes STACK: a `handle()` body writes a protected column into a header of the response `resolve(request)` returned, through the host `Headers.set` (`r.headers.set(\"x-h\", u.passwordHash)`). That one call is E-PROTECT-006 (the protected value leaves the server outside its row — confidentiality) AND E-MW-HEADERS-MUTATION (the host `Headers` methods reach the compiler-owned headers — integrity); both are reported, once each. Added S492 (lane s492-rulings-followup r2, #2463 review LOW-4): once `protect/handle-post-header-e006` was narrowed to E-PROTECT-006 alone (#2444 review), no case asserted the stacking. XFAIL on impl#1 for two reasons, both pinned by its signature: it reads no `<db>` item body, so neither code fires — g-impl1-db-item-body-s489, the gap named (one gap per implementation) — and it has no E-MW-HEADERS-MUTATION check anywhere — g-impl1-handle-post-headers-overwrite-owned-s490. UNSUPPORTED on the bootstrap: `<db protect=…>` is refused (g-boot-reply-protect-floor-s490), it builds no `handle()` and no E-MW-HEADERS-MUTATION (g-boot-reply-followup-unbuilt-s490, g-boot-handle-reserved-name-unchecked-s473), and `Request` / `Response` are E-TYPE-UNKNOWN in the annotated signature (g-boot-handle-param-annotation-types-s490).",
+  "language-version": "1.0",
+  "spec": "§41.23",
+  "provenance": "ruling:user-voice-scrml.md-S490-reply-add-headers;ruling:user-voice-scrml.md-S490-handle-params-annotated;lane:s492-rulings-followup",
+  "rationale": "§34 E-MW-HEADERS-MUTATION row: \"Stacks with `E-PROTECT-006` when the written value is protected.\" §41.23 \"Host header mutation in `handle()`\" (S490): \"it stacks with §14.8.9's `E-PROTECT-006` when the written value is protected (both are reported …)\". §14.8.9: a protected-origin column written into the response a `handle()` returns is E-PROTECT-006 (the handle() exit sink, `protect/handle-post-header-e006`). `codeCounts` pins one report of each code for the one call. The `handle()` parameters carry the §40.3.2 annotations (ruling:user-voice-scrml.md-S490-handle-params-annotated) so no E-PARAM-TYPE-REQUIRED rides along.",
+  "expect": {
+    "codes": [
+      "E-PROTECT-006",
+      "E-MW-HEADERS-MUTATION"
+    ],
+    "codeCounts": {
+      "E-PROTECT-006": 1,
+      "E-MW-HEADERS-MUTATION": 1
+    },
+    "severity": {
+      "E-PROTECT-006": "error",
+      "E-MW-HEADERS-MUTATION": "error"
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-db-item-body-s489",
+      "fails": {
+        "codes": [
+          "codeCounts:code 'E-MW-HEADERS-MUTATION' fired 0 time(s), expected exactly 1",
+          "codeCounts:code 'E-PROTECT-006' fired 0 time(s), expected exactly 1",
+          "missing:E-MW-HEADERS-MUTATION",
+          "missing:E-PROTECT-006",
+          "severity:code 'E-MW-HEADERS-MUTATION' did not fire (expected severity error)",
+          "severity:code 'E-PROTECT-006' did not fire (expected severity error)"
+        ]
+      }
+    }
+  }
+}

@@ -1,6 +1,6 @@
 {
-  "id": "middleware-handle-params-bare-neg",
-  "description": "§40.3.2 / §7.5 (S490) — the bare form of the ruled `handle()` signature: `function handle(request, resolve)` with neither parameter annotated. The ruling made the annotated signature the accepted spelling; bare parameters are not admitted — they fall under §7.5 like any parameter, so each is E-PARAM-TYPE-REQUIRED (2). Twin: `handle-params-annotated-accept`.",
+  "id": "middleware-handle-params-bare-pos",
+  "description": "§40.3.2 / §7.5 (S490) — the bare form of the ruled `handle()` signature: `function handle(request, resolve)` with neither parameter annotated. The ruling made the annotated signature the accepted spelling; bare parameters are not admitted — they fall under §7.5 like any parameter, so each is E-PARAM-TYPE-REQUIRED (2). Twin: `handle-params-annotated-accept`. (Named `-pos`, the directory's convention for the case where the error fires; first filed as `-neg`, #2463 review NIT-3.)",
   "language-version": "1.0",
   "spec": "§40.3.2",
   "provenance": "ruling:user-voice-scrml.md-S490-handle-params-annotated;lane:s492-rulings-followup",
