@@ -351,6 +351,40 @@ function auditFileSync(filePath) {
 }
 
 // ---------------------------------------------------------------------------
+// Per-file result cache (S492)
+//
+// The per-file tests below each compute auditFileSync(file) once; the summary test
+// reads the same results from this cache instead of re-auditing all ~71 examples.
+// Before S492 the summary re-ran every audit inside ONE test under bun's default 5 s
+// timeout: ~1 s locally, but it hit 5221 ms on a loaded CI runner (PR #2423, run
+// 52878130130, integration 2/3) — a failure caused by machine speed alone. The audit is
+// a pure function of the file contents, so reusing the result loses no coverage.
+// ---------------------------------------------------------------------------
+
+const auditCache = new Map();
+
+function auditFileCached(filePath) {
+  let result = auditCache.get(filePath);
+  if (!result) {
+    result = auditFileSync(filePath);
+    auditCache.set(filePath, result);
+  }
+  return result;
+}
+
+// Explicit budget for every audit test in this file (bun's default is 5 s).
+//   - Per-file tests: one example, ~10 ms each EXCEPT 12-snippets-slots.scrml, whose
+//     buildAST alone measures ~0.7-1.0 s locally (S492; an impl#1 parse-cost hotspot, not
+//     this test's to fix). At the ~5x slowdown CI showed above that one file sits at the
+//     5 s default, and under `systemd-run -p CPUQuota=10%` it took 25.8 s.
+//   - The summary test's FALLBACK path: run without the per-file tests (e.g.
+//     `bun test -t "catalog summary"`) the cache is empty and it audits every example
+//     itself (~1.3 s cold locally). In a normal full-file run the cache is warm and the
+//     summary does no audit work at all.
+// 60 s is headroom over every measured figure; a genuine hang still fails.
+const AUDIT_TIMEOUT_MS = 60_000;
+
+// ---------------------------------------------------------------------------
 // Main test suite
 // ---------------------------------------------------------------------------
 
@@ -359,7 +393,7 @@ describe("ExprNode corpus invariant -- examples/ audit", () => {
     const shortName = basename(filePath);
 
     test(`corpus: ${shortName}`, () => {
-      const result = auditFileSync(filePath);
+      const result = auditFileCached(filePath);
 
       // Stop-and-report: compile crash
       if (result.astError) {
@@ -414,16 +448,17 @@ describe("ExprNode corpus invariant -- examples/ audit", () => {
 
       expect(result.astError).toBeNull();
       expect(result.idempotencyFailures.length).toBe(0);
-    });
+    }, AUDIT_TIMEOUT_MS);
   }
 
   // ---------------------------------------------------------------------------
   // Summary test -- writes catalog artifacts after all per-file tests run.
-  // Re-runs all audits so this test is self-contained if run in isolation.
+  // Reuses the per-file results (auditCache); audits only files whose per-file test did
+  // not run, so it stays self-contained when run in isolation (see the budget above).
   // ---------------------------------------------------------------------------
 
   test("catalog summary and artifact write", () => {
-    const results = exampleFiles.map(f => auditFileSync(f));
+    const results = exampleFiles.map(f => auditFileCached(f));
 
     // Aggregate totals
     let grandTotalChecked = 0;
@@ -636,5 +671,5 @@ describe("ExprNode corpus invariant -- examples/ audit", () => {
 
     // The catalog test always passes -- it is informational
     expect(true).toBe(true);
-  });
+  }, AUDIT_TIMEOUT_MS);
 });
