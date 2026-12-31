@@ -1212,7 +1212,9 @@ export async function runBootstrapConformance(
  * the construct the bootstrap would have to build, with names / positions / values stripped. Ordered:
  * the first matching row wins, so a specific row precedes a general one. A message no row matches is
  * keyed `other: <its text with every backticked span as \`…\`>` — visible, never dropped; add a row
- * when one shows up in the report. A function of the message text alone (deterministic).
+ * when one shows up in the report (the integration test fails while the real corpus yields one). A
+ * function of the message text alone (deterministic). Two spellings of one feature are folded by
+ * UNSUPPORTED_FEATURE_ALIASES (below).
  */
 export const UNSUPPORTED_FEATURE_RULES: ReadonlyArray<[RegExp, string | ((m: RegExpExecArray) => string)]> = [
   // §57 wire codec of a client → server call
@@ -1255,7 +1257,11 @@ export const UNSUPPORTED_FEATURE_RULES: ReadonlyArray<[RegExp, string | ((m: Reg
   [/names a function without calling it — a NESTED function/, "fn-value:nested"],
   [/names a function without calling it — the bootstrap types a function VALUE|^the bootstrap cannot prove the type of the value an arrow function returns/, "fn-value:untyped-signature"],
   [/^this callback's body can reach its end without a `return`/, "callback:missing-return"],
+  // the captured / undeclared write is its own class (a cell, a captured local or a part of a value) —
+  // a different build from the statement-shape refusals below (#2414 review)
+  [/^a write to something the callback body did not declare/, "callback:undeclared-write"],
   [/in the body of a block-bodied callback/, "callback:body-shape"],
+  [/^this call through the function value `[^`]*` stands in a function that runs on the server/, "fn-value:server-call"],
   [/^`([\w$]+)\(…\)` is a language built-in/, (m) => `builtin:${m[1]}`],
   [/^a parameter the bootstrap cannot read/, "param:default-or-rest"],
   [/^a nested `function [\w$]+` inside a block/, "nested-fn:in-block"],
@@ -1282,6 +1288,7 @@ export const UNSUPPORTED_FEATURE_RULES: ReadonlyArray<[RegExp, string | ((m: Reg
   // §12.2 / §41 stdlib
   [/is a server-only stdlib module/, "stdlib:server-only-module"],
   [/^`[^`]*` cannot be imported from `[^`]*` on the bootstrap: its source `([^`]*)`/, (m) => `stdlib:uncompiled:${m[1]}`],
+  [/^`([^`]+)` — the bootstrap cannot import this stdlib module: the build supplied no source/, (m) => `stdlib:no-source:${m[1]}`],
   [/^`pinned` on an import/, "import:pinned"],
   // markup
   [/^`<([\w-]+)>` is a scrml structural element/, (m) => `element:${m[1]}`],
@@ -1331,18 +1338,47 @@ export const UNSUPPORTED_FEATURE_RULES: ReadonlyArray<[RegExp, string | ((m: Reg
   [/^`([^`]+)` \(§[\w.]+\) is not in the bootstrap yet; it is refused here by name/, (m) => `named:${m[1].toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")}`],
 ];
 
+/**
+ * s492-rulings-followup (#2414 review, F-2414-1) — keys that name ONE feature under two spellings. A feature
+ * the bootstrap refuses twice in one case (the `<formFor>` element AND the `scrml:data` module that
+ * defines it) counted as two features, so neither was ever the case's "sole" blocker. Each row maps an
+ * alias key to its canonical key; `unsupportedFeature` returns the canonical one. A canonical key is never
+ * itself an alias (asserted in the integration test).
+ */
+export const UNSUPPORTED_FEATURE_ALIASES: Readonly<Record<string, string>> = {
+  // `<formFor>` / `<tableFor>` (§41.14) are built by the `scrml:data` stdlib module of the same name: a case
+  // that uses one is refused for the element AND for the module's import; building the feature is one job.
+  "stdlib:uncompiled:scrml:data/form-for.scrml": "element:formFor",
+  "stdlib:uncompiled:scrml:data/table-for.scrml": "element:tableFor",
+  // `on mount { }` (the retired spelling, refused by name) and `<onMount>` (§6.7.1a) are one lifecycle.
+  "named:on-mount": "element:onMount",
+};
+
+/** The key an UNSUPPORTED verdict with NO refusal message counts under (never dropped from the tally). */
+export const UNSUPPORTED_NO_MESSAGE_KEY = "unsupported:no-message";
+
 /** One E-BOOTSTRAP-UNSUPPORTED message → its feature key (see UNSUPPORTED_FEATURE_RULES). */
 export function unsupportedFeature(message: string): string {
   const msg = message.replace(/^E-BOOTSTRAP-[A-Z-]+:\s*/, "").trim();
   for (const [re, key] of UNSUPPORTED_FEATURE_RULES) {
     const m = re.exec(msg);
-    if (m) return typeof key === "string" ? key : key(m);
+    if (m) {
+      const k = typeof key === "string" ? key : key(m);
+      return UNSUPPORTED_FEATURE_ALIASES[k] ?? k;
+    }
   }
-  return `other: ${msg.replace(/`[^`]*`/g, "`…`").split(" — ")[0].slice(0, 100)}`;
+  // The fallback strips names so one construct keeps one key — but a head that is NOTHING but a name
+  // (`` `scrml:reply` — the bootstrap cannot … ``) would strip to a bare `` `…` `` and lump unrelated
+  // refusals together, so such a head keeps its names (#2414 review, F-2414-2).
+  const head = msg.split(" — ")[0];
+  const stripped = head.replace(/`[^`]*`/g, "`…`");
+  const nameOnly = !/[\p{L}\p{N}]/u.test(stripped.replace(/`…`/g, ""));
+  return `other: ${(nameOnly ? head : stripped).slice(0, 100)}`;
 }
 
-/** An UNSUPPORTED verdict's distinct feature keys (sorted). */
+/** An UNSUPPORTED verdict's distinct feature keys (sorted); one with no message is `UNSUPPORTED_NO_MESSAGE_KEY`. */
 export function unsupportedFeatures(v: CaseVerdict): string[] {
+  if (v.failures.length === 0) return [UNSUPPORTED_NO_MESSAGE_KEY];
   return [...new Set(v.failures.map(unsupportedFeature))].sort(codeUnitCmp);
 }
 

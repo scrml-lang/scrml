@@ -25,6 +25,8 @@ import {
   twinOf,
   unsupportedBreakdown,
   unsupportedFeature,
+  UNSUPPORTED_FEATURE_ALIASES,
+  UNSUPPORTED_NO_MESSAGE_KEY,
 } from "../../../../scripts/bootstrap-conformance.ts";
 import { loadCases } from "../../../../conformance/run.ts";
 
@@ -388,12 +390,46 @@ describe("helpers", () => {
     expect(unsupportedFeature("member access `.passwordHash` on a value that is not a struct or an instance is not in bootstrap slice M2")).toBe("type:member-access-untyped");
     expect(unsupportedFeature("`<md>` is a scrml structural element (§67 markdown), not an HTML element (§4.15, §24.4) — it is not in the bootstrap")).toBe("element:md");
     expect(unsupportedFeature("`multi-scrutinee match` (§18.19) is not in the bootstrap yet; it is refused here by name rather than misread")).toBe("named:multi-scrutinee-match");
-    expect(unsupportedFeature("`on mount { }` (§6.7.1a) is not in the bootstrap yet; it is refused here by name rather than misread")).toBe("named:on-mount");
+    // s492 (#2414 review) — the retired `on mount { }` and `<onMount>` are ONE feature (alias table)
+    expect(unsupportedFeature("`on mount { }` (§6.7.1a) is not in the bootstrap yet; it is refused here by name rather than misread")).toBe("element:onMount");
+    expect(unsupportedFeature("`<onMount>` is a scrml structural element (§6.7.1a lifecycle), not an HTML element (§4.15, §24.4) — it is not in the bootstrap")).toBe("element:onMount");
     expect(unsupportedFeature("`map literal [:]` (§59) is not in the bootstrap yet; it is refused here by name rather than misread")).toBe("map");
-    expect(unsupportedFeature("`formFor` cannot be imported from `scrml:data` on the bootstrap: its source `scrml:data/form-for.scrml` does not compile on the bootstrap yet")).toBe("stdlib:uncompiled:scrml:data/form-for.scrml");
+    // s492 — the `scrml:data` module that builds `<formFor>` / `<tableFor>` is the element's feature, not a second one
+    expect(unsupportedFeature("`formFor` cannot be imported from `scrml:data` on the bootstrap: its source `scrml:data/form-for.scrml` does not compile on the bootstrap yet")).toBe("element:formFor");
+    expect(unsupportedFeature("`<formFor>` is a scrml structural element (§41.14), not an HTML element (§4.15, §24.4) — it is not in the bootstrap")).toBe("element:formFor");
+    expect(unsupportedFeature("`tableFor` cannot be imported from `scrml:data` on the bootstrap: its source `scrml:data/table-for.scrml` does not compile on the bootstrap yet")).toBe("element:tableFor");
+    // another uncompiled stdlib source keeps its own key
+    expect(unsupportedFeature("`schemaFor` cannot be imported from `scrml:data` on the bootstrap: its source `scrml:data/schema-for.scrml` does not compile on the bootstrap yet")).toBe("stdlib:uncompiled:scrml:data/schema-for.scrml");
     expect(unsupportedFeature("E-BOOTSTRAP-UNSUPPORTED: `<md>` is a scrml structural element (§67 markdown), not an HTML element")).toBe("element:md");
+    // s492 — the callback body's undeclared / captured write is its own class; a statement shape stays body-shape
+    expect(unsupportedFeature("a write to something the callback body did not declare (a cell, a captured local, or a part of a value) in the body of a block-bodied callback is not in the bootstrap (INTERIM — the language allows it)")).toBe("callback:undeclared-write");
+    expect(unsupportedFeature("a `break` in the body of a block-bodied callback is not in the bootstrap (INTERIM — the language allows it)")).toBe("callback:body-shape");
+    // s492 — the post-#2414 refusal of a function-value call in server code, and the no-source stdlib import
+    expect(unsupportedFeature("this call through the function value `f` stands in a function that runs on the server — a function value there is not in the bootstrap (INTERIM)")).toBe("fn-value:server-call");
+    expect(unsupportedFeature("`scrml:reply` — the bootstrap cannot import this stdlib module: the build supplied no source for it that the bootstrap compiles, so none of its names are imported (§41.5)")).toBe("stdlib:no-source:scrml:reply");
     // an unknown message is kept, visibly, under its backtick-stripped text — never dropped
     expect(unsupportedFeature("`zork(…)` frobs the `x` — not built")).toBe("other: `…` frobs the `…`");
+    // ...but a head that is ONLY a name keeps the name, so unrelated refusals are not lumped as `other: `…``
+    expect(unsupportedFeature("`scrml:zork` — not built")).toBe("other: `scrml:zork`");
+  });
+  test("UNSUPPORTED_FEATURE_ALIASES: every alias folds into a canonical key that is not itself an alias", () => {
+    const entries = Object.entries(UNSUPPORTED_FEATURE_ALIASES);
+    expect(entries.length).toBeGreaterThan(0);
+    for (const [alias, canonical] of entries) {
+      expect(alias).not.toBe(canonical);
+      expect(UNSUPPORTED_FEATURE_ALIASES[canonical]).toBeUndefined();
+    }
+    // a case refused for an element AND its defining module counts ONE feature, so it can be that feature's sole blocker
+    const u = (failures) => ({ bucket: "UNSUPPORTED", failures, unexpectedErrors: ["E-BOOTSTRAP-UNSUPPORTED"] });
+    const { features } = unsupportedBreakdown([u([
+      "`<formFor>` is a scrml structural element (§41.14), not an HTML element (§4.15, §24.4) — it is not in the bootstrap",
+      "`formFor` cannot be imported from `scrml:data` on the bootstrap: its source `scrml:data/form-for.scrml` does not compile on the bootstrap yet",
+    ])]);
+    expect(features).toEqual({ "element:formFor": { cases: 1, sole: 1, clean: 1 } });
+  });
+  test("an UNSUPPORTED verdict with no refusal message counts under an explicit key, never dropped", () => {
+    const { features } = unsupportedBreakdown([{ bucket: "UNSUPPORTED", failures: [], unexpectedErrors: ["E-BOOTSTRAP-UNSUPPORTED"] }]);
+    expect(features).toEqual({ [UNSUPPORTED_NO_MESSAGE_KEY]: { cases: 1, sole: 1, clean: 1 } });
   });
   test("unsupportedBreakdown / notTwinnedSole: sole = the case's only blocker; clean = sole with no other unexpected error", () => {
     const u = (failures, unexpectedErrors = ["E-BOOTSTRAP-UNSUPPORTED"]) => ({ bucket: "UNSUPPORTED", failures, unexpectedErrors });
@@ -493,4 +529,24 @@ describe("CLI — exit status is separate from the output (pa-base §8)", () => 
     expect(none.exitCode).toBe(2);
     expect(none.stderr.toString()).toContain("zero cases attempted");
   }, { timeout: 600_000 });
+});
+
+// s492-rulings-followup (#2414 review, F-2414-2) — every refusal the REAL corpus produces has a feature row. A
+// message no row matches is keyed `other: …` (kept, never dropped), but an `other:` row in the report hides
+// what the bootstrap would have to build; when this fails, add a row to UNSUPPORTED_FEATURE_RULES for each
+// message it prints. Runs the whole default corpus on the bootstrap, in this process (the bundle is the one
+// `beforeAll` loaded) — the same run as `bun scripts/bootstrap-conformance.ts` (~70 s idle).
+describe("the real corpus: every UNSUPPORTED refusal is classified", () => {
+  test("no `other:` feature key and no message-less UNSUPPORTED (fails with the unclassified messages)", async () => {
+    const all = loadCases(join(REPO, "conformance", "cases"));
+    const r = await runBootstrapConformance(boot, all, all.length, null);
+    const unclassified = [];
+    for (const v of r.verdicts) {
+      if (v.bucket !== "UNSUPPORTED") continue;
+      if (v.failures.length === 0) unclassified.push(`${v.relDir}: (UNSUPPORTED with no refusal message)`);
+      for (const m of v.failures) if (unsupportedFeature(m).startsWith("other:")) unclassified.push(`${v.relDir}: ${m}`);
+    }
+    expect(unclassified).toEqual([]);
+    expect(Object.keys(r.unsupportedFeatures).filter((k) => k.startsWith("other:"))).toEqual([]);
+  }, { timeout: 900_000 });
 });
