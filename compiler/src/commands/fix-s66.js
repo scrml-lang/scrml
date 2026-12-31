@@ -6976,7 +6976,8 @@ export function unreadIdSpelling(text) {
       if (e) {
         const cp = parseInt(e[1] ?? e[2], 16);
         const ch = cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
-        if (ch !== "" && ID_SPELLING_PART.test(ch) && !(cp >= 0xd800 && cp <= 0xdfff)) { esc = true; i += e[0].length; continue; }
+        // (a lone surrogate is no ID_Continue code point under the `u` flag: it ends the run)
+        if (ch !== "" && ID_SPELLING_PART.test(ch)) { esc = true; i += e[0].length; continue; }
         const hit = seg(i);
         if (hit) return hit;
         i += e[0].length;
