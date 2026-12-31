@@ -1,0 +1,17 @@
+<program>
+type Line:struct = { id: int, t: string }
+<rows:Line[]=([{ id: 1, t: "One" }, { id: 2, t: "Two" }])/>
+<row t:string k:string/>
+renders <section>
+    <md>
+        ## ${t}
+
+        **${k}** row ${t}
+    </md>
+</section>
+<div id="w">
+    <each in=@rows key=@.id>
+        <row t=@.t k="kind"/>
+    </each>
+</div>
+</program>

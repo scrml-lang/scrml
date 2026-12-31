@@ -1,0 +1,29 @@
+{
+  "id": "style-conditional-hover-layer-s66",
+  "description": "§66.15 sibling of `style/conditional-hover-layer` (S490): the same contract, with the component written in the §66.15 form — a declaration with typed attributes and `renders` (`<x:struct/>` + `renders` for a zero-prop one) — and the rest of the program in the §66 dialect. Added to the legacy contract: `notCodes` E-MARKUP-001 — the declaration is read as a declaration, not an unknown element. Legacy description: §65.2.2 — a state rule (`:hover`) wins WHILE its condition holds; that is a deterministic LAYER over the base, not a conflict. `.btn { color: red }` + `.btn:hover { color: blue }` on one element is the 95% case (base + hover) and fires NEITHER E-STYLE-CONFLICT nor W-STYLE-CONFLICT-POSSIBLE. The error fires exactly where a human would be surprised (an unconditional both-match), and nowhere else.",
+  "language-version": "1.0",
+  "spec": "§65.2.2",
+  "provenance": "ruling:user-voice-scrml.md-S490-component-migration-siblings;lane:s490-spec-rulings2",
+  "source-test": "compiler/tests/unit/css-conflict-check.test.js",
+  "rationale": "§65.2.2: a `:hover`/`:focus`/`[attr]`/`@media`/`@container` rule is a deterministic layer over the base while its condition holds — well-defined, local, predictable — NOT a conflict. This carve-out (base + conditional) is what keeps the guarantee affordable; it never fires an error. (§66.15 sibling — ruling:user-voice-scrml.md-S490-component-migration-siblings: the component is setup here, not the subject; §66.15.1: \"A declaration with typed attributes and a `renders` clause IS the component.\")",
+  "expect": {
+    "codes": [],
+    "notCodes": [
+      "E-STYLE-CONFLICT",
+      "W-STYLE-CONFLICT-POSSIBLE",
+      "E-MARKUP-001"
+    ]
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-s66-component-decl-unimplemented-s490",
+      "fails": {
+        "codes": [
+          "emitted:E-MARKUP-001=2",
+          "emitted:E-STMT-NO-EFFECT=1",
+          "forbidden:E-MARKUP-001"
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "id": "engine-name-import-neg",
+  "description": "§21.8 (S491) — the twin of engine-type-only-import-pos that imports the engine's NAME beside its type (`import { Phase, appPhase } from './engines.scrml'`): `<appPhase/>` mounts the imported engine and the program is clean.",
+  "language-version": "1.0",
+  "spec": "§21.8",
+  "provenance": "ruling:user-voice-scrml.md-S491-engine-type-only-import;lane:s490-spec-rulings2",
+  "rationale": "§21.8 (S491, ruling:user-voice-scrml.md-S491-engine-type-only-import — \"a program that writes or reads the engine must import its name\"): with `appPhase` imported, `<appPhase/>` is the §21.8 use-site mount of the imported singleton; no error fires.",
+  "expect": {
+    "codes": [],
+    "notCodes": [
+      "E-MARKUP-001",
+      "E-IMPORT-004"
+    ]
+  }
+}

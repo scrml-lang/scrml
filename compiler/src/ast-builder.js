@@ -55,7 +55,7 @@ import {
 // `compiler/tests/unit/state-block-bare-write-comment-state.test.js` asserts
 // this file does not import it.
 
-import { parseExprToNode, emitStringFromTree as _emitStringFromTreeForMatch, forEachResetExprInExprNode, forEachMapLitExprInExprNode, captureTrailingContentWarnings, hasLostTrailingContent } from "./expression-parser.ts";
+import { parseExprToNode, emitStringFromTree as _emitStringFromTreeForMatch, forEachResetExprInExprNode, forEachMapLitExprInExprNode, captureTrailingContentWarnings, hasLostTrailingContent, rawTemplateHasInterpolation } from "./expression-parser.ts";
 import { segmentBodyTopItems } from "../native-parser/body-top-prose.js";
 import { declExtent, liveStmtNothingReason, liveLabelIsTargeted } from "../native-parser/body-top-coverage.js";
 import * as acornForEffects from "acorn";
@@ -136,7 +136,9 @@ import { dirname as _pathDirname, join as _pathJoin, isAbsolute as _pathIsAbsolu
  * values, then JSON.stringifies to produce a canonical double-quoted JS literal.
  *
  * Handles: \n \t \r \\ \" \' \0 \b \f \v \xHH \uHHHH \u{HHHHHH}
- * Unknown escape sequences pass through as literal backslash+char (conservative).
+ * A line continuation adds nothing; a backslash before any other character is that
+ * character alone (SPEC §7.2, S490, issue #2335). The sequences strict-mode JavaScript
+ * rejects (malformed \x / \u, \1-\9) keep their backslash.
  */
 /**
  * s457 4a (S458 (d)) — map the range [from, to) of a TOKEN-JOINED rendering
@@ -196,6 +198,40 @@ function _alignToSourceText(synth, from, to, real, realFrom) {
 }
 
 function reemitJsStringLiteral(rawInner) {
+  return JSON.stringify(decodeJsStringInner(rawInner));
+}
+
+/**
+ * The STRING tokens inside the FIRST argument of a `pattern(…)`. In a declaration (a
+ * struct field, a type annotation, a cell's validator list) that argument is a regex
+ * source, read as text downstream, so `"/^\d+$/"` keeps its `\d`
+ * (g-impl1-pattern-string-argument-keeps-raw-escapes-s491). The set only records WHERE
+ * a token stands; the declaration readers (`typeTokenText`, `collectValidatorCallArgs`)
+ * consult it, and logic — a user's own function named `pattern` — never does.
+ */
+const patternRegexArgTokens = new WeakSet();
+
+function markPatternRegexArgs(tokens) {
+  for (let k = 0; k + 2 < tokens.length; k++) {
+    if (tokens[k].text !== "pattern" || tokens[k].kind === "STRING" || tokens[k + 1].text !== "(") continue;
+    let depth = 1;
+    for (let j = k + 2; j < tokens.length && depth > 0; j++) {
+      const t = tokens[j];
+      if (t.kind === "STRING") { patternRegexArgTokens.add(t); continue; }
+      if (t.kind !== "PUNCT") continue;
+      if (t.text === "(" || t.text === "[" || t.text === "{") depth++;
+      else if (t.text === ")" || t.text === "]" || t.text === "}") depth--;
+      else if (t.text === "," && depth === 1) break;
+    }
+  }
+}
+
+/**
+ * The VALUE of a string token: its raw inner text with the escapes interpreted (the
+ * rules above). A site that stores a literal as a value (an index-write key) must use
+ * this, so the same literal is the same value wherever it is written (#2335 r1).
+ */
+function decodeJsStringInner(rawInner, keepIdentityEscapes = false) {
   let out = "";
   for (let i = 0; i < rawInner.length; i++) {
     const c = rawInner[i];
@@ -223,7 +259,8 @@ function reemitJsStringLiteral(rawInner) {
         if (rawInner[i + 2] === "{") {
           const close = rawInner.indexOf("}", i + 3);
           const hex = close > 0 ? rawInner.slice(i + 3, close) : "";
-          if (/^[0-9a-fA-F]+$/.test(hex)) { out += String.fromCodePoint(parseInt(hex, 16)); i = close; }
+          // A value past U+10FFFF is malformed (E-PARSE-001 by §7.2), like the cases below.
+          if (/^[0-9a-fA-F]+$/.test(hex) && parseInt(hex, 16) <= 0x10FFFF) { out += String.fromCodePoint(parseInt(hex, 16)); i = close; }
           else { out += "\\" + n; i++; }
         } else {
           const hex = rawInner.slice(i + 2, i + 6);
@@ -232,10 +269,22 @@ function reemitJsStringLiteral(rawInner) {
         }
         break;
       }
-      default:   out += "\\" + n; i++; break;
+      // A line continuation: a backslash + a line terminator adds nothing (CRLF is one).
+      case "\r": i += rawInner[i + 2] === "\n" ? 2 : 1; break;
+      case "\n": case "\u2028": case "\u2029": i++; break;
+      // \1-\9 are not identity escapes: strict-mode JavaScript rejects them and SPEC
+      // \u00A77.2 makes them E-PARSE-001. Not reported here yet, so kept as text, like a
+      // malformed \x / \u above (g-impl1-logic-string-malformed-escape-unreported-s490).
+      case "1": case "2": case "3": case "4": case "5":
+      case "6": case "7": case "8": case "9":
+        out += "\\" + n; i++; break;
+      // SPEC \u00A77.2 (S490): a backslash before any other character is that character
+      // alone, as in JavaScript: "<\/script>" is </script>, "a\qb" is aqb.
+      // `keepIdentityEscapes`: the regex text of a declaration's `pattern("…")`.
+      default:   out += keepIdentityEscapes ? "\\" + n : n; i++; break;
     }
   }
-  return JSON.stringify(out);
+  return out;
 }
 
 /**
@@ -247,14 +296,117 @@ function reemitJsStringLiteral(rawInner) {
  * double-quoted, escapes interpreted — `reemitJsStringLiteral`); a template keeps
  * its back-ticks. Every other token is its text.
  *
- * s461 — the same rule (collectExpr's) holds for an EXPRESSION argument re-joined
- * from tokens, so `collectReactiveArrayMutationArgs` uses this too.
+ * #2335 r2 — in a TYPE, the string argument of `pattern("…")` is regex text and keeps
+ * its identity escapes (`patternRegexArgTokens`).
  */
 function typeTokenText(t) {
+  if (t && t.kind === "STRING" && !t.isTemplate && patternRegexArgTokens.has(t)) {
+    return JSON.stringify(decodeJsStringInner(t.text, true));
+  }
+  return logicTokenText(t);
+}
+
+/**
+ * s461 — the same re-quoting for an EXPRESSION re-joined from tokens
+ * (`collectReactiveArrayMutationArgs`, a parameter's default value).
+ */
+function logicTokenText(t) {
   if (t && t.kind === "STRING") {
     return t.isTemplate ? "`" + t.text + "`" : reemitJsStringLiteral(t.text);
   }
   return t ? t.text : "";
+}
+
+/** A template whose tag reads its RAW text: the token before it ends a value (`p === "."`: a member name). */
+function isTaggedTemplate(t, prev, prev2) {
+  return !!t.isTemplate && !!prev && (prev.kind === "IDENT" || prev.kind === "STRING" ||
+    (prev.kind === "KEYWORD" && prev2?.text === ".") || (prev.kind === "PUNCT" && (prev.text === ")" || prev.text === "]")));
+}
+
+/**
+ * S491 — one token's text in an expression rebuilt from its tokens. A template with no live
+ * `${…}` and no tag IS a string literal, so it is written as one: written with back-ticks its
+ * `\${` became live downstream (g-template-literal-escaped-delimiter-mislowered).
+ */
+function joinedTokenText(t, prev, prev2) {
+  return t.isTemplate && !rawTemplateHasInterpolation(t.text) && !isTaggedTemplate(t, prev, prev2)
+    ? reemitJsStringLiteral(t.text.replace(/\r\n?/g, "\n"))
+    : logicTokenText(t);
+}
+
+/** Refuse a literal that has no faithful spelling in rebuilt text (exit 0 with another value is worse). */
+function refuseRebuiltLiteral(t, what, errors, filePath, advice = "Give the value a name in a " +
+  "statement of its own before this one, and use that name here.") {
+  errors.push(new TABError(
+    "E-CODEGEN-INVALID-LOGIC",
+    `E-CODEGEN-INVALID-LOGIC: ${what}, which this compiler cannot carry through. ${advice}`,
+    tokenSpan(t, filePath),
+  ));
+}
+
+/**
+ * A template inside a template's `${…}` that writes the TEXT `${` by an escape: a server function
+ * lowers it to a live `${…}` (g-template-literal-escaped-delimiter-mislowered). Read wide on purpose.
+ */
+const NESTED_ESCAPED_INTERPOLATION = /(?<!\\)`[^]*(?:\\\$|\$\\|\\x24|\\u0024|\\u\{0*24\})/;
+
+/**
+ * S491 — the text of an EXPRESSION rebuilt from its tokens (one space between two, a
+ * newline where the source had one). Joining bare `.text` is wrong for two token kinds:
+ * a STRING's text has no delimiters, so the literal "user" became the NAME `user` and
+ * a template's `${k}` became text (SPEC §7.2); and a `//` COMMENT would comment out
+ * the rest of a joined line.
+ */
+function joinLogicTokens(toks, errors, filePath, textOf = joinedTokenText) {
+  let out = "";
+  let line = null;
+  let prev = null;
+  let prev2 = null;
+  for (const t of toks) {
+    if (t.kind === "COMMENT") continue;
+    if (t.isTemplate && NESTED_ESCAPED_INTERPOLATION.test(t.text)) {
+      refuseRebuiltLiteral(t, "a template literal inside another one's `${…}` holds an escaped `$` or `{`", errors, filePath,
+        'Write that text as an ordinary string instead: `"$" + "{k}"` for the text `${k}`.');
+    }
+    const at = t.span?.line ?? line ?? 0;
+    if (line !== null) out += at > line ? "\n" : " ";
+    out += textOf(t, prev, prev2);
+    line = at;
+    prev2 = prev;
+    prev = t;
+  }
+  return out.trim();
+}
+
+/** The rewriting every reader of a C-style `for` header applies to its first and third clause. */
+const closeUpIncrements = (text) => text.replace(/\s*\+\s*\+/g, "++").replace(/\s*-\s*-/g, "--");
+
+/**
+ * S491 — the text of a C-style `for` header, from the tokens after its `(` to its `)`.
+ * Every reader splits that ONE text at its first two `;` and closes up `+ +` / `- -` in the
+ * first and third clause. So those characters are written as escapes in a string (the same
+ * value): `x != "a;b"` is one clause. A regex, a tagged template and a template with a live
+ * `${…}` have no such spelling: one the readers would cut or change is refused, never emitted
+ * as something else.
+ */
+function cForHeaderText(toks, errors, filePath) {
+  let clause = 0;
+  return "( " + joinLogicTokens(toks, errors, filePath, (t, prev, prev2) => {
+    const text = joinedTokenText(t, prev, prev2);
+    if (t.kind === "PUNCT" && text === ";") clause++;
+    if (t.kind === "REGEX" || (t.kind === "STRING" && text[0] === "`")) {
+      const cut = clause < 2 && text.includes(";");
+      if (cut || (clause !== 1 && closeUpIncrements(text) !== text)) {
+        const what = t.kind === "REGEX" ? "regular expression" : "template literal";
+        refuseRebuiltLiteral(t, `a ${what} in the head of a C-style \`for\` holds ${cut ? "a `;`" : "`+ +` or `- -`"}`, errors, filePath);
+      }
+    } else if (t.kind === "STRING") {
+      const signs = /\+\s*\+|-\s*-/.test(text);
+      return text.replace(/\\?([\s\S])/g, (whole, c) =>
+        c === ";" || (signs && (c === "+" || c === "-")) ? "\\x" + c.charCodeAt(0).toString(16) : whole);
+    }
+    return text;
+  });
 }
 
 /**
@@ -6096,6 +6248,13 @@ const ES_STRICT_RESERVED_WORDS = new Set([
 export function parseLogicBody(tokens, filePath, childBlocks, parentBlock, counter, errors, blockContext) {
   const nodes = [];
   let i = 0;
+  markPatternRegexArgs(tokens);
+  // True while a type declaration's body is collected: its strings are type text.
+  let _inTypeText = false;
+  function collectTypeText(collect) {
+    _inTypeText = true;
+    try { return collect(); } finally { _inTypeText = false; }
+  }
   // markup-value-in-expression-2026-06-17 (a)+(b) — re-entry guard for
   // parseExprWithMarkupValues. safeParseExprToNode tries the markup-aware path
   // when markup is present; that path recurses (via safeParseExprToNode on a
@@ -7225,16 +7384,23 @@ export function parseLogicBody(tokens, filePath, childBlocks, parentBlock, count
           innerParts.push(consume());
         }
         const innerToks = innerParts;
-        const innerText = innerToks.map((t) => t.text).join(" ").trim();
+        const innerText = joinLogicTokens(innerToks, errors, filePath);
         // Literal-index optimization: a SINGLE bare NUMBER or STRING token rides
         // the existing string-segment representation (no computed segment).
-        if (innerToks.length === 1 && (innerToks[0].kind === "NUMBER" || innerToks[0].kind === "STRING")) {
+        // S491 — but only when the token's text IS the key: a template with a `${…}` is
+        // computed (`\${` is text), and `0x10` / `1_000` / `1.0` are the keys 16 / 1000 / 1, not their spelling.
+        const isLiteralKey = innerToks.length === 1 && (innerToks[0].kind === "NUMBER"
+          ? String(Number(innerToks[0].text)) === innerToks[0].text
+          : innerToks[0].kind === "STRING" && !(innerToks[0].isTemplate && rawTemplateHasInterpolation(innerToks[0].text)));
+        if (isLiteralKey) {
           const litTok = innerToks[0];
-          segments.push(litTok.text);
+          // A STRING token's `.text` is the raw inner text: the segment is the literal's
+          // VALUE, or `@m["a\/b"] = 1` writes a key `@m["a\/b"]` never reads (#2335 r1).
+          segments.push(litTok.kind === "STRING" ? decodeJsStringInner(litTok.text) : litTok.text);
           // Faithful reconstruction: STRING tokens lose their quotes during
           // tokenization, so re-quote for the READ-fallback source text.
           reconstruct += litTok.kind === "STRING"
-            ? "[" + JSON.stringify(litTok.text) + "]"
+            ? "[" + reemitJsStringLiteral(litTok.text) + "]"
             : "[" + litTok.text + "]";
         } else {
           // Non-literal index -> computed segment carrying the index ExprNode.
@@ -7359,7 +7525,7 @@ export function parseLogicBody(tokens, filePath, childBlocks, parentBlock, count
       // Markup tokens that touch in the source rejoin with no separator (the
       // text stays as written); everything else joins with one space.
       const operandText = joinWithNewlines(
-        operand.map(typeTokenText),
+        operand.map(logicTokenText),
         operand.map(() => 0),
         operand.map((tok, i) => (group.markup[from + i] && tok.span ? tok.span : null)),
       );
@@ -8717,7 +8883,7 @@ export function parseLogicBody(tokens, filePath, childBlocks, parentBlock, count
           if (lastTok.delim === '"' || lastTok.delim === "'") {
             sourceFormOfPart.set(parts.length, lastTok.delim + lastTok.text + lastTok.delim);
           }
-          parts.push(reemitJsStringLiteral(lastTok.text));
+          parts.push(_inTypeText ? typeTokenText(lastTok) : reemitJsStringLiteral(lastTok.text));
         }
       } else {
         parts.push(lastTok.text);
@@ -8840,7 +9006,7 @@ export function parseLogicBody(tokens, filePath, childBlocks, parentBlock, count
         if (lastTok.isTemplate) {
           parts.push("`" + lastTok.text + "`");
         } else {
-          parts.push(reemitJsStringLiteral(lastTok.text));
+          parts.push(_inTypeText ? typeTokenText(lastTok) : reemitJsStringLiteral(lastTok.text));
         }
       } else {
         parts.push(lastTok.text);
@@ -9462,7 +9628,10 @@ export function parseLogicBody(tokens, filePath, childBlocks, parentBlock, count
     run.push(mk("IDENT", nameText, closeStart + 2, closeEnd - 1, { line: clc.line, col: clc.col + 2 }));
     run.push(mk("PUNCT", ">", closeEnd - 1, closeEnd, { line: clc.line, col: clc.col + 2 + nameText.length }));
 
-    if (relexTail) tokens.splice(i, tokens.length - i, ...run, ...relexTail);
+    if (relexTail) {
+      markPatternRegexArgs(relexTail);
+      tokens.splice(i, tokens.length - i, ...run, ...relexTail);
+    }
     else tokens.splice(i, tailFrom - i, ...run);
     if (mergedGt) {
       tokens[i - 1] = { ...prevTok, kind: "PUNCT", text: ">", span: { ...prevTok.span, end: prevTok.span.start + 1 } };
@@ -12070,9 +12239,9 @@ export function parseLogicBody(tokens, filePath, childBlocks, parentBlock, count
       // as the paren form `req("…")` would have produced. `length(...)` etc. keep
       // their leading relational/required arg; the message becomes the trailing
       // slot (decorateValidatorsWithExprNodes treats the trailing string slot as
-      // the Level-1 override). JSON.stringify restores the quotes stripped by the
+      // the Level-1 override). The re-emit restores the quotes stripped by the
       // tokenizer so the raw arg is a parseable JS string literal.
-      const recoveredArg = JSON.stringify(msgTok.text);
+      const recoveredArg = reemitJsStringLiteral(msgTok.text);
       if (Array.isArray(last.args)) {
         last.args.push(recoveredArg);
       } else {
@@ -12093,7 +12262,8 @@ export function parseLogicBody(tokens, filePath, childBlocks, parentBlock, count
     // A validator call's arguments, from the `(` at scan index `openIdx` (S462: shared by
     // the one-word call form `length(>=2)` and the two-word `is given("msg")`). Returns
     // { args, lastTok, nextIdx } or null (unbalanced / malformed — the caller declines).
-    function collectValidatorCallArgs(openIdx) {
+    // `validatorName` is read for one rule only: the string regex of `pattern("…")`.
+    function collectValidatorCallArgs(openIdx, validatorName) {
       let parenDepth = 1;
       let bracketDepth = 0;
       let braceDepth = 0;
@@ -12145,12 +12315,20 @@ export function parseLogicBody(tokens, filePath, childBlocks, parentBlock, count
           continue;
         }
         // STRING tokens have their surrounding quotes stripped by the
-        // tokenizer; restore them via JSON.stringify so the joined raw
+        // tokenizer; restore them (escapes interpreted, as in any logic
+        // string — `eq("a\/b")` must equal `"a\/b"`) so the joined raw
         // text is parseable as a JS string literal in B9. Mirrors the
         // default-expr collector treatment above (line ~3533). Without
         // this, `pattern("[a-z]+")` would store `[a-z]+` and B9's
         // expression-parser would fail to recognise it as a string lit.
-        curArgTexts.push(at.kind === "STRING" ? JSON.stringify(at.text) : at.text);
+        // EXCEPT the regex argument of `pattern("^\d+$")`: it keeps its
+        // backslashes. SPEC §55.1 takes a regex literal there; the string
+        // form works only because its text is kept raw, and interpreting it
+        // would turn `\d` into `d` in a working validator
+        // (g-impl1-pattern-string-argument-keeps-raw-escapes-s491).
+        const isPatternRegexArg = validatorName === "pattern" && patternRegexArgTokens.has(at);
+        curArgTexts.push(at.kind !== "STRING" ? at.text
+          : isPatternRegexArg ? JSON.stringify(at.text) : reemitJsStringLiteral(at.text));
         lastTok = at;
         argIdx++;
       }
@@ -12375,8 +12553,8 @@ export function parseLogicBody(tokens, filePath, childBlocks, parentBlock, count
             expectingExpr = false;
           }
           // STRING tokens have their quotes stripped by the tokenizer; restore
-          // them via JSON.stringify so the raw text is parseable as JS.
-          valTexts.push(vt.kind === "STRING" ? JSON.stringify(vt.text) : vt.text);
+          // them (escapes interpreted) so the raw text is parseable as JS.
+          valTexts.push(vt.kind === "STRING" ? reemitJsStringLiteral(vt.text) : vt.text);
           valLastTok = vt;
           valIdx++;
         }
@@ -12469,7 +12647,7 @@ export function parseLogicBody(tokens, filePath, childBlocks, parentBlock, count
             else if (vt.kind === "OPERATOR") expectingExpr = true;
             else if (vt.kind === "IDENT" || vt.kind === "KEYWORD" || vt.kind === "NUMBER" ||
                      vt.kind === "STRING" || vt.kind === "AT_IDENT") expectingExpr = false;
-            valTexts.push(vt.kind === "STRING" ? JSON.stringify(vt.text) : vt.text);
+            valTexts.push(vt.kind === "STRING" ? reemitJsStringLiteral(vt.text) : vt.text);
             valLastTok = vt;
             valIdx++;
           }
@@ -12577,7 +12755,7 @@ export function parseLogicBody(tokens, filePath, childBlocks, parentBlock, count
           // OPERATOR token, not a paren-shaped construct, so it doesn't
           // confuse this splitter; it travels in the first arg as the only
           // arg, intact, for B9's relational-predicate sub-grammar parser.
-          const _call = collectValidatorCallArgs(scanIdx + 1);
+          const _call = collectValidatorCallArgs(scanIdx + 1, validatorName);
           if (_call === null) return null;
           const { args, lastTok, nextIdx: argIdx } = _call;
           validators.push({
@@ -13329,15 +13507,15 @@ export function parseLogicBody(tokens, filePath, childBlocks, parentBlock, count
         if (isCStyleFor) {
           // C-style for: collect raw tokens from `(` to `)` (inclusive)
           // emitForStmt expects iterable in the form "( init; cond; update )"
-          const rawParts = ["("];
+          const rawParts = [];
           let d = 1;
           while (d > 0 && peek().kind !== "EOF") {
             const t = consume();
-            rawParts.push(t.text);
+            rawParts.push(t);
             if (t.kind === "PUNCT" && (t.text === "(" || t.text === "[" || t.text === "{")) d++;
             if (t.kind === "PUNCT" && (t.text === ")" || t.text === "]" || t.text === "}")) d--;
           }
-          iterable = rawParts.join(" ");
+          iterable = cForHeaderText(rawParts, errors, filePath);
           variable = null;
         } else {
           // for-of / for-in: for (const|let|var x of|in iterable)
@@ -15751,9 +15929,9 @@ export function parseLogicBody(tokens, filePath, childBlocks, parentBlock, count
         }
         if (t.kind === 'PUNCT' && (t.text === '(' || t.text === '[' || t.text === '{')) d++;
         else if (t.kind === 'PUNCT' && (t.text === ')' || t.text === ']' || t.text === '}')) d--;
-        buf.push(consume().text);
+        buf.push(consume());
       }
-      return buf.join(' ').trim();
+      return joinLogicTokens(buf, errors, filePath);
     }
 
     /** S469 — a cell read (`@x`) where the pattern needs a NAME: refuse it (it used
@@ -15954,15 +16132,15 @@ export function parseLogicBody(tokens, filePath, childBlocks, parentBlock, count
         }
       }
       if (isCStyleFor) {
-        const rawParts = ['('];
+        const rawParts = [];
         let d = 1;
         while (d > 0 && peek().kind !== 'EOF') {
           const t = consume();
-          rawParts.push(t.text);
+          rawParts.push(t);
           if (t.kind === 'PUNCT' && (t.text === '(' || t.text === '[' || t.text === '{')) d++;
           if (t.kind === 'PUNCT' && (t.text === ')' || t.text === ']' || t.text === '}')) d--;
         }
-        iterable = rawParts.join(' ');
+        iterable = cForHeaderText(rawParts, errors, filePath);
         variable = null;
       } else {
         // for-of / for-in: for (const|let|var x of|in iterable)
@@ -16319,12 +16497,13 @@ export function parseLogicBody(tokens, filePath, childBlocks, parentBlock, count
         next += ' ';
       }
       const piece = tok.kind === 'STRING'
-        // S458 — one cooking path for every annotation collector (typeTokenText):
+        // S458 — one cooking path for every annotation collector (typeTokenText; a
+        // default value is logic, `logicTokenText`):
         // `.text` is the RAW inner text (escapes NOT interpreted), so
         // JSON.stringify(text) re-escaped the backslash — `"a\"b"` became
         // `"a\\\"b"` (a different string) in a parameter's refinement and in a
         // parameter default value.
-        ? typeTokenText(tok)
+        ? (bufName === 'def' ? logicTokenText(tok) : typeTokenText(tok))
         : tok.text;
       // s466 fix round 1 — two word-like tokens never fuse: `k = 1 2` was
       // re-spelled `12` (a different, VALID value) instead of the two tokens the
@@ -17058,7 +17237,8 @@ export function parseLogicBody(tokens, filePath, childBlocks, parentBlock, count
       // re-tokenization (which itself produces subtly different tokens for
       // `?.`, `::`, `!{}`, etc. when fed the space-padded `rawStr`).
       const _iBeforeCollect = i;
-      const { expr, span } = collectExpr();
+      // `export type …`: the whole declaration is type text.
+      const { expr, span } = peek().text === "type" ? collectTypeText(collectExpr) : collectExpr();
       const _iAfterCollect = i;
       const rawStr = prefixParts.length > 0
         ? "export " + prefixParts.join(" ") + " " + expr
@@ -17462,7 +17642,7 @@ export function parseLogicBody(tokens, filePath, childBlocks, parentBlock, count
       }
       if (peek().text === "{") {
         consume(); // consume `{`
-        const { body, span: bodySpan } = collectBracedBody();
+        const { body, span: bodySpan } = collectTypeText(collectBracedBody);
         raw = "{ " + body + " }";
         // S441 round 5b (D2) — a braced type is an operand of the type
         // grammar like any other: `= { a: number }[]`, `= { … } | { … }`,
@@ -17474,7 +17654,7 @@ export function parseLogicBody(tokens, filePath, childBlocks, parentBlock, count
         if (_cont && _cont.kind !== "EOF" && _braceEnd && _braceEnd.span && _cont.span
             && _cont.span.line === _braceEnd.span.line
             && (_cont.text === "[" || _cont.text === "|" || _cont.text === "&" || _cont.text === "&&" || _cont.text === "?")) {
-          const { expr: _more } = collectExpr();
+          const { expr: _more } = collectTypeText(collectExpr);
           raw = raw + " " + _more;
         }
         nodes.push({
@@ -17487,7 +17667,7 @@ export function parseLogicBody(tokens, filePath, childBlocks, parentBlock, count
         });
       } else if (peek().text !== "}" && peek().kind !== "EOF") {
         // Inline type expression after `=` (union, alias, etc.).
-        const { expr, span: exprSpan } = collectExpr();
+        const { expr, span: exprSpan } = collectTypeText(collectExpr);
         raw = expr;
         nodes.push({
           id: ++counter.next,
@@ -18820,15 +19000,15 @@ export function parseLogicBody(tokens, filePath, childBlocks, parentBlock, count
         if (isCStyleFor) {
           // C-style for: collect raw tokens from `(` to `)` (inclusive)
           // emitForStmt expects iterable in the form "( init; cond; update )"
-          const rawParts = ["("];
+          const rawParts = [];
           let d = 1;
           while (d > 0 && peek().kind !== "EOF") {
             const t = consume();
-            rawParts.push(t.text);
+            rawParts.push(t);
             if (t.kind === "PUNCT" && (t.text === "(" || t.text === "[" || t.text === "{")) d++;
             if (t.kind === "PUNCT" && (t.text === ")" || t.text === "]" || t.text === "}")) d--;
           }
-          iterable = rawParts.join(" ");
+          iterable = cForHeaderText(rawParts, errors, filePath);
           variable = null;
         } else {
           // for-of / for-in: for (const|let|var x of|in iterable)
@@ -19473,7 +19653,7 @@ export function parseLogicBody(tokens, filePath, childBlocks, parentBlock, count
           }
           if (t.text === "," && depth === 1) { consume(); break; }
           lastTok = consume();
-          fileParts.push(lastTok.text);
+          fileParts.push(lastTok);
         }
         // Collect second arg (url)
         const urlParts = [];
@@ -19507,7 +19687,7 @@ export function parseLogicBody(tokens, filePath, childBlocks, parentBlock, count
         }
         // Consume optional trailing semicolon
         if (peek().kind === "PUNCT" && peek().text === ";") consume();
-        const _uploadFile = fileParts.join(" ").trim();
+        const _uploadFile = joinLogicTokens(fileParts, errors, filePath);
         const _uploadUrl = urlParts.join(" ").trim();
         nodes.push({
           id: ++counter.next,
@@ -20780,9 +20960,11 @@ function parseTestBody(tokens, filePath, span, errors) {
  * Mirrors the established isTemplate re-emit sites (e.g. :5616 / :10824).
  */
 function reemitHandlerStringToken(tok) {
+  // A plain string's escapes are JavaScript's here as in any logic (SPEC §7.2):
+  // `.text` is the raw inner text, so re-escaping it doubled every backslash.
   return tok.isTemplate
     ? "`" + tok.text + "`"
-    : '"' + tok.text.replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"';
+    : reemitJsStringLiteral(tok.text);
 }
 
 /**
@@ -21827,6 +22009,72 @@ function isForwardedMdLint(code) {
 }
 
 /**
+ * S491 — the BLOCK SPLITTER's own errors for a body that is cut out and split again (an `<each>`
+ * body, a component / snippet / fallback template). An element still open at the end of the body is
+ * missing from the split result, so the builder never sees it and nothing downstream can report it:
+ * dropping the error removed the whole list from the output at exit 0.
+ * SPEC §3.2: "An unclosed context at end of file SHALL be a compile error (E-CTX-003)."
+ *
+ * Returns [] unless content was LOST: an unclosed element (E-CTX-003), a `:`-shorthand body dropped
+ * by a `/>` (E-CLOSER-001), or tags read as text after an unclosed `{` (`bs.openBrace`).
+ * Any other splitter error (a stray `}`, a mismatched closer) recovers with every element kept.
+ * E-SCRIPT-001 / E-STYLE-001 are left out: the refused element keeps a node in the split result and
+ * `refuseScriptStyleElements` reports that node.
+ *
+ * NOT asked for a `<match>` arm body (g-match-arm-content-silently-lost-s491): codegen lowers an arm
+ * from one of three parses, and this split is not always the one that is emitted.
+ *
+ * The TABErrors carry body-local spans and are marked `bodyUnread`, so `_forwardSubparseErrors`
+ * takes them out of every enclosing sub-build (an each in an each / engine body / arm).
+ */
+export function unreadBodyErrors(bs, bodyRaw, filePath, bodyName) {
+  const out = [];
+  const splitErrors = (bs && Array.isArray(bs.errors) ? bs.errors : [])
+    .filter((e) => e && e.code !== "E-SCRIPT-001" && e.code !== "E-STYLE-001");
+  const brace = bs && bs.openBrace;
+  const asText = brace ? String(bodyRaw ?? "").slice(brace.start).replace(/<!--[\s\S]*?-->/g, "") : "";
+  if (/<\/?[A-Za-z]/.test(asText)) {
+    splitErrors.push({
+      code: "E-CTX-003",
+      message: "E-CTX-003: Unclosed '{' — opened but never closed before end of file, so the tags after it were read as plain text.",
+      bsSpan: brace,
+    });
+  }
+  if (!splitErrors.some((e) => e.code === "E-CTX-003" || e.code === "E-CLOSER-001")) return out;
+  for (const e of splitErrors) {
+    const sp = e.bsSpan ?? { start: 0, end: 1, line: 1, col: 1 };
+    let message = String(e.message ?? "")
+      .replace(/ \(line \d+, col \d+\)$/, "")
+      .replace("before end of file", `before the end of the ${bodyName}`);
+    if (out.length === 0 && _hasLoneBrace(bodyRaw)) message += LONE_BRACE_HINT;
+    const err = new TABError(e.code, message, { file: filePath, start: sp.start, end: sp.end, line: sp.line, col: sp.col });
+    err.baseMessage = message;
+    err.bodyUnread = true;
+    out.push(err);
+  }
+  return out;
+}
+
+// Gives both forms and blames neither: from the text alone `"a { b"` can be a string or quoted prose,
+// and a bare `\x7b` in prose is shown as those four characters. The text form keeps the escape because
+// `${"{"}` is itself refused in a `fallback=` / `:let` / `renders` / snippet body.
+const LONE_BRACE_HINT =
+  " A `{` or `}` without its partner can cause this, also one inside a string. " +
+  "Write such a brace in a string as `\\x7b` or `\\x7d`, and in text as `${\"\\x7b\"}` or `${\"\\x7d\"}`.";
+
+/** Wording only (never a parse decision): does the text hold a brace without its partner, in a string or overall? */
+function _hasLoneBrace(text) {
+  let depth = 0;
+  for (const c of String(text ?? "")) {
+    if (c === "{") depth++;
+    else if (c === "}" && --depth < 0) return true;
+  }
+  if (depth !== 0) return true;
+  const strings = String(text ?? "").match(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\[\s\S])*`/g) ?? [];
+  return strings.some((q) => q.split("{").length !== q.split("}").length);
+}
+
+/**
  * Forward the SUBPARSE_FORWARDED_CODES errors out of a discarded sub-build
  * buffer into the file-level `errors`. `deltaOffset` rebases body-local spans
  * (the `<each>` re-split) to file coordinates exactly as `_rebaseSubparseSpans`
@@ -21837,7 +22085,7 @@ function _forwardSubparseErrors(subErrors, errors, deltaOffset, block) {
     // S469 round 3 — a structural-opener refusal (a gate / chain attribute the opener cannot
     // honour, a reader refusal, a case-variant gate name) raised inside an `<each>` / engine /
     // `<match>` sub-build is forwarded too: dropping it would let the gate vanish at exit 0.
-    if (!err || !(SUBPARSE_FORWARDED_CODES.has(err.code) || isForwardedMdLint(err.code) || err.fromHandlerStatementList === true || err.structuralChainRefusal === true)) continue;
+    if (!err || !(SUBPARSE_FORWARDED_CODES.has(err.code) || isForwardedMdLint(err.code) || err.fromHandlerStatementList === true || err.structuralChainRefusal === true || err.bodyUnread === true)) continue;
     if (!deltaOffset || !err.tabSpan) {
       errors.push(err);
       continue;
@@ -21856,6 +22104,7 @@ function _forwardSubparseErrors(subErrors, errors, deltaOffset, block) {
     if (err.severity) rebased.severity = err.severity;
     if (err.fromHandlerStatementList === true) rebased.fromHandlerStatementList = true;
     if (err.structuralChainRefusal === true) rebased.structuralChainRefusal = true;
+    if (err.bodyUnread === true) rebased.bodyUnread = true;
     errors.push(rebased);
   }
 }
@@ -24555,10 +24804,9 @@ function buildBlock(block, filePath, parentContextKind, counter, errors, parentS
         // Unlike match-statechild-parser (which tokenizes armsRaw with a
         // custom arm-shape grammar), <each>'s body is plain markup with a
         // designated `<empty>` sub-element — re-`splitBlocks` is the
-        // cleanest path. Errors from the recursive parse are discarded
-        // (the `:`-shorthand body on per-item openers may surface
-        // E-CTX-003-shape diagnostics that PASS / codegen resolve
-        // correctly).
+        // cleanest path. The BUILDER's errors from the recursive parse are
+        // discarded except the forwarded ones; the SPLITTER's are reported
+        // (S491 — a body it cannot read has lost its elements).
         const bodyChildren = [];
         // First, pull the raw body text from block.children (BS raw-body
         // capture concatenates the body into a single text child).
@@ -24578,21 +24826,21 @@ function buildBlock(block, filePath, parentContextKind, counter, errors, parentS
           }
         }
         if (_bodyRawForReparse) {
-          // Use the BS factory to re-split the body text. Sub-block-splitter
-          // errors are discarded; the body's structural meaning (<empty> +
+          // Use the BS factory to re-split the body text. Its errors are reported
+          // (S491, unreadBodyErrors); the body's structural meaning (<empty> +
           // per-item template) survives because the BS scanner handles
           // arbitrary markup, and the `:`-shorthand pattern on per-item
           // openers is captured as a markup child whose `raw` text the
           // downstream resolver inspects.
           const _subBs = _splitBlocksForP2Form1(filePath, _bodyRawForReparse);
-          const _subErrors = [];
+          const _subErrors = unreadBodyErrors(_subBs, _bodyRawForReparse, filePath, "`<each>` body");
           withIsSomeBase(_bodyRawFileStart >= 0 ? _bodyRawFileStart : null, () => {
             for (const subBlock of _subBs.blocks) {
               const subNode = buildBlock(subBlock, filePath, "markup", counter, _subErrors);
               if (subNode) bodyChildren.push(subNode);
             }
           });
-          // _subErrors intentionally discarded — see comment block above —
+          // Other _subErrors intentionally discarded — see comment block above —
           // EXCEPT the codes no downstream validator re-derives (S437),
           // rebased to file coordinates like the nodes below.
           _forwardSubparseErrors(_subErrors, errors, _bodyRawFileStart >= 0 ? _bodyRawFileStart : 0, block);

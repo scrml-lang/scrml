@@ -1273,6 +1273,8 @@ function splitOnce(filePath, source, lexBodies) {
   let orphanBraceDepth = 0;
   // #2334, second reading only: the text before this offset has been judged.
   let liftedCertainTo = 0;
+  // Where the outermost still-open orphan `{` stands (meaningful while orphanBraceDepth > 0).
+  let orphanBraceOpen = null;
 
   // S441 (SPEC §40.8 S441 bullet, §4.18.3) — a `<program>` / `<page>` /
   // `<channel>` body is code-default, so a `"` that STARTS A STATEMENT there
@@ -3720,6 +3722,7 @@ function splitOnce(filePath, source, lexBodies) {
           continue;
         }
       }
+      if (orphanBraceDepth === 0) orphanBraceOpen = { start: curPos, end: curPos + 1, line: curLine, col: curCol };
       orphanBraceDepth++;
       beginText();
       step();
@@ -4602,7 +4605,12 @@ function splitOnce(filePath, source, lexBodies) {
     }
   }
 
-  return { filePath, blocks: rootBlocks, errors };
+  const result = { filePath, blocks: rootBlocks, errors };
+  // S491 — a bare `{` still open at the end: everything after it was kept as text, tags included.
+  // Not an error here (the caller decides; `unreadBodyErrors` in ast-builder.js reports it for a
+  // body that is split on its own).
+  if (orphanBraceDepth > 0 && stack.length === 0) result.openBrace = orphanBraceOpen;
+  return result;
 }
 
 // ---------------------------------------------------------------------------

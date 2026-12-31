@@ -702,7 +702,13 @@ export function loadCases(casesDir: string = CASES_DIR): LoadedCase[] {
       }
       out.push({
         dir,
-        relDir: relative(casesDir, dir),
+        // S493 — POSIX-spelled, on every platform. A case is identified by its POSIX relative path
+        // everywhere else (the `--filter` / `runHybridConformance` filter, the footprint grader's
+        // graded set, `--xfail-signature <relDir>`, printed reports), but `relative` returns the OS
+        // separator: on win32 `relDir` read `channel\server-cell-read`, so a POSIX-spelled filter
+        // matched NOTHING and the run reported `total: 0` — a silent empty pass, not an error.
+        // Normalised here, at the one place the field is built, so every consumer agrees.
+        relDir: relative(casesDir, dir).split(/[\\/]/).join("/"),
         source: readFileSync(scrml, "utf8"),
         expected,
         auxFiles,

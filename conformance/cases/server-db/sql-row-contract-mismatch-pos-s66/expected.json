@@ -1,0 +1,34 @@
+{
+  "id": "server-db-sql-row-contract-mismatch-pos-s66",
+  "description": "§66.15 sibling of `server-db/sql-row-contract-mismatch-pos` (S490): the same contract, with the component written in the §66.15 form — a declaration with typed attributes and `renders` (`<x:struct/>` + `renders` for a zero-prop one) — and the rest of the program in the §66 dialect. Added to the legacy contract: `notCodes` E-MARKUP-001 — the declaration is read as a declaration, not an unknown element. Legacy description: `select id, name` is passed to a prop whose contract `Card` also declares `email`. Per §14.8.8 the projection does not satisfy the contract's width, so E-SQL-ROW-CONTRACT-MISMATCH fires (§34: Error) naming the unprojected field. NOTE: the projection must reach the prop DIRECTLY — routing it through a typed cell (`<users>: Card[]`) erases the projection type and the bounded rule no-ops, which is why this case binds `const rows = ?{…}` and iterates it.",
+  "language-version": "1.0",
+  "spec": "§14.8.8",
+  "provenance": "ruling:user-voice-scrml.md-S490-component-migration-siblings;lane:s490-spec-rulings2",
+  "rationale": "§14.8.8 — when a SQL projection row is passed to a prop carrying a `:struct` contract, the row must satisfy that contract by WIDTH: every field the contract declares must be projected. A missing column is not a runtime `undefined` to be discovered in the UI — the SELECT list is statically known, so the mismatch is decidable at compile time and is reported against the SELECT rather than the render. (§66.15 sibling — ruling:user-voice-scrml.md-S490-component-migration-siblings: the component is setup here, not the subject; §66.15.1: \"A declaration with typed attributes and a `renders` clause IS the component.\")",
+  "expect": {
+    "codes": [
+      "E-SQL-ROW-CONTRACT-MISMATCH"
+    ],
+    "notCodes": [
+      "E-MARKUP-001"
+    ],
+    "severity": {
+      "E-SQL-ROW-CONTRACT-MISMATCH": "error"
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-s66-component-decl-unimplemented-s490",
+      "fails": {
+        "codes": [
+          "emitted:E-MARKUP-001=1",
+          "emitted:E-SCOPE-001=1",
+          "emitted:E-STMT-NO-EFFECT=1",
+          "forbidden:E-MARKUP-001",
+          "missing:E-SQL-ROW-CONTRACT-MISMATCH",
+          "severity:code 'E-SQL-ROW-CONTRACT-MISMATCH' did not fire (expected severity error)"
+        ]
+      }
+    }
+  }
+}

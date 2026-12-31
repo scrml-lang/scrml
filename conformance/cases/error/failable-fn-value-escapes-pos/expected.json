@@ -1,0 +1,28 @@
+{
+  "id": "error-failable-fn-value-escapes-pos",
+  "description": "§6.7.4 rule 4 (S490) — the twin of failable-fn-value-passed-handled-neg with the enclosing function `applyOr` EXPORTED: its call sites are not all visible, so its function-typed parameter `f` has no known set, the call `f(n)` reached from the interpolation `${total()}` is unresolvable, and the value position fails closed: E-VALUE-WRITE-UNPROVEN.",
+  "language-version": "1.0",
+  "spec": "§6.7.4",
+  "provenance": "ruling:user-voice-scrml.md-S490-fn-param-known-set;lane:s490-spec-reply-rulings",
+  "rationale": "§6.7.4 rule 4 (S490, ruling:user-voice-scrml.md-S490-fn-param-known-set — \"the union of the declared functions passed at its call sites when every call site is visible (non-exported, non-escaping function); any escape → unresolvable → fail closed\"): \"Otherwise — the enclosing function is exported, escapes, … — the call is unresolvable and fails closed as above (… E-VALUE-WRITE-UNPROVEN in a value position, §6.15 …)\". The non-exported twin `error/failable-fn-value-passed-handled-neg` resolves `f` to {risky} and is clean.",
+  "expect": {
+    "codes": [
+      "E-VALUE-WRITE-UNPROVEN"
+    ],
+    "severity": {
+      "E-VALUE-WRITE-UNPROVEN": "error"
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-failable-fn-value-refused-s469",
+      "fails": {
+        "codes": [
+          "emitted:E-IMPL1-FAILABLE-FN-VALUE=1",
+          "missing:E-VALUE-WRITE-UNPROVEN",
+          "severity:code 'E-VALUE-WRITE-UNPROVEN' did not fire (expected severity error)"
+        ]
+      }
+    }
+  }
+}

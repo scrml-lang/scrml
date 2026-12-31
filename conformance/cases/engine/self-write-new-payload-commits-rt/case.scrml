@@ -1,0 +1,14 @@
+// §51.0.F.1 (S491) — in `.Busy(3)`, a write of `.Busy(4)` (an UNEQUAL payload) commits.
+<program>
+    type Phase:enum = { Idle, Busy(n: int) }
+    <phase:Phase=.Idle single>
+        <Idle rule=.Busy/>
+        <Busy rule=(.Busy | .Idle)/>
+    </>
+    function start() { @phase = .Busy(3); }
+    function bump() { @phase = .Busy(4); }
+    <main>
+        <button id="start" onclick=start()>Start</button>
+        <button id="bump" onclick=bump()>Bump</button>
+    </main>
+</program>

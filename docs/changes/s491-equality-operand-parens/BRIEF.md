@@ -1,0 +1,29 @@
+# Task: `==` / `!=` lose the parentheses round an operand (new, silent wrong result)
+Branch `fix/s491-equality-operand-parens` from current origin/main; its own PR against main.
+**Defect (PA reproduced on main; reviewer of #2428 found it):** `function a(n) { return n + 1 == (n > 9 ? 1 : 2) }` emits `return (n + 1 === n > 9 ? 1 : 2);`, which JavaScript reads as `((n + 1) === (n > 9)) ? 1 : 2`. Exit 0, wrong value.
+**Locus:** `compiler/src/codegen/emit-expr.ts` `emitBinary`, `case "=="` and `case "!="`: the statically-primitive path (SPEC §45.4) interpolates `${left} === ${right}` raw. The `_scrml_structural_eq(a, b)` path is safe, because its operands are arguments. `case "is"` has the same raw `(${left} === ${rhs})` fallthrough (`x is null`): check it with a loose left operand.
+**Fix:** parenthesise an operand that binds looser than `===`, reusing the file's own helpers (`binaryOperandNeedsParens` and neighbours). No new precedence table, no second mechanism. Expressions that need no parentheses must be emitted byte-identical to today.
+**Then the class:** look in the same file, and in the text lowering (rewrite.ts), for other places that put an emitted operand raw beside an operator: comparisons, `is some` / `is not`, `??`, `**`, unary, optional chains, template slots, `await`. Prove each by running it. Fix here only what the same helper call closes in emit-expr.ts; file the rest.
+**Tests:** run the emitted code, client and server, against plain JavaScript: ternary, `??`, `||`, `&&`, assignment, arrow, comparison and nested equality as left and as right operand of `==`, `!=`, `is`; cells, locals, literals; in functions, handlers, markup and server functions. Tests must fail on main. Seeded differential fuzz against plain JavaScript (operands of number, string and boolean type; note scrml's `==` is strict, so compare with `===`).
+**Corpus:** compile comparison over tracked .scrml outside self-host-v2 containing `==` or `!=`: every output difference must be added parentheses only, listed.
+**Ledger:** file `g-impl1-equality-drops-operand-parens-s491` as HIGH and resolve it here; search for an existing entry first.
+Conflict watch: PR #2430 also edits emit-expr.ts (emitAssign, emitCall): stay inside emitBinary and its helpers. Off limits: tokenizer.ts, ast-builder.js, checked-cell-text.ts, emit-each.ts.
+Memory is very tight: 1 bun process, work split into parts of about a minute. Scratch: C:/Users/pjoli/AppData/Local/Temp/claude/s/676973821182/scratchpad/feq
+
+---
+
+## Common rules (S491, peter / P-Tech1, Windows)
+- **Startup gate, before anything else:** `pwd` and `git rev-parse --show-toplevel` must be a worktree under `.claude/worktrees/`, NOT `C:\Users\pjoli\Documents\GitHub\scrml` itself. If not, stop and report. Tree must be clean and `git merge-base HEAD origin/main` == `git rev-parse origin/main`. Then `bun install`. Create your branch from there.
+- Write only inside your worktree (absolute paths under it) and your private scratch dir. Never `cd` into or write to the main checkout. Never use `git stash` (it is shared across worktrees). Never `pkill`/kill by name: only PIDs you started.
+- MAPS: read `.claude/maps/primary.map.md` first and follow its routing; verify it against source.
+- Copy this brief and your task brief to `docs/changes/<change-id>/BRIEF.md`; keep an append-only `progress.md` beside it. Commit after each meaningful step; echo your worktree path in the first commit message. End commit messages with: `Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>`.
+- Policy: impl#1 is frozen except Peter's lane (S471 limb (c)); Peter authorised this fix on 2026-12-24. Keep it narrow. Do NOT touch `compiler/self-host-v2/`, `compiler/SPEC.md`, `scripts/scrml-boot.ts`, `compiler/src/commands/fix-s66.js`, another lane's source file, or generated files (`docs/generated/`, FACTS, SPEC-INDEX, coverage totals, bootstrap-conformance.md, known-gaps count blocks): a bot owns those.
+- Every locus in the brief is PA-located, NOT traced. Verify it and report whether it held, was refined, or was wrong. Reproduce the defect on unmodified code FIRST.
+- Read the governing SPEC sections yourself and quote the governing sentence in the PR body. Give the direction-of-change class (newly-accepting / semantics-changed, toward the contract).
+- Tests: add regression tests that fail before and pass after; show both. Fix the class, not just the reported line: probe the nearest sibling shapes. If you find something outside scope, report it, don't fix it.
+- Speed and memory: other agents are running and RAM is tight. Run targeted test files, split into independent groups run concurrently (at most 2 bun processes at once). Do not run the whole suite locally: the PR's cloud `gate` runs it in full. Bound every wait; leave no background process at the end.
+- Windows facts: regenerating scripts can fail on CRLF. Known local-only failures: self-host-smoke x3, csrf B5, an expr-node timeout flake. Prove any other failure is pre-existing by running it on the unmodified base by file copy.
+- Mark your gap entry in `docs/known-gaps.md` resolved with evidence (marker + heading), only your entry. If your conformance cases carry an `xfail` for `impl1-ts`, remove it once they pass.
+- Finish: push the branch, `gh pr create --head <branch>` with "Fixes #<issue>" and body ending `🤖 Generated with [Claude Code](https://claude.com/claude-code)`. DO NOT merge or arm auto-merge. If the GitHub API returns 502, retry a few times, then report the pushed branch.
+- Stop rule: if a fix creates a regression you can't close by NARROWING it, stop and report rather than widening.
+- Final message (the only report): PR number, head SHA, files touched, locus verdict, before/after evidence, test commands with real results, anything skipped or unsure.

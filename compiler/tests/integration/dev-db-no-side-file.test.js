@@ -57,6 +57,17 @@ const _tmp = perRunTmp(resolve(testDir, "_tmp_dev_db_no_side_file"));
 beforeAll(_tmp.setup);
 afterAll(_tmp.teardown);
 
+/**
+ * S493 — the database path in a `scrml:` runtime message is spelled POSIX on every platform: the
+ * handle RECORDS the file relative to the project root and resolves it portably at run time
+ * (`sqlite-file-target.ts`), so the message quotes that POSIX spelling. `join()` here yields the OS
+ * separator, so on win32 these `toContain` matches compared `…\src\ref.db` against `…/src/ref.db`
+ * and failed while `scrml dev` was behaving correctly. Note the `[dev] …` lines and the
+ * `ignoring SCRML_DATA_DIR=` notice DO use native separators — only the recorded db path is POSIX —
+ * so the normalisation is applied to the db-path expectations, not to the whole log.
+ */
+const dbPath = (...parts) => join(...parts).replace(/\\/g, "/");
+
 // The PA-reproduced app. A server fn reads the real table, so the route answering
 // with the seeded row count proves WHICH file the dev server opened.
 const APP = `<program db="./app.db">
@@ -362,7 +373,7 @@ describe("§3 scrml dev run from the project root", () => {
     expect(rpc.body).not.toContain("ref.db");
     expect(dbFilesUnder(root)).toEqual([]);
     expect(log).toContain("E-DEPLOY-DB-TENANT-UNDECLARED: database ./ref.db could not be checked");
-    expect(log).toContain("database file not found: " + join(root, "src", "ref.db"));
+    expect(log).toContain("database file not found: " + dbPath(root, "src", "ref.db"));
     expect(log).toContain('declared as "./ref.db" in app.scrml');
     // The next compile is unaffected — no stub appeared to poison the schema read.
     const again = Bun.spawnSync(["bun", CLI, "compile", "src/app.scrml"], { cwd: root, stdout: "pipe", stderr: "pipe" });
@@ -392,7 +403,7 @@ describe("§3 scrml dev run from the project root", () => {
       await stopDev(dev);
     }
     // S445 review F1 — the creation is announced, once, naming the file and the source.
-    expect(answer.log).toContain(`scrml: created new database ${join(root, "src", "boot.db")} (declared as "./boot.db" in app.scrml)`);
+    expect(answer.log).toContain(`scrml: created new database ${dbPath(root, "src", "boot.db")} (declared as "./boot.db" in app.scrml)`);
     answer = answer.value;
     expect(answer).toBe(1);
     // Created where db="./boot.db" names it — beside src/app.scrml, not at the CWD.
@@ -418,7 +429,7 @@ describe("§3 scrml dev run from the project root", () => {
       await stopDev(dev);
     }
     expect(log).toContain(`scrml dev: ignoring SCRML_DATA_DIR=${vol}`);
-    expect(log).toContain(`scrml: created new database ${join(root, "src", "boot.db")}`);
+    expect(log).toContain(`scrml: created new database ${dbPath(root, "src", "boot.db")}`);
     expect(dbFilesUnder(vol)).toEqual([]);
     expect(existsSync(join(root, "src", "boot.db"))).toBe(true);
   }, 90_000);

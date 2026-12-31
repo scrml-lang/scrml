@@ -1,0 +1,27 @@
+{
+  "id": "middleware-redirect-origins-invalid-pos",
+  "description": "§40.2 (S490) — `<program redirect-origins=\"https://a.example/login\">`: an entry with a path is not an origin, so the value is E-MW-010.",
+  "language-version": "1.0",
+  "spec": "§40.2",
+  "provenance": "ruling:user-voice-scrml.md-S490-reply-redirect-origin;lane:s490-spec-reply-rulings",
+  "rationale": "§40.2 `redirect-origins=` (S490, ruling:user-voice-scrml.md-S490-reply-redirect-origin — \"a cross-origin computed target only for an origin in `<program redirect-origins=…>`\"); §34 E-MW-010: \"each entry SHALL parse by the WHATWG URL parser as an absolute `http:` or `https:` URL with no userinfo, query or fragment and a path that is empty or `/`\". The value form and the code are a lane reading (owner veto).",
+  "expect": {
+    "codes": [
+      "E-MW-010"
+    ],
+    "severity": {
+      "E-MW-010": "error"
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-redirect-origins-unread-s490",
+      "fails": {
+        "codes": [
+          "missing:E-MW-010",
+          "severity:code 'E-MW-010' did not fire (expected severity error)"
+        ]
+      }
+    }
+  }
+}

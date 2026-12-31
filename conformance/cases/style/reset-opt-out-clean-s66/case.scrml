@@ -1,0 +1,11 @@
+<program reset="none">
+
+  <card:struct/>
+  renders <div>
+      #{ .card { color: red; } }
+      <div class="card">hi</div>
+  </div>
+
+  <card/>
+
+</program>

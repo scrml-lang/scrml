@@ -1,7 +1,7 @@
 # dependencies.map.md
 # project: scrml
 # updated: 2026-12-03T00:00:00Z  commit: b3b9b79d2
-# Versions: package.json range, then the installed node_modules version in parentheses. Runtime: bun >=1.3.13 (engines); CI pins bun 1.4.3.
+# Versions: package.json range, then the installed node_modules version in parentheses. Runtime: bun >=1.4.3 (engines, S491); CI pins bun 1.4.3.
 
 ## Runtime Dependencies
 @modelcontextprotocol/sdk@1.29.0 — MCP server/client; used by the MCP tests (compiler/tests/integration/mcp-*)
@@ -74,7 +74,7 @@ actions/checkout@v4, oven-sh/setup-bun@v2 — the only actions any AUTO-TRIGGERE
 
 ## (carried) Runtime Engine
 > _Carried from the pre-f92d1a8fb map; checked at f92d1a8fb: 0/0 code identifiers found in source; symbol line anchors: 0 confirmed, 0 re-derived to the current definition. Bare `file:line` anchors were NOT re-derived — grep._
-bun>=1.3.13 — required; no Node support (Bun-specific APIs used throughout: Bun.serve, bun:sqlite, Bun.$, Bun.SQL, Bun.hash). The DB-authoritative tier depends on `Bun.SQL`'s transaction API (`sql.begin`) and `bun:sqlite`'s `Database` for the `scrml db-migrate` apply loop — both already-bundled.
+bun>=1.4.3 (S491) — required; no Node support (Bun-specific APIs used throughout: Bun.serve, bun:sqlite, Bun.$, Bun.SQL, Bun.hash). The DB-authoritative tier depends on `Bun.SQL`'s transaction API (`sql.begin`) and `bun:sqlite`'s `Database` for the `scrml db-migrate` apply loop — both already-bundled.
 
 **Zero NEW external dependency this window, and zero manifest diff at all** (`git diff
 fe14c9b2..HEAD -- package.json` is empty). One INTERNAL edge is new and worth knowing:

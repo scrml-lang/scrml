@@ -268,22 +268,26 @@ describe("r1: #2374 review fixes", () => {
   const SCOPE = "E-SCOPE-001";
   const where = (src) => errs(src).map((d) => d.code + "@" + at(src, d));
 
-  // MED (PA decision, SPEC-literal): the §7.2.1 row is "the host's implicit arguments object" — a user binding named
-  // `arguments` is not it, and its read is not refused (as `Promise`: builtinFree).
-  test("MED — a user binding named `arguments` is read freely: local, parameter, destructured, `for … of`, lambda parameter, file-scope const", () => {
-    expect(codes(fn("const arguments = 1; const s = arguments;"))).toEqual([]);
-    expect(codes(prog("${ function g(arguments: int) -> int { return arguments; } }\n<p>${g(1)}</p>"))).toEqual([]);
-    expect(codes(prog("type T:struct = { arguments: int }\n${ function g(t: T) -> int { const { arguments } = t; return arguments; } }\n<p>${g({ arguments: 1 })}</p>"))).toEqual([]);   // P17
-    expect(codes(fn("for (const arguments of [1, 2]) { const s = arguments; }"))).toEqual([]);                    // A03
-    expect(codes(fn("const f = (arguments: int) => arguments + 1;"))).toEqual([]);                                // A04
-    expect(codes(prog("${ const arguments: int = 1; }\n<p>${arguments}</p>"))).toEqual([]);                        // A10
-    expect(codes(prog("${ const arguments: int = 1; function g() -> int { return arguments; } }\n<p>${g()}</p>"))).toEqual([]);
+  // MED (PA decision, SPEC-literal at the time): a user binding named `arguments` was read freely (as `Promise`).
+  // SUPERSEDED S490 — §7.2.1 Amendment S490 (1) (ruling:user-voice-scrml.md-S490-arguments-binding-banned): every
+  // binding of the word is E-ARGUMENTS-NOT-IN-SCRML, and "a use of the name is judged … exactly as it would be
+  // without the binding" — the host object in a function body (E-ARGUMENTS-NOT-IN-SCRML again), not declared
+  // elsewhere (E-SCOPE-001). The same programs, re-pinned (slice-m4/analyze-rulings-log-s490.test.js has the rest).
+  test("MED (S490) — a binding named `arguments` is refused, and its read is judged as if it did not exist", () => {
+    expect(codes(fn("const arguments = 1; const s = arguments;"))).toEqual([ARGS, ARGS]);
+    expect(codes(prog("${ function g(arguments: int) -> int { return arguments; } }\n<p>${g(1)}</p>"))).toEqual([ARGS, ARGS]);
+    expect(codes(prog("type T:struct = { arguments: int }\n${ function g(t: T) -> int { const { arguments } = t; return arguments; } }\n<p>${g({ arguments: 1 })}</p>"))).toEqual([ARGS, ARGS]);   // P17
+    expect(codes(fn("for (const arguments of [1, 2]) { const s = arguments; }"))).toEqual([ARGS, ARGS]);                    // A03
+    // A04 (typed, so the arrow's unprovable return — the refused read has no type — adds no INTERIM refusal)
+    expect(codes(fn("const f: (x: int) => int = (arguments: int) => arguments + 1;"))).toEqual([ARGS, ARGS]);
+    expect(codes(prog("${ const arguments: int = 1; }\n<p>${arguments}</p>"))).toEqual([ARGS, SCOPE]);                        // A10
+    expect(codes(prog("${ const arguments: int = 1; function g() -> int { return arguments; } }\n<p>${g()}</p>"))).toEqual([ARGS, ARGS]);
   });
   test("MED control — the host form is still refused once: a function, a `fn` (A06), beside another function's parameter of that name", () => {
     expect(where(fn("const s = arguments.length;"))).toEqual([ARGS + "@arguments"]);
     expect(where(prog("${ fn g(a: int) -> int { return arguments.length; } }\n<p>${g(1)}</p>"))).toEqual([ARGS + "@arguments"]);
-    // a binding in ANOTHER function's scope does not reach this one
-    expect(where(prog("${ function h(arguments: int) -> int { return arguments; }\nfunction g(a: int) -> int { return arguments.length; } }\n<p>${g(1)}${h(1)}</p>"))).toEqual([ARGS + "@arguments"]);
+    // S490: the other function's parameter is itself refused, and its read is the host object's
+    expect(codes(prog("${ function h(arguments: int) -> int { return arguments; }\nfunction g(a: int) -> int { return arguments.length; } }\n<p>${g(1)}${h(1)}</p>")).filter((c) => c === ARGS).length).toBe(3);
   });
 
   test("LOW-1 — `arguments[zz]`: the word once, and the index is still judged (E-SCOPE-001 `zz`)", () => {

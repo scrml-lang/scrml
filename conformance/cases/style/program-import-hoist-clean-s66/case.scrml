@@ -1,0 +1,13 @@
+<program>
+
+  #{ @import url("theme.css"); a { color: red; } }
+
+  <card:struct/>
+  renders <div>
+      #{ .card { color: green; } }
+      <div class="card">hi</div>
+  </div>
+
+  <card/>
+
+</program>

@@ -1,0 +1,9 @@
+<program>
+let <nm:string="a"/>
+function go(n: string) { log(n); }
+<inner v:string/>
+renders <a href="${v}">y</a>
+<outer w:string/>
+renders <span><inner v="${w}"/></span>
+<outer w="javascript:go('${@nm}')"/>
+</program>

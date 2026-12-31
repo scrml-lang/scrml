@@ -27,7 +27,7 @@
 // ---------------------------------------------------------------------------
 
 import { runBlockSplitter } from "../block-splitter.js";
-import { buildAST } from "../ast-builder.js";
+import { buildAST, unreadBodyErrors } from "../ast-builder.js";
 import {
   ATTR_BASE_HREF_CODE,
   ATTR_STYLESHEET_HREF_CODE,
@@ -209,7 +209,8 @@ const FIELD_INTERP = /\$\{\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\}/g;
  * (E-ATTR-BASE-HREF)" (attr-injection-sink.ts `baseHrefFromData`, the bootstrap's shape). The runtime
  * twin is `_scrml_link_href_html(…, "base")`.
  */
-export type RendersHrefRefusal = { tag: string; name: string; code: string };
+/** `message` is set only for the S491 hit: the template holds an element the splitter cannot close. */
+export type RendersHrefRefusal = { tag: string; name: string; code: string; message?: string };
 export function rendersHrefRefusalHits(rawMarkup: string): RendersHrefRefusal[] {
   const trimmed = normalizeTokenizedMarkup((rawMarkup ?? "").trim());
   if (trimmed === "") return [];
@@ -218,14 +219,18 @@ export function rendersHrefRefusalHits(rawMarkup: string): RendersHrefRefusal[] 
   const prepared = convertTerseClosers(
     quotedForm.replace(FIELD_INTERP, (_m, name: string) => `${FIELD_SENTINEL}${name}${FIELD_SENTINEL}`));
   let nodes: any[];
+  const hits: RendersHrefRefusal[] = [];
   try {
     const bs = runBlockSplitter({ filePath: "<errorBoundary-markup>", source: prepared });
+    // S491 — compileBoundaryMarkup re-parses this same text; an element the splitter cannot close
+    // is missing there, and the boundary would show an empty box with no error at compile time.
+    const unread = unreadBodyErrors(bs, prepared, "<errorBoundary-markup>", "template")[0] as { code: string; baseMessage?: string; message: string } | undefined;
+    if (unread) hits.push({ tag: "", name: "", code: unread.code, message: unread.baseMessage ?? unread.message });
     nodes = ((buildAST(bs) as { ast?: { nodes?: any[] } })?.ast?.nodes) ?? [];
   } catch {
     // compileBoundaryMarkup then writes the template as escaped TEXT (no element, no attribute).
     return [];
   }
-  const hits: RendersHrefRefusal[] = [];
   const seen = new Set<any>();
   const visit = (n: any): void => {
     if (!n || typeof n !== "object" || seen.has(n)) return;
