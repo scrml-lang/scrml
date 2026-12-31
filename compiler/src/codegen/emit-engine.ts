@@ -1288,26 +1288,10 @@ export function emitEngineMessageArmTable(
   const stateFieldsMap = parseEnumVariantFieldsForType(fileAST, meta.forType);
   const msgFieldsMap = parseEnumVariantFieldsForType(fileAST, meta.acceptsType);
 
-  // Build the file-level engine-aware emit opts so `@engine = .X` / `@cell = …`
-  // writes inside arm bodies lower correctly (mirrors emitEngineOpenerEffect's
-  // opts assembly).
-  const engineBindings = buildEngineBindingsMap(fileAST);
-  const engineVarNames = collectEngineVarNames(fileAST);
-  const enginesWithHooks = collectEnginesWithHooks(fileAST);
-  const enginesWithOnTimeout = collectEnginesWithOnTimeout(fileAST);
-  const enginesWithIdleWatchdog = collectEnginesWithIdleWatchdog(fileAST);
-  const enginesWithInternalRules = collectEnginesWithInternalRules(fileAST);
-  const enginesWithHistory = collectEnginesWithHistory(fileAST);
-  const emitOpts = {
-    boundary: "client" as const,
-    ...(engineBindings ? { engineBindings } : {}),
-    ...(engineVarNames.size > 0 ? { engineVarNames } : {}),
-    ...(enginesWithHooks.size > 0 ? { enginesWithHooks } : {}),
-    ...(enginesWithOnTimeout.size > 0 ? { enginesWithOnTimeout } : {}),
-    ...(enginesWithIdleWatchdog.size > 0 ? { enginesWithIdleWatchdog } : {}),
-    ...(enginesWithInternalRules.size > 0 ? { enginesWithInternalRules } : {}),
-    ...(enginesWithHistory.size > 0 ? { enginesWithHistory } : {}),
-  };
+  // The file-level engine-aware emit opts, from the SINGLE builder, so `@engine = .X` /
+  // `@cell = …` writes inside arm bodies lower correctly AND the body's §59 map/set
+  // reads lower (S494 — this used to be a hand-copy of `fileEngineEmitOpts`).
+  const emitOpts = fileEngineEmitOpts(fileAST);
 
   lines.push(`// §51.0.S message-arm dispatch table for engine ${meta.varName}: ${meta.forType} × ${meta.acceptsType ?? "?"}`);
   lines.push(`const ${tableName} = _scrml_g.Object.freeze({`);
@@ -2260,7 +2244,27 @@ export function emitEngineOpenerEffect(
  * substrate engines); they also reject E-ENGINE-EFFECT-ON-DERIVED at SYM, so
  * a derived engine never reaches this emitter with a non-null openerEffect.
  */
-/** S469 — the file-level engine-aware emit opts (mirrors the opener-effect / message-arm assembly). */
+/**
+ * S469 — THE file-level engine-aware emit opts. Every §51 engine STATEMENT BODY is
+ * lowered with these: the opener `effect=`, a state-child `effect=`, a
+ * `(state × message)` arm body, and an `<onTransition>` hook body. There used to be
+ * THREE hand-copied assemblies of this object (here, `emitEngineOpenerEffectsForFile`,
+ * and the message-arm table builder), each carrying the comment "mirrors the … opts
+ * assembly" — and they drifted: S494 found every one of them missing the §59 map/set
+ * cell names while the fourth consumer was reading this one. They are now one
+ * function, so a future input cannot reach three of four bodies.
+ *
+ * §59.6 / §59.12 / §59.8 (S494) — `mapVarNames` / `setVarNames` / `orderedMapVarNames`
+ * are the file's value-native MAP / SET / ordered-map cell names. `emit-logic.ts`
+ * forwards them into `EmitExprContext` (":299 — NULL or empty → no map interception"),
+ * which is what lets `emit-expr.ts emitIndex` lower `@m[k]` to `_scrml_map_get`. Without
+ * them an engine body's bracket read emitted a RAW property read on the runtime map
+ * object — always `undefined`, so a PRESENT key read as absent and the hook took the
+ * wrong branch at exit 0 with no diagnostic
+ * (g-impl1-map-bracket-read-raw-outside-functions-s491). These bodies hold real
+ * ExprNodes and go through `emitLogicBody`, so the name set is the whole fix here; the
+ * text-path lowering (`map-bracket-read-lowering.ts`) is not involved.
+ */
 function fileEngineEmitOpts(fileAST: any): import("./emit-logic.ts").EmitLogicOpts {
   const engineBindings = buildEngineBindingsMap(fileAST);
   const engineVarNames = collectEngineVarNames(fileAST);
@@ -2269,6 +2273,15 @@ function fileEngineEmitOpts(fileAST: any): import("./emit-logic.ts").EmitLogicOp
   const enginesWithIdleWatchdog = collectEnginesWithIdleWatchdog(fileAST);
   const enginesWithInternalRules = collectEnginesWithInternalRules(fileAST);
   const enginesWithHistory = collectEnginesWithHistory(fileAST);
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { collectMapVarNames, collectOrderedMapVarNames, collectSetVarNames } = require("./reactive-deps.ts") as {
+    collectMapVarNames: (ast: any) => Set<string>;
+    collectOrderedMapVarNames: (ast: any) => Set<string>;
+    collectSetVarNames: (ast: any) => Set<string>;
+  };
+  const mapVarNames = collectMapVarNames(fileAST);
+  const setVarNames = collectSetVarNames(fileAST);
+  const orderedMapVarNames = collectOrderedMapVarNames(fileAST);
   return {
     boundary: "client" as const,
     ...(engineBindings ? { engineBindings } : {}),
@@ -2278,6 +2291,9 @@ function fileEngineEmitOpts(fileAST: any): import("./emit-logic.ts").EmitLogicOp
     ...(enginesWithIdleWatchdog.size > 0 ? { enginesWithIdleWatchdog } : {}),
     ...(enginesWithInternalRules.size > 0 ? { enginesWithInternalRules } : {}),
     ...(enginesWithHistory.size > 0 ? { enginesWithHistory } : {}),
+    ...(mapVarNames.size > 0 ? { mapVarNames } : {}),
+    ...(setVarNames.size > 0 ? { setVarNames } : {}),
+    ...(orderedMapVarNames.size > 0 ? { orderedMapVarNames } : {}),
   } as import("./emit-logic.ts").EmitLogicOpts;
 }
 
@@ -2292,26 +2308,11 @@ export function emitEngineOpenerEffectsForFile(fileAST: any, serverFnNames: Set<
   );
   if (!hasAnyOpenerEffect) return [];
 
-  // Build file-level engine-aware emit opts ONCE. Mirrors the opts assembly in
-  // emit-reactive-wiring.ts so engine writes inside the effect body route to
-  // `_scrml_engine_direct_set` with the correct rule= / watchdog / hook args.
-  const engineBindings = buildEngineBindingsMap(fileAST);
-  const engineVarNames = collectEngineVarNames(fileAST);
-  const enginesWithHooks = collectEnginesWithHooks(fileAST);
-  const enginesWithOnTimeout = collectEnginesWithOnTimeout(fileAST);
-  const enginesWithIdleWatchdog = collectEnginesWithIdleWatchdog(fileAST);
-  const enginesWithInternalRules = collectEnginesWithInternalRules(fileAST);
-  const enginesWithHistory = collectEnginesWithHistory(fileAST);
-  const emitOpts = {
-    boundary: "client" as const,
-    ...(engineBindings ? { engineBindings } : {}),
-    ...(engineVarNames.size > 0 ? { engineVarNames } : {}),
-    ...(enginesWithHooks.size > 0 ? { enginesWithHooks } : {}),
-    ...(enginesWithOnTimeout.size > 0 ? { enginesWithOnTimeout } : {}),
-    ...(enginesWithIdleWatchdog.size > 0 ? { enginesWithIdleWatchdog } : {}),
-    ...(enginesWithInternalRules.size > 0 ? { enginesWithInternalRules } : {}),
-    ...(enginesWithHistory.size > 0 ? { enginesWithHistory } : {}),
-  };
+  // Build file-level engine-aware emit opts ONCE, from the SINGLE builder, so engine
+  // writes inside the effect body route to `_scrml_engine_direct_set` with the correct
+  // rule= / watchdog / hook args AND the body's §59 map/set reads lower (S494 — this
+  // used to be a hand-copy of `fileEngineEmitOpts` and had drifted from it).
+  const emitOpts = fileEngineEmitOpts(fileAST);
 
   const lines: string[] = [];
   for (const decl of decls) {
