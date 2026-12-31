@@ -8491,8 +8491,9 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     // O7 (a string's escaped quote): `"a\""` is ONE string — the call after it is code (granted); `"x\" load() \""` is one
     // string holding the mention (refused; read without escapes, the call is code and balances)
     expect([at("const u = \"a\\\"\"; return load()", 2), at("const u = \"x\\\" load() \\\"\";", 2)]).toEqual([["load"], []]);
-    // a `\u`-escaped spelling of `load` (JS reads `load`; the token scan does not) — refused wherever it stands
-    expect([at("const f = lo\\u0061d", 1), at("const s = \"lo\\u{61}d\"", 1), at("const f = xlo\\u0061d", 1)]).toEqual([[], [], ["load"]]);
+    // a `\u`-escaped spelling of `load` (JS reads `load`; the token scan does not) — refused wherever it stands. r10: so
+    // is ANY escaped identifier (`xload` admitted `load` at r9 — §38x (41))
+    expect([at("const f = lo\\u0061d", 1), at("const s = \"lo\\u{61}d\"", 1), at("const f = xlo\\u0061d", 1)]).toEqual([[], [], []]);
     // NIT-2 O5: a COMPUTED key is a reference (`{ [load]: 1 }`, a computed method) — refused on either side (j2 / j5)
     for (const x of ["const o = { [load]: 1 };", "class K { [load]() {} }", "const { [load]: v } = o;"]) {
       expect([x, [...sf([cliN(1), srv(x)], [{ text: S1, closure: true }])], [...sf([cliN(1, x), srv()], [{ text: S1, closure: true }])]]).toEqual([x, [], []]);
@@ -8566,5 +8567,126 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
       inject = null;
       mock.module("../../src/api.js", () => ({ ...realApi, compileScrml: realCompile }));
     }
+  });
+
+  // r10 (the r9 review's HIGH-1 / MED-2): the tape rule's text scans — and impl#1's logic tokenizer — read identifiers as
+  // ASCII. A project text holding an identifier spelled with a non-ASCII character or a `\u` escape is refused (the class,
+  // fail closed, INTERIM — unreadIdSpelling); the two readers that admit on their own fail closed on it too
+  test("(41) r10: an identifier spelled with a non-ASCII character or a `\\u` escape refuses — every text, every reader", () => {
+    const SPELLED = "spells an identifier with a non-ASCII character or a `\\u` escape";
+    const INPLACE = "the project may mutate a value in place";
+    const SHARED = "a written value that may also be held elsewhere";
+    // HIGH-1, the review's ip1–ip7 (r9: `<xs:Task[free, append]=[]/>` — the element written in place unseen)
+    const IP = (h) => P(`${T}<xs>: Task[] = []\n<button onclick={ @xs = [...@xs, { id: 1, text: "a" }] }>add</button>\n<ul><each in=@xs as t><li${h ? ` onclick={ ${h} }` : ""}>\${t.text}</li></each></ul>`);
+    grants("ip control (no write in place)", IP(""), "<xs:Task[free, append]=[]/>");
+    refused("ip ASCII twin", IP('t.x = "z"'), INPLACE);
+    for (const [label, h] of [["ip1", 't.éx = "z"'], ["ip4", 't.text\\u0061 = "z"'], ["ip5", "t.ñ++"], ["ip6", "t.x\\u0061 += 1"], ["ip7", 't.textñ = "z"']]) {
+      refused(label, IP(h), INPLACE);
+    }
+    // MED-2, the review's sv1 / sv2 / sv4 / sv11 (r9: `<xs:Task[replace]=[]/>`) and d1 (the doubled stub alone — refused at
+    // r9 and r10). In sv1 `window.éload(t)` read as a plain call of `load`, counted and exempted, and balanced d1's doubled
+    // stub reference; sv11 the same through a host module whose key is spelled `\u00e9load`
+    const LOAD = "${ function load() { return ?{`SELECT id, text FROM t`}.all() !{ _ :> [] }; } }";
+    const SV = (li, extra = "", head = "") => `<program db="sqlite:./app.db">\n${head}${T}<xs>: Task[] = []\n${LOAD}\n<button onclick={ @xs = load() !{ .Transport(_) :> return }; }>go</button>\n<ul><each in=@xs as t><li${li ? ` onclick={ ${li} }` : ""}>\${t.text}</li></each></ul>\n${extra}</program>\n`;
+    const d1 = SV("", "<ys>: Task[] = load()\n");
+    const sv1 = SV("window.éload(t)", "<ys>: Task[] = load()\n");
+    refused("d1", d1, SHARED);
+    refused("sv1", sv1, SHARED);
+    refused("sv2", SV("t.éx = 1"), SHARED);
+    refused("sv4", SV("t.éx += 1", "<p>${ @xs.length }</p>\n"), SHARED);
+    const sv11 = SV('H.éload(t, { text: "z" })', "<ys>: Task[] = load()\n", '${ import { H } from "./h.js" }\n');
+    const r11 = run(sv11, { auxSources: { "h.js": "export const H = { \\u00e9load: (t, v) => { t.text\\u00e9 = v } };\n" } });
+    expect([/<xs:/.test(r11.output), reasons(r11)]).toEqual([false, expect.stringContaining("written sequence")]);
+    // d1 / sv1 compiled: (j4) refuses d1's doubled stub; sv1's extra "call" no longer balances it
+    const sf = FIX_S66.serverFreshCallees;
+    const compiled = (src) => {
+      const dir = mkdtempSync(join(tmpdir(), "s66-r10-"));
+      try {
+        writeFileSync(join(dir, "app.scrml"), src);
+        const r = compileScrml({ inputFiles: [join(dir, "app.scrml")], write: false, outputDir: join(dir, "out"), log: () => {} });
+        expect(r.errors.map((e) => e.code)).toEqual([]);
+        return FIX_S66.compileJsArtifacts(r, dir).js;
+      } finally { rmSync(dir, { recursive: true, force: true }); }
+    };
+    expect([d1, sv1].map((src) => [...sf(compiled(src), [{ text: src, closure: true }])])).toEqual([[], []]);
+
+    // the gate itself (tapeGrantsFor, checked last): a string tape whose writes are fresh literals never consults the
+    // in-place scan or the server-call reading — granted; the same project with a spelled identifier ANYWHERE in a text
+    // the decision reads (markup prose, a comment, a string, a `\u` escape; a project `.scrml` file, a host module, a file
+    // scanned beside it) is refused by the gate, naming where
+    const S = (extra = "") => P(`<xs>: string[] = []\n\${ function f() { @xs = [...@xs, "a"]; } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}</p>${extra}`);
+    grants("gate control", S(), "<xs:string[free, append]");
+    for (const [label, extra, where] of [
+      ["prose", "\n<p>Café</p>", "line 6: `Café`"],
+      ["comment", "\n${ // é\n}", "line 6: `é`"],
+      ["string", "\n${ const u = \"naïve\" }", "line 6: `naïve`"],
+      ["escape", "\n<p>lo\\u0061d</p>", "line 6: `lo\\u0061d`"],
+      ["astral", "\n<p>𝑥</p>", "line 6: `𝑥`"],
+    ]) refused(`gate ${label}`, S(extra), `${SPELLED} (${where})`);
+    for (const [label, opts, where] of [
+      ["project .scrml", { auxSources: { "/x/b.scrml": "<p>Ünïcode</p>\n" } }, "b.scrml:1: `Ünïcode`"],
+      ["host module", { auxSources: { "/x/h.js": "export const é = 1;\n" } }, "h.js:1: `é`"],
+      ["scanned beside it", { scanSources: { "/x/c.scrml": "<p>\n  añadir</p>\n" } }, "c.scrml:2: `añadir`"],
+    ]) {
+      const r = run(S(), opts);
+      expect([label, /<xs:/.test(r.output), reasons(r)]).toEqual([label, false, expect.stringContaining(`${SPELLED} (${where})`)]);
+    }
+    // a locked (never written) tape is read the same way
+    const L = (extra) => P(`<xs> = ["a"]\n<p>\${@xs.length}</p>${extra}`);
+    expect(run(L("")).output).toContain("<xs:string[]");
+    const rl = run(L("\n<p>Café</p>"));
+    expect([/<xs:/.test(rl.output), reasons(rl)]).toEqual([false, expect.stringContaining(SPELLED)]);
+    // checked last: a tape refused for its own reading keeps that reason
+    const ri = run(S("\n<p>${@xs[0]}</p>\n<p>Café</p>"));
+    expect([reasons(ri).includes("an index read"), reasons(ri).includes(SPELLED)]).toEqual([true, false]);
+    // not a spelling: non-ASCII that is no part of an identifier — an emoji's ZWJ / variation selector, a `·` or `❯` between
+    // spaces, an em dash — and a `\u` escape that spells no identifier part (`"\u276F"`, `"\u00a0"`, a lone surrogate)
+    grants("not spellings", S("\n<p>👩‍💻 ✅️ a · b ❯ — c</p>\n${ const u = \"\\u276F\\u00a0\\uD835\" }"), "<xs:string[free, append]");
+
+    // unreadIdSpelling, unit
+    const us = (t) => FIX_S66.unreadIdSpelling(t)?.spelling ?? null;
+    expect([
+      "t.éx", "t.text\\u0061", "ñ", "a·b", "x\u200Dy", "𝑥", "\\u{1D465}", "ab\\u0000é", "café", "_\u0301",
+      "👩‍💻", " · ", "✅️", "\\u276F", "\\u00a0", "\\uD835\\uDC65", "\\u0000abc", "plain ascii $x _y", "a\\nb",
+    ].map(us)).toEqual([
+      "éx", "text\\u0061", "ñ", "a·b", "x\u200Dy", "𝑥", "\\u{1D465}", "é", "café", "_\u0301",
+      null, null, null, null, null, null, null, null, null,
+    ]);
+    expect(FIX_S66.unreadIdSpelling("let a = 1;\nt.éx = 2")).toEqual({ at: 13, spelling: "éx" });
+
+    // one pin per text reader the decision rests on (the audited-regex table, #2447 r10), each with its ASCII twin
+    // inPlaceMutationSite — every INPLACE_* scan and its ASCII boundary reads: the twin is a site (or, where marked, is
+    // none by design); the spelled form must be a site too (r9 returned -1 for each)
+    const ip = FIX_S66.inPlaceMutationSite;
+    const PAIRS = [
+      ["INPLACE_WRITE member =", "t.é = 1", "t.e = 1"],
+      ["INPLACE_WRITE compound", "t.x\\u0061 += 1", "t.xa += 1"],
+      ["INPLACE_WRITE postfix", "t.ñ++", "t.n++"],
+      ["INPLACE_WRITE prefix", "++ñ.x", "++n.x"],
+      ["INPLACE_MEMBER_STEP (a destructuring path)", "[t.é] = [1]", "[t.e] = [1]"],
+      ["valueBefore (an index write)", "é[0] = 1", "e[0] = 1"],
+      ["valueBefore (a computed call)", "é[k](t)", "e[k](t)"],
+      ["INPLACE_FOR_HEAD", "for (t.é of xs) {}", "for (t.e of xs) {}"],
+      ["INPLACE_CALL", "ñ.push(t)", "n.push(t)"],
+    ];
+    expect(PAIRS.map(([l, sp, tw]) => [l, ip(sp) >= 0, ip(tw) >= 0])).toEqual(PAIRS.map(([l]) => [l, true, true]));
+    const ex = new Set(["load"]);
+    // INPLACE_BARE_CALL's boundary (an exempt name read out of `éload(`) and the declaration lookbehind (`éfunction` read as
+    // `function`): the twins are no site by design (an exempt server call; a declaration's name)
+    expect([ip("éload(t)", ex) >= 0, ip("load(t)", ex), ip("éfunction\nkeep(t)") >= 0, ip("function keep(t) {}")]).toEqual([true, -1, true, -1]);
+    // serverFreshCallees (j3) — the token scan's boundary (`window.éload(`), the word-before scan (`returné load()`), an
+    // escaped identifier: each balances the two stub references as a third "call" (r9: ["load"]); the control and the
+    // not-a-spelling texts still balance honestly
+    const R = "/_scrml/__ri_route_load_1";
+    const STUB = (n) => `async function _scrml_fetch_${n}_4() {\n  const _scrml_resp = await _scrml_fetch_with_csrf_retry("${R}", "POST", "{}");\n  return _scrml_resp;\n}\n`;
+    const two = [{ label: "c", key: "clientJs", code: STUB("load") + "_scrml_fetch_load_4();\n_scrml_fetch_load_4();\n" }, { label: "s", key: "serverJs", code: `export const r = { path: "${R}" };` }];
+    const S1 = "function load() { return 1 }\n<b onclick={ @xs = load() }/>";
+    const at = (x) => [...sf(two, [{ text: S1 + "\n" + x, closure: true }])];
+    expect([at("window.éload(t)"), at("returné load()"), at("x\\u0061; load()"), at("x; load()"), at("<p>👩‍💻 · ❯</p> const u = \"\\u276F\"; load()")])
+      .toEqual([[], [], [], ["load"], ["load"]]);
+    // the emitted-name reads (`_scrml_fetch_N_k`, `_scrml_(cps_)N_k`) take ASCII names: a non-ASCII `N` is no candidate
+    // (fail closed — and with no spelled source text, impl#1 emits none)
+    const éStub = [{ label: "c", key: "clientJs", code: STUB("éload") + "_scrml_fetch_éload_4();\n" }, two[1]];
+    expect([...sf(éStub, [{ text: "function éload() { return 1 }\n<b onclick={ @xs = éload() }/>", closure: true }])]).toEqual([]);
   });
 });

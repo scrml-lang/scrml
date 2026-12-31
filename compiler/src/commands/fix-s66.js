@@ -6935,6 +6935,66 @@ export function hostRebindSiteJs(code) {
   }
   return hit;
 }
+/**
+ * s492-fix-s66-grants-r10 (#2447 r9 review HIGH-1, MED-2 — the class, fail closed, ⚠ INTERIM): the first identifier in
+ * a text that is spelled with a non-ASCII character or a `\u` escape — `{ at, spelling }` — or null.
+ *
+ * Why: the tape rule's text reads (inPlaceMutationSite's INPLACE_* superset, serverFreshCallees' (j3) token scan, and
+ * every other scan of source or emitted text in this file) and impl#1's own logic tokenizer (tokenGapUnit: it DROPS every
+ * non-ASCII code unit and every `\`) read identifiers as ASCII. `t.éx = "z"` / `t.texta = "z"` / `t.ñ++` is no
+ * in-place write to them, and `H.éload(t)` reads as a plain call of `load` — each a wrong grant (rep ip1–ip7, sv1–sv11).
+ * Rather than make each of those reads Unicode- and escape-aware (and prove none is missed), the tape decision refuses
+ * a project whose text holds such a spelling at all (tapeGrantsFor), and the two readers that admit on their own
+ * (inPlaceMutationSite, serverFreshCallees) fail closed on it too. With no such spelling, every identifier in the text
+ * is `[A-Za-z_$][A-Za-z0-9_$]*` and the ASCII classes read it exactly.
+ *
+ * Read on the RAW text — code, comment, string and markup prose alike (no mask: the non-code mask's misreads can hide
+ * code, sourceNonCodeMask). A maximal run of identifier parts — `[\p{ID_Continue}$‌‍]` or a `\u` escape that
+ * spells one — is such a spelling when it holds a non-ASCII character or an escape, unless it is ONLY non-ASCII
+ * characters none of which can start an identifier (a variation selector or ZWJ inside an emoji, a `·` between spaces):
+ * every JS identifier starts with `$`, `_`, an ASCII letter, a `\u` escape or a non-ASCII ID_Start character, so a run
+ * holding one is never excepted. An escape that spells no identifier part (`" "`, `"❯"`, a lone surrogate) is
+ * no part of an identifier in JS — such a text is a string or not JS — and ends the run. A false hit (accented prose,
+ * `"A"`) only refuses. Linear.
+ */
+const ID_SPELLING_PART = /[\p{ID_Continue}$‌‍]/u;
+const ID_SPELLING_RUN = /(?:[\p{ID_Continue}$‌‍]|\\u\{[0-9a-fA-F]+\}|\\u[0-9a-fA-F]{4})+/gu;
+export function unreadIdSpelling(text) {
+  const s = String(text ?? "");
+  if (!/[^\x00-\x7f]|\\u/.test(s)) return null;
+  for (const m of s.matchAll(ID_SPELLING_RUN)) {
+    const r = m[0];
+    if (!/[^\x00-\x7f]|\\u/.test(r)) continue;
+    // the run's segments: split at an escape that spells no identifier part
+    let start = 0, ascii = false, wide = false, esc = false, idStart = false;
+    const seg = (end) => {
+      if ((wide || esc) && (ascii || esc || idStart)) return { at: m.index + start, spelling: r.slice(start, end) };
+      return null;
+    };
+    for (let i = 0; i < r.length;) {
+      const e = r[i] === "\\" ? /^\\u(?:\{([0-9a-fA-F]+)\}|([0-9a-fA-F]{4}))/.exec(r.slice(i, i + 16)) : null;
+      if (e) {
+        const cp = parseInt(e[1] ?? e[2], 16);
+        const ch = cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
+        if (ch !== "" && ID_SPELLING_PART.test(ch) && !(cp >= 0xd800 && cp <= 0xdfff)) { esc = true; i += e[0].length; continue; }
+        const hit = seg(i);
+        if (hit) return hit;
+        i += e[0].length;
+        start = i; ascii = wide = esc = idStart = false;
+        continue;
+      }
+      const cp = r.codePointAt(i);
+      const ch = String.fromCodePoint(cp);
+      if (cp < 0x80) ascii = true;
+      else { wide = true; if (/\p{ID_Start}/u.test(ch)) idStart = true; }
+      i += ch.length;
+    }
+    const hit = seg(r.length);
+    if (hit) return hit;
+  }
+  return null;
+}
+
 const INPLACE_WRITE = /[\w$)\]]\s*\??\.\s*[A-Za-z_$][\w$]*\s*(?:(?:\*\*|<<|>>>|>>|&&|\|\||\?\?|[-+*/%&|^])?=(?![=>])|\+\+|--)|(?:\+\+|--)\s*@?[A-Za-z_$][\w$]*\s*(?:\??\.|\[)|\bdelete\b|\bbind:|\bref\s*=|[\^_]=?\{/g;
 /** An assignment operator or `++` / `--`, at a position (sticky — tested right after a closing bracket). */
 const INPLACE_ASSIGN_AFTER = /\s*(?:(?:\*\*|<<|>>>|>>|&&|\|\||\?\?|[-+*/%&|^])?=(?![=>])|\+\+|--)/y;
@@ -6975,8 +7035,9 @@ const QUERY_TERMINALS = new Set(["all", "get", "run", "first", "prepare"]);
  *        its ONE declaration `function N(` in a file of the import closure, or a plain call `N(` in one (not `.N(`, `@N`,
  *        `N?.(`, `new N(`, `fn N(`; an import, a parameter, a binding, a field, a component prop — refused); an
  *        occurrence inside a region sourceNonCodeMask reads as no code (a comment, a string or template literal, prose
- *        a quote swallowed, a run it cannot close) REFUSES (r9 — a template's `${…}` is code and is read), and so does a
- *        `\u`-escaped spelling of `N` anywhere;
+ *        a quote swallowed, a run it cannot close) REFUSES (r9 — a template's `${…}` is code and is read); a text that
+ *        holds ANY identifier spelled with a non-ASCII character or a `\u` escape (unreadIdSpelling — r10; r9 refused
+ *        only an escaped spelling of `N`) admits no name at all, so the scan's ASCII tokens and boundaries are exact;
  *   (j4) the client-side artifacts reference the stub (as an identifier) exactly once per source call, plus its
  *        definition (a call impl#1 emits twice — a cell initialiser `<ys> = N()` is one — or not at all, refuses);
  *   (j5) no SERVER artifact holds the identifier `N`, declared or referenced (r7 LOW-2: a server body that calls `N`
@@ -7041,13 +7102,10 @@ export function serverFreshCallees(js, sources) {
   if (cand.size === 0) return out;
   for (const { text, closure } of sources ?? []) {
     const s = String(text ?? "");
-    // r9: a name spelled with a `\u` escape (`lo\u0061d`) is no token `N` to the scan below, and JS reads it as `N` —
-    // refused wherever it stands (code or not; the #2325 r7 `escapedIds` precedent)
-    for (const m of s.includes("\\") ? s.matchAll(ESCAPED_ID_RUN) : []) {
-      if (!m[0].includes("\\")) continue;
-      const c = cand.get(decodeEscapes(m[0]));
-      if (c) c.other++;
-    }
+    // r10 (MED-2; r9 refused only an escaped spelling OF `N`): the token scan below and its name boundaries read ASCII
+    // identifiers — `H.éload(` reads as a plain call of `load`, an escaped `load` as no token `load`. A text holding ANY
+    // identifier spelled with a non-ASCII character or a `\u` escape (unreadIdSpelling — code or not) admits no name
+    if (unreadIdSpelling(s)) return out;
     const nonCode = sourceNonCodeMask(s);
     for (const m of s.matchAll(/(?<![\w$])[A-Za-z_$][\w$]*/g)) {
       const c = cand.get(m[0]);
@@ -7222,6 +7280,10 @@ export function inPlaceMutationSite(src, exempt) {
   const s = String(src ?? "");
   let first = -1;
   const take = (at) => { if (first < 0 || at < first) first = at; };
+  // r10 (HIGH-1): an identifier spelled with a non-ASCII character or a `\u` escape is unread by the ASCII scans below
+  // (`t.éx = …`, `t.texta = …`, `t.ñ++`) — the text may hold a write they cannot see: a possible site (fail closed)
+  const spelled = unreadIdSpelling(s);
+  if (spelled) take(spelled.at);
   for (const m of s.matchAll(INPLACE_WRITE)) { take(m.index); break; }
   // member-path steps, as a prefix count: does the text between two offsets hold one? (O(1) per question)
   const steps = new Int32Array(s.length + 1);
@@ -9512,7 +9574,30 @@ function fixS66Unguarded(source, opts = {}) {
     const g = tapeGrantsUnverified(node, typeText, writeAttr, inChannel, unwritten);
     if (g.refused) return g;
     const why = tapeProgramRefusal();
-    return why ? { refused: why } : g;
+    if (why) return { refused: why };
+    // s492-fix-s66-grants-r10 (#2447 r9 review HIGH-1 / MED-2, ⚠ INTERIM): every reading above rests on text scans (and
+    // on impl#1's logic tokenizer) that read identifiers as ASCII. A project text holding an identifier spelled with a
+    // non-ASCII character or a `\u` escape is refused whole, wherever the spelling stands (unreadIdSpelling). Checked
+    // last, so it moves only a decision that would otherwise admit. PERMANENT: Unicode- and escape-aware reads
+    // (g-fix-s66-grants-ascii-identifier-reads-s492).
+    const sp = idSpellingSite();
+    if (sp) return { refused: `the project text spells an identifier with a non-ASCII character or a \`\\u\` escape (${sp.where}: \`${sp.spelling}\`) — the text reads this rule rests on, and impl#1's own logic tokenizer, read identifiers as ASCII (INTERIM)` };
+    return g;
+  };
+  // r10: the first such spelling in every text the tape decision reads — the final text (its reset-on-blanked reading
+  // `rd` is a part of it), every file of the import closure (`.scrml` and host modules alike), every file scanned beside it
+  let idSpellingMemo; // { where, spelling } | null
+  const idSpellingSite = () => {
+    if (idSpellingMemo !== undefined) return idSpellingMemo;
+    idSpellingMemo = null;
+    const here = (p) => relative(dirname(resolve(filePath)), absKey(filePath, p)) || basename(p);
+    const texts = [["", src], ...project.map(([p, s]) => [here(p), s]), ...scanOnly.map(([p, s]) => [here(p), s])];
+    for (const [label, text] of texts) {
+      const t = String(text ?? "");
+      const hit = unreadIdSpelling(t);
+      if (hit) return (idSpellingMemo = { where: label ? `${label}:${lineOf(t, hit.at)}` : `line ${lineOf(t, hit.at)}`, spelling: hit.spelling.slice(0, 40) });
+    }
+    return idSpellingMemo;
   };
   let tapeProgramMemo; // null (admitted) | the refusal
   const tapeProgramRefusal = () => {
