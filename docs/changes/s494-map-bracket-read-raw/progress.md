@@ -129,3 +129,58 @@ ONE deliberate change: `o[@idx["k"]] = 7` now emits
 `o[_scrml_map_get(_scrml_cs_reactive_get("idx"), "k")] = 7` — the map read is the write's KEY,
 i.e. a READ, and §59.6 says it must lower. This is the evidence that the spine marking is
 precise rather than blanket.
+
+## 2026-12-31T15:30Z — the pin, and its BITE test
+`compiler/tests/integration/map-bracket-read-every-position-s494.test.js` — 26 tests, a
+position × shape PRODUCT, each asserted BOTH ways (the `_scrml_map_get(` call is present AND
+no `_scrml_(cs_)?reactive_get("bans")[` survives) plus an acorn parse of the emitted client JS.
+Head: 26 pass / 0 fail.
+
+BITE-TESTED FOUR WAYS — a vacuous pin is worse than none:
+1. `gets: 2` -> `gets: 9` on "when body, TWO reads" -> that test FAILS.
+2. the swap's expected emit perturbed (`[xs[1], xs[0]]` -> `[xs[1], xs[9]]`) -> FAILS.
+3. `E-MAP-BRACKET-WRITE` -> `E-MAP-BRACKET-WRITE-PERTURBED` -> FAILS.
+4. the decisive one: `git checkout <base> -- compiler/src`, pin unchanged ->
+   **14 of 26 FAIL** (the exact defect population: if=, if= two reads, show=, class:, arrow
+   handler ×2, block handler ×2, when two-reads, when nested-if, each row if=, each row text,
+   each row nested chain, and the map-read-as-write-key row), 12 pass (the positions that were
+   already correct). Restored; 26/26 on the fix.
+
+## 2026-12-31T15:50Z — gates
+### Suite (unit + integration + conformance), head, FULL output captured
+`46436 pass / 148 skip / 13 todo / 54 fail`, 46651 tests across 1696 files [2363.9s].
+(The pre-change run of the same scope: `46409 pass / 148 skip / 13 todo / 55 fail`, 46625
+tests across 1695 files — +1 file / +26 tests is this arc's pin, which passed.)
+Failure NAME SET, head vs base, on the 8 files carrying every NAMED failure
+(`generated-stale-exit-codes-s474`, `hook-prepush-suite-verdict-s478`,
+`facts-check-exit-codes-s472`, `self-host-smoke`, `reserved-prefix-e-name-collides`,
+`tool-library-in-process-db-w5b`, `tenant-undeclared-startup`, `s465-server-text-guard`):
+**34 named failures on BASE, the SAME 34 on HEAD — `comm` reports zero in either direction.**
+Zero new failures; zero fixed.
+The remaining 20 head failures are ALL `(unnamed)` — every one is
+`error: EBUSY: resource busy or locked, rm 'C:\Users\poliv\.cache\scrml-test-tmp\…'` thrown
+from an `afterAll` cleanup (Windows file locking), not an assertion. Per the box's standing
+note, full-suite COUNTS here are noise; the name set is the measurement.
+
+### Corpus, MEASURED base-vs-head (not assumed)
+`probes/probe-s494-corpus.mjs` — every tracked `*.scrml` except `compiler/self-host-v2/**`
+(impl#2), compiled with `write: true`, verdict + error-code set recorded per file.
+`rm -rf compiler/tests/integration/_tmp_*` before each side.
+**5285 files both sides. BASE: accepted 2629 / refused 2655 / crash 1. HEAD: identical.**
+Diff: **newly REFUSED 0 · newly ACCEPTED 0 · diagnostic-code CHANGED 0 · newly CRASHED 0.**
+The single crash is `samples/gauntlet-s19-phase4/nested-comments.scrml`
+("Maximum call stack size exceeded") on BOTH sides — pre-existing, untouched.
+
+## 2026-12-31T16:00Z — two brief corrections, measured
+- **`<onTransition>` does NOT reproduce.** The brief's table marks the `<onTransition>` body
+  RAW. Measured on BASE in all three shapes I could build — a single `@x = @m[k] is not`
+  write, a read nested in `if`, and a two-read `const` + `&&` body — it emits
+  `_scrml_map_get` CORRECTLY on base and on head (`probes/probe-s494-extra.mjs`). Either the
+  brief's row used a shape I did not find, or it is an over-report. The position is pinned in
+  the suite anyway so it cannot regress.
+- **A non-reactive LOCAL map read in a TEXT body is not a silent-wrong sibling.** A typed
+  local map declaration inside an arrow-handler or `when` body
+  (`const m: [string: string] = [:]` then `m["u1"] is not`) is REFUSED
+  `E-CODEGEN-INVALID-LOGIC` on BOTH sides — the text path does not admit the declaration at
+  all, so it fails CLOSED. Nothing to fix and nothing deferred there; the structured
+  (function-body) local path already lowers correctly.
