@@ -7471,15 +7471,43 @@ With `import { Phase } from './eng.scrml'` alone, `@phase = Phase.Done` is refus
 [[g-engine-auto-import-with-type-unimplemented-s491]] is ruled: without auto-import the cell is undeclared, and with it the name would be the
 engine. No ruling is needed.
 
-### g-engine-auto-import-with-type-unimplemented-s491 — whether `import { Phase }` alone also brings in the engine's variable: §21.8's example says it does, impl#1 does not — `NEW S491; MED; open; needs a ruling`
+### g-engine-auto-import-with-type-unimplemented-s491 — whether `import { Phase }` alone also brings in the engine's variable: §21.8's example says it does, impl#1 does not — `NEW S491; MED; RESOLVED S494 by ruling (superseded by [[g-impl1-engine-type-only-import-brings-engine-s491]])`
 
-<!-- @gap id=g-engine-auto-import-with-type-unimplemented-s491 sev=MED status=open locus=compiler/src/imported-engines.ts(resolveImportedEngines reads the names in the import list only) prov=empirical:S491-happy-dom-runtime-probe-on-708b3c4ae -->
+<!-- @gap id=g-engine-auto-import-with-type-unimplemented-s491 sev=MED status=resolved resolved-by=ruling-S491-engine-type-only-import locus=compiler/src/imported-engines.ts(resolveImportedEngines reads the names in the import list only) prov=empirical:S491-happy-dom-runtime-probe-on-708b3c4ae;ruling:user-voice-scrml.md-S491-engine-type-only-import;review:S492-post-merge-S239-of-#2436(LOW,stale-entry) -->
 
 The comment in §21.8's example: "The engine is auto-imported alongside its type when the consumer references the engine's variable. Explicit
 form (also legal): `import { Phase, appPhase }`". The normative statement below it: "An importing file references the engine via
 `<engineVarName/>` at the desired mount position. This is the ONLY use-site form for cross-file engines." No normative statement mentions the
 auto-import. Today `<phase/>` with only `Phase` imported is E-MARKUP-001. The ruling: build the auto-import, or strike the comment. The silent
 write is a separate defect and does not wait for it: [[g-undeclared-cell-write-accepted-s491]].
+
+> **RESOLVED S494 — the question was RULED at S490 and this entry went stale** (surfaced by bryan's post-merge S239 review of #2436 as a LOW). `ruling:user-voice-scrml.md-S491-engine-type-only-import`: *"importing only an engine's TYPE does not bring the engine; a program that writes or reads the engine must import its name. The §21.8 example comment is corrected to match the normative sentence."* So the fork this entry held open ("build the auto-import, or strike the comment") is answered: **strike the comment.** The live impl#1 entry is [[g-impl1-engine-type-only-import-brings-engine-s491]]; this one is kept as the record of the question and carries no owed work.
+
+<!-- @gap id=g-component-cell-name-unguards-page-engine-write-s494 sev=HIGH status=open locus=compiler/src/imported-engines.ts:134(enginesAfterExpansion - the final `for (const name of cellNamesDeclared(expandedNodes)) out.delete(name)` deletes by NAME over the POST-EXPANSION tree, so a cell an inlined component body contributed deletes the importing page's own engine entry) prov=review:S492-post-merge-S239-of-#2436(MED);empirical:S494-emit-probe-on-e39ca6432;spec:§51.0.F;spec:§21.8 -->
+### g-component-cell-name-unguards-page-engine-write-s494 — a COMPONENT declaring a cell named like the imported engine deletes the page's engine entry, so the PAGE's own writes stop being judged against `rule=`, at exit 0 — `NEW S494 (bryan's post-merge S239 of #2436); HIGH; open`
+
+§51.0.F: assignment to the engine's auto-declared variable "is intercepted and validated against the FROM-state's `rule=`"; §21.8: an imported engine is the declaring file's same singleton. A page that imports an engine and also mounts a cross-file component whose body happens to declare a cell of that name loses the interception **for its own writes** — the forbidden transition commits, no hook runs, no diagnostic, exit 0.
+
+Measured S494 on `e39ca6432` (emit probe; `<Idle rule=.Busy>`, the page writes `@phase = Phase.Done` from `Idle`, which is forbidden). The engine write guard is counted in the emitted `app.client.js`:
+
+| case | page's forbidden write |
+|---|---|
+| page imports the engine, no component | **GUARDED** (1 guard site, 0 plain sets) |
+| + a component whose body declares `<phase> = 0` | **UNGUARDED** — 0 guard sites, 2 plain `_scrml_cs_reactive_set("phase", ...)` |
+| + a component whose body declares an unrelated cell | **GUARDED** |
+
+So the trigger is the NAME COLLISION, not the presence of a component. Traced (not searched): `enginesAfterExpansion` ends by deleting every name in `cellNamesDeclared(expandedNodes)` from the resolved-engine map. That deletion is right when the PAGE declares its own cell of the name — that is [[g-own-cell-shadows-imported-engine-slot-s491]] — but `expandedNodes` is the tree AFTER component expansion, so a name only an inlined component body declares is indistinguishable there from one the page wrote itself.
+
+**Distinct from [[g-component-cell-name-clash-unchecked-s491]]** (HIGH), which bryan's review explicitly noted this is not in: that entry is about two components importing DIFFERENT engines of one name, or a page cell colliding with them, where the components share one cell and neither engine moves. This entry's victim is the PAGE, and the loss is the `rule=` interception rather than the cell's identity. Reaching it needs no second component and no page-local declaration.
+
+**Severity is a PA call, overridable.** bryan graded the review finding MED; filed HIGH to match its sibling, on the grounds that both are silent unchecked writes to an engine at exit 0 and this one needs only one ordinary component to reach.
+
+⛑ **Owner question — the fix direction is a language-surface decision, routed, not taken.** Three directions, each with its direction-of-change class:
+1. **Narrow the deletion at `:134`** to names the page itself declares, leaving a component-contributed name alone. The page's write is judged again — but page and component still SHARE one cell key at run time, so the identity half stays open under the sibling entry. *Newly-rejecting at run time* (a write that silently committed is now refused): owes a measured corpus migration.
+2. **Refuse the collision** — a component cell whose name collides with an engine its importing page imports becomes a named error. *Newly-rejecting at compile time*, recoverable, and it closes both halves by forbidding the shape. Owes the measured migration and a code name.
+3. **Re-key cells per body** — the fix the sibling entry already names ("Separating the two needs a renamed or re-keyed cell per body"). *Semantics-changed*; largest, and it closes the whole family rather than this instance.
+
+**PA rec: (1) now, (3) as the family fix**, because (1) restores an interception the page was always owed and is the smallest change that stops a silent unchecked write, while (2) refuses a shape authors did not write wrongly — the component's own cell is legitimate, and the existing test `compiler/tests/browser/imported-engine-write-s491.browser.test.js:376` ("a cell a component declares") asserts that the component's own write SHOULD land, so refusing the shape would contradict a landed assertion. Not built: (1) is newly-rejecting, so it owes bryan's language-surface review before it lands.
 
 ### g-own-cell-shadows-imported-engine-slot-s491 — a file imports `phase` and declares its own `<phase>`: no E-SCOPE-010, and its writes land unchecked in the imported engine's slot — `NEW S491; MED; open`
 
@@ -7587,10 +7615,12 @@ and runs no hook, silently. Not decided here; the behaviour is unchanged.
 
 §51.0.F.1 (S491, ruling:user-voice-scrml.md-S491-self-write-new-payload): an unequal-payload self-write COMMITS. Measured S490 (`bun conformance/run.ts --xfail-signature engine/self-write-new-payload-legacy-engine-rt`): on the legacy `<engine for=Phase>` spelling impl#1 ends with `{"variant":"Busy","data":{"n":3}}` where the case expects `n: 4` — the new payload is dropped with no diagnostic. Pinned by that case (xfail `impl1-ts`, runtime digest). On the §66 `single` spelling (`engine/self-write-new-payload-commits-rt`) impl#1 commits it. Carried under S430 P7 (impl#1 frozen); the bootstrap commits it. Who pays: an impl#1 program that updates a payload-bearing state's data by re-writing the same variant — its data silently stays stale.
 
-<!-- @gap id=g-impl1-engine-type-only-import-brings-engine-s491 sev=LOW status=carried locus=searched:compiler/src(cross-file engine resolution of a `<engineVarName/>` use against the importing file's import list — not traced) prov=ruling:user-voice-scrml.md-S491-engine-type-only-import;spec:§21.8;conformance:engine/engine-type-only-import-pos;lane:s490-spec-rulings2 -->
+<!-- @gap id=g-impl1-engine-type-only-import-brings-engine-s491 sev=LOW status=carried locus=compiler/src/imported-engines.ts(cross-file engine resolution of a `<engineVarName/>` use against the importing file's import list; S494 narrowed it to the `var=`-NAMED case — an auto-named engine is already refused) prov=ruling:user-voice-scrml.md-S491-engine-type-only-import;spec:§21.8;conformance:engine/engine-type-only-import-pos;lane:s490-spec-rulings2 -->
 ### g-impl1-engine-type-only-import-brings-engine-s491 — impl#1 brings an engine in with its type: `import { Phase }` alone, then `<appPhase/>`, compiles clean — `NEW S490 (lane s490-spec-rulings2); LOW; carried`
 
 §21.8 (S491, ruling:user-voice-scrml.md-S491-engine-type-only-import): *"importing only an engine's TYPE does not bring the engine; a program that writes or reads the engine must import its name."* Measured S490 (`bun conformance/run.ts --xfail-signature engine/engine-type-only-import-pos`): impl#1 compiles the type-only import and the `<appPhase/>` mount with no error (the old §21.8 example comment's "auto-imported alongside its type"); the case expects E-MARKUP-001. Pinned by that case (xfail `impl1-ts`). Carried under S430 P7 (impl#1 frozen). The bootstrap cannot grade the pair yet: its §66 twin is not generated — `scrml fix --s66` refuses the aux file's top-level `export <engine>` (*"engine-simple: declaration at the root of a file with no `<program>`"*), so both cases are NOT-TWINNED there (run on `scrml-boot compile`, the bootstrap reports E-MARKUP-001 at the use site). Who pays: an impl#1 author whose program compiles there and is refused on the bootstrap.
+
+> **S494 — the defect is narrower than filed, measured on `e39ca6432`.** Compiling a type-only `import { Phase }` plus a mount, both shapes: an **auto-named** engine (`<engine for=Phase>` mounted `<phase/>`) is **REFUSED, E-MARKUP-001** — already what the ruling requires — while a **`var=`-named** engine (`<engine for=Phase var=appPhase>` mounted `<appPhase/>`) **compiles clean**. So impl#1 is not uniformly wrong here; only the `var=` path brings the engine in with its type, which is why the two ledger entries on this question appeared to contradict each other (the retired [[g-engine-auto-import-with-type-unimplemented-s491]] measured the auto-named shape, this one the `var=` shape — both were right). Any fix binds the `var=` resolution path only.
 
 <!-- @gap id=g-boot-line-terminators-u2028-s490 sev=LOW status=open locus=compiler/self-host-v2/lex.scrml+compiler/self-host-v2/parse.scrml(the free-text `//` comment test reads the preceding byte against space / tab / LF / CR only; the comment's end and the `<md>` scans test LF / CR) prov=ruling:user-voice-scrml.md-S490-line-terminators;spec:§2.1;spec:§4.18.1b;spec:§67.2;conformance:block-grammar/free-text-comment-u2028-line-rt;conformance:md/interp-quote-ends-at-u2029-pos;lane:s490-spec-rulings2 -->
 ### g-boot-line-terminators-u2028-s490 — the bootstrap does not end a line at U+2028 / U+2029: a `//` after U+2028 in a free-text body is text — `NEW S490 (lane s490-spec-rulings2); LOW; open`
