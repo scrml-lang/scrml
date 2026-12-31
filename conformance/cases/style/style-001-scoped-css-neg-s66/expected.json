@@ -1,0 +1,27 @@
+{
+  "id": "style-001-scoped-css-neg-s66",
+  "description": "§66.15 sibling of `style/style-001-scoped-css-neg` (S490): the same contract, with the component written in the §66.15 form — a declaration with typed attributes and `renders` (`<x:struct/>` + `renders` for a zero-prop one) — and the rest of the program in the §66 dialect. Added to the legacy contract: `notCodes` E-MARKUP-001 — the declaration is read as a declaration, not an unknown element. Legacy description: The same styling intent expressed as an idiomatic component-scope `#{}` block does NOT fire E-STYLE-001 (§4.17 / §9.1).",
+  "language-version": "1.0",
+  "spec": "§4.17, §9.1",
+  "provenance": "ruling:user-voice-scrml.md-S490-component-migration-siblings;lane:s490-spec-rulings2",
+  "rationale": "§4.17 rejects `<style>` with E-STYLE-001 precisely BECAUSE \"CSS lives in `#{...}`\" — so the code must stay silent on the sanctioned form it steers authors toward, or the diagnostic would contradict its own remedy. This case carries the identical rule (`.btn { color: red; }`) targeting the identical `<button class=\"btn\">` as style-001-style-block-pos, rewritten as a §9.1 component-scope `#{}` stylesheet: the positive twin's remedy, applied. Asserting absence over REAL idiomatic styling (rather than over a program with no styling at all) is what makes the pair load-bearing — it pins that E-STYLE-001 keys on the `<style>` element, not on the presence of CSS. (§66.15 sibling — ruling:user-voice-scrml.md-S490-component-migration-siblings: the component is setup here, not the subject; §66.15.1: \"A declaration with typed attributes and a `renders` clause IS the component.\")",
+  "expect": {
+    "codes": [],
+    "notCodes": [
+      "E-STYLE-001",
+      "E-MARKUP-001"
+    ]
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-s66-component-decl-unimplemented-s490",
+      "fails": {
+        "codes": [
+          "emitted:E-MARKUP-001=2",
+          "emitted:E-STMT-NO-EFFECT=1",
+          "forbidden:E-MARKUP-001"
+        ]
+      }
+    }
+  }
+}

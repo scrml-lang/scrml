@@ -8,6 +8,7 @@
 [build] samples/gauntlet-s19-phase4/nested-comments.scrml  # RangeError: Maximum call stack size exceeded.
 [default] samples/gauntlet-s19-phase4/nested-comments.scrml  # RangeError: Maximum call stack size exceeded.
 [embed] samples/gauntlet-s19-phase4/nested-comments.scrml  # RangeError: Maximum call stack size exceeded.
+[esm] conformance/cases/attr-executable-sink/component-prop-substituted-neg-s66/case.scrml  # emit-client-esm: The keyword 'let' is reserved (impl#1 does not parse the §66 `let <x:T=v/>` cell form — a §66.15 sibling, XFAIL on impl#1, g-impl1-s66-component-decl-unimplemented-s490; S490)
 [esm] conformance/cases/block-grammar/script-001-bound-src-pos/case.scrml  # emit-client-esm: The keyword 'let' is reserved (an expect-reject case: E-SCRIPT-001 / E-STYLE-001, §4.17, S462)
 [esm] conformance/cases/block-grammar/script-001-interp-body-pos/case.scrml  # emit-client-esm: The keyword 'let' is reserved (an expect-reject case: E-SCRIPT-001 / E-STYLE-001, §4.17, S462)
 [esm] conformance/cases/block-grammar/script-001-svg-namespace-pos/case.scrml  # emit-client-esm: The keyword 'let' is reserved (an expect-reject case: E-SCRIPT-001 / E-STYLE-001, §4.17, S462)
@@ -41,6 +42,7 @@
 [esm] conformance/cases/defer/ambiguous-lead-neg/case.scrml  # emit-client-esm: Assigning to rvalue
 [esm] conformance/cases/defer/control-flow-neg/case.scrml  # emit-client-esm: Unsyntactic break
 [esm] conformance/cases/defer/duplicate-function-neg/case.scrml  # emit-client-esm: Identifier 'g' has already been declared
+[esm] conformance/cases/defer/outside-function-component-handler-neg-s66/case.scrml  # emit-client-esm: The keyword 'let' is reserved (impl#1 does not parse the §66 `let <x:T=v/>` cell form — a §66.15 sibling, XFAIL on impl#1, g-impl1-s66-component-decl-unimplemented-s490; S490)
 [esm] conformance/cases/defer/unsupported-site-neg/case.scrml  # emit-client-esm: Unexpected token
 [esm] conformance/cases/defer/yield-in-defer-neg/case.scrml  # emit-client-esm: The keyword 'yield' is reserved
 [esm] conformance/cases/element-refusal/handler-arrow-markup-script-pos/case.scrml  # emit-client-esm: Unexpected token (an expect-reject case: E-SCRIPT-001, markup held in a handler arrow, §4.17, S462)
@@ -53,6 +55,8 @@
 [esm] conformance/cases/engine/program-cell-single-redundant-pos/case.scrml  # emit-client-esm: The keyword 'let' is reserved (impl#1 does not parse the §66 `let <x:struct>` program cell — it refuses the program (E-MARKUP-001) and the esm parse of the unparsed chunk throws; an expect-reject case: E-DECL-SINGLE-REDUNDANT, XFAIL on impl#1, g-impl1-single-redundant-s489; S489 s489-spec-rulings)
 [esm] conformance/cases/error/await-not-in-scrml/case.scrml  # emit-client-esm: Cannot use keyword 'await' outside an async function
 [esm] conformance/cases/error/e-tx-client-placed-pos/case.scrml  # emit-client-esm: The keyword 'let' is reserved
+[esm] conformance/cases/error/handler-guard-arm-uses-prop-rt-s66/case.scrml  # emit-client-esm: The keyword 'let' is reserved (impl#1 does not parse the §66 `let <x:T=v/>` cell form — a §66.15 sibling, XFAIL on impl#1, g-impl1-s66-component-decl-unimplemented-s490; S490)
+[esm] conformance/cases/error/handler-guard-in-component-rt-s66/case.scrml  # emit-client-esm: The keyword 'let' is reserved (impl#1 does not parse the §66 `let <x:T=v/>` cell form — a §66.15 sibling, XFAIL on impl#1, g-impl1-s66-component-decl-unimplemented-s490; S490)
 [esm] conformance/cases/error/w-tx-exit-rolls-back-pos/case.scrml  # emit-client-esm: The keyword 'let' is reserved
 [esm] conformance/cases/fn/arrow-body-reject/case.scrml  # emit-client-esm: Unexpected token
 [esm] conformance/cases/fn/nested-redeclare-local-neg/case.scrml  # emit-client-esm: Identifier 'step' has already been declared (an expect-reject case impl#1 miscompiles — impl1 xfail, S477 #1831)
@@ -177,6 +181,7 @@
 [esm] conformance/cases/server-db/sql-delete-reflects-rt-twin/case.scrml  # emit-client-esm: The keyword 'let' is reserved (a §66 twin, XFAIL on impl#1 by design: impl#1 does not parse the §66 opener; s468 U1c)
 [esm] conformance/cases/server-db/sql-get-single-row-rt-twin/case.scrml  # emit-client-esm: The keyword 'let' is reserved (a §66 twin, XFAIL on impl#1 by design: impl#1 does not parse the §66 opener; s468 U1c)
 [esm] conformance/cases/sql/driver-text-returned-withheld-rt/case.scrml  # emit-client-esm: The keyword 'let' is reserved
+[esm] conformance/cases/style/reactive-cell-lowering-clean-s66/case.scrml  # emit-client-esm: The keyword 'let' is reserved (impl#1 does not parse the §66 `let <x:T=v/>` cell form — a §66.15 sibling, XFAIL on impl#1, g-impl1-s66-component-decl-unimplemented-s490; S490)
 [esm] samples/compilation-tests/error-004-in-logic.scrml  # emit-client-esm: The keyword 'let' is reserved
 [esm] samples/compilation-tests/gauntlet-s19-phase1-decls/phase1-const-no-init-002.scrml  # emit-client-esm: Unexpected token
 [esm] samples/compilation-tests/gauntlet-s19-phase1-decls/phase1-fn-prohibition-async-008.scrml  # emit-client-esm: Cannot use keyword 'await' outside an async function

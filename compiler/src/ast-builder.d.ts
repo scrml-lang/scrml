@@ -71,5 +71,16 @@ export declare function buildAST(
   tokenizerOverrides?: unknown,
 ): { filePath: string; ast: FileAST; errors: TABError[]; legacyIsSomeSites?: LegacyIsSomeSite[] };
 
+/**
+ * The block splitter's errors for a body split on its own, when they mean content was LOST
+ * (`[]` otherwise). `bodyName` completes "before the end of the …".
+ */
+export declare function unreadBodyErrors(
+  bsOutput: unknown,
+  bodyRaw: string,
+  filePath: string,
+  bodyName: string,
+): TABError[];
+
 /** Pipeline-contract alias of `buildAST`. */
 export declare function runTAB(input: { filePath: string; blocks: Block[] }): { filePath: string; ast: FileAST; errors: TABError[] };

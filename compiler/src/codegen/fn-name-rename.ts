@@ -163,7 +163,8 @@ function rewriteFreeRefs(code: string, rw: FreeRefRewrite): string | null {
 
   const edits: Edit[] = [];
 
-  const declare = (scope: Scope, name: string) => { scope.names.add(name); };
+  // Not named `declare`: Bun 1.3.x erases a `declare(...)` statement from a .ts file (s491-no-declare-statement.test.js).
+  const declareName = (scope: Scope, name: string) => { scope.names.add(name); };
   const isBound = (scope: Scope, name: string): boolean => {
     for (let s: Scope | null = scope; s; s = s.parent) if (s.names.has(name)) return true;
     return false;
@@ -238,11 +239,11 @@ function rewriteFreeRefs(code: string, rw: FreeRefRewrite): string | null {
       if (decl.type === "VariableDeclaration" && decl.kind !== "var") {
         const out: string[] = [];
         for (const d of decl.declarations) patternNames(d.id, out);
-        for (const n of out) declare(scope, n);
+        for (const n of out) declareName(scope, n);
       } else if ((decl.type === "ClassDeclaration" || decl.type === "FunctionDeclaration") && decl.id) {
-        declare(scope, decl.id.name);
+        declareName(scope, decl.id.name);
       } else if (decl.type === "ImportDeclaration") {
-        for (const sp of decl.specifiers) declare(scope, sp.local.name);
+        for (const sp of decl.specifiers) declareName(scope, sp.local.name);
       }
     }
   };
@@ -317,15 +318,15 @@ function rewriteFreeRefs(code: string, rw: FreeRefRewrite): string | null {
   const fn = (node: AnyNode, outer: Scope) => {
     const scope = newScope(outer);
     // A named function expression binds its own name inside itself.
-    if (node.type === "FunctionExpression" && node.id) declare(scope, node.id.name);
+    if (node.type === "FunctionExpression" && node.id) declareName(scope, node.id.name);
     const pnames: string[] = [];
     for (const p of node.params) patternNames(p, pnames);
-    for (const n of pnames) declare(scope, n);
-    if (node.type !== "ArrowFunctionExpression") declare(scope, "arguments");
+    for (const n of pnames) declareName(scope, n);
+    if (node.type !== "ArrowFunctionExpression") declareName(scope, "arguments");
     if (node.body.type === "BlockStatement") {
       const hs: string[] = [];
       hoisted(node.body.body, hs);
-      for (const n of hs) declare(scope, n);
+      for (const n of hs) declareName(scope, n);
       lexical(node.body.body, scope);
     }
     for (const p of node.params) bindingPattern(p, scope);
@@ -335,7 +336,7 @@ function rewriteFreeRefs(code: string, rw: FreeRefRewrite): string | null {
 
   const cls = (node: AnyNode, scope: Scope) => {
     let inner = scope;
-    if (node.type === "ClassExpression" && node.id) { inner = newScope(scope); declare(inner, node.id.name); }
+    if (node.type === "ClassExpression" && node.id) { inner = newScope(scope); declareName(inner, node.id.name); }
     if (node.superClass) expr(node.superClass, inner);
     for (const m of node.body.body) {
       if (m.type === "StaticBlock") { block(m.body, inner); continue; }
@@ -365,7 +366,7 @@ function rewriteFreeRefs(code: string, rw: FreeRefRewrite): string | null {
       case "ForStatement": {
         const inner = newScope(scope);
         if (node.init && node.init.type === "VariableDeclaration") {
-          if (node.init.kind !== "var") { const out: string[] = []; for (const d of node.init.declarations) patternNames(d.id, out); for (const n of out) declare(inner, n); }
+          if (node.init.kind !== "var") { const out: string[] = []; for (const d of node.init.declarations) patternNames(d.id, out); for (const n of out) declareName(inner, n); }
           stmt(node.init, inner);
         } else expr(node.init, inner);
         expr(node.test, inner);
@@ -377,7 +378,7 @@ function rewriteFreeRefs(code: string, rw: FreeRefRewrite): string | null {
       case "ForOfStatement": {
         const inner = newScope(scope);
         if (node.left.type === "VariableDeclaration") {
-          if (node.left.kind !== "var") { const out: string[] = []; for (const d of node.left.declarations) patternNames(d.id, out); for (const n of out) declare(inner, n); }
+          if (node.left.kind !== "var") { const out: string[] = []; for (const d of node.left.declarations) patternNames(d.id, out); for (const n of out) declareName(inner, n); }
           for (const d of node.left.declarations) bindingPattern(d.id, inner);
         } else assignPattern(node.left, inner);
         expr(node.right, inner);
@@ -399,7 +400,7 @@ function rewriteFreeRefs(code: string, rw: FreeRefRewrite): string | null {
           const inner = newScope(scope);
           const out: string[] = [];
           patternNames(node.handler.param, out);
-          for (const n of out) declare(inner, n);
+          for (const n of out) declareName(inner, n);
           bindingPattern(node.handler.param, inner);
           stmt(node.handler.body, inner);
         }
@@ -504,7 +505,7 @@ function rewriteFreeRefs(code: string, rw: FreeRefRewrite): string | null {
   const top = newScope(null);
   const hs: string[] = [];
   hoisted(ast.body, hs);
-  for (const n of hs) declare(top, n);
+  for (const n of hs) declareName(top, n);
   lexical(ast.body, top);
   stmts(ast.body, top);
 

@@ -1,0 +1,33 @@
+{
+  "id": "attr-executable-sink-component-prop-substituted-neg-s66",
+  "description": "§66.15 sibling of `attr-executable-sink/component-prop-substituted-neg` (S490): the same contract, with the component written in the §66.15 form — a declaration with typed attributes and `renders` (`<x:struct/>` + `renders` for a zero-prop one) — and the rest of the program in the §66 dialect. Added to the legacy contract: `notCodes` E-MARKUP-001 — the declaration is read as a declaration, not an unknown element. Legacy description: §5.2 executable-sink rule (S456 review F1): a caller's `javascript:` prop text substituted into a component body's `href=\"${v}\"` — through a nested Outer → Inner — is refused; the value judged is the one that will be emitted.",
+  "language-version": "1.0",
+  "spec": "§5.2",
+  "provenance": "ruling:user-voice-scrml.md-S490-component-migration-siblings;lane:s490-spec-rulings2",
+  "rationale": "§5.2 executable-sink rule: \"The value judged is the value AS IT WILL BE EMITTED: in an expanded component instance, after the caller's prop text is substituted into the attribute, at every expansion depth\". Before the fix this compiled to `setAttribute(\"href\", `javascript:go('${…}')`)` at exit 0. (§66.15 sibling — ruling:user-voice-scrml.md-S490-component-migration-siblings: the component is setup here, not the subject; §66.15.1: \"A declaration with typed attributes and a `renders` clause IS the component.\")",
+  "expect": {
+    "codes": [
+      "E-ATTR-INTERP-EXECUTABLE"
+    ],
+    "notCodes": [
+      "E-MARKUP-001"
+    ],
+    "severity": {
+      "E-ATTR-INTERP-EXECUTABLE": "error"
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-s66-component-decl-unimplemented-s490",
+      "fails": {
+        "codes": [
+          "emitted:E-MARKUP-001=5",
+          "emitted:E-STMT-NO-EFFECT=2",
+          "forbidden:E-MARKUP-001",
+          "missing:E-ATTR-INTERP-EXECUTABLE",
+          "severity:code 'E-ATTR-INTERP-EXECUTABLE' did not fire (expected severity error)"
+        ]
+      }
+    }
+  }
+}

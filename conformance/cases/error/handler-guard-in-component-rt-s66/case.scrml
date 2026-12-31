@@ -1,0 +1,10 @@
+<program>
+type LoadError:enum = { Empty, Bad }
+function risky()! -> LoadError { fail LoadError.Empty; }
+let <r:int=0/>
+let <msg:string=""/>
+<btn:struct/>
+renders <button id="c" onclick={ risky() !{ .Empty :> @r = 1, .Bad :> @r = 2 }; @msg = "y"; }>go</button>
+<btn/>
+<p id="out">${@r} ${@msg}</p>
+</program>

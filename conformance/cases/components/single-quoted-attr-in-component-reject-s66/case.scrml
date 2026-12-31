@@ -1,0 +1,7 @@
+<program>
+<chip label:string/>
+renders <div class="c">
+    <i class="a" title='${label}x'>a</i>
+</div>
+<chip label="L"/>
+</program>

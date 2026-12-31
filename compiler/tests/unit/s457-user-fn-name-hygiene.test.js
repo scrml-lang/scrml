@@ -24,6 +24,7 @@ import { describe, test, expect, afterAll } from "bun:test";
 import { resolve } from "path";
 import { writeFileSync, readFileSync, rmSync, existsSync, mkdirSync } from "fs";
 import { tmpdir } from "os";
+import * as acorn from "acorn";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { compileScrml } from "../../src/api.js";
 import { SCRML_RUNTIME } from "../../src/runtime-template.js";
@@ -274,6 +275,115 @@ describe("§3 a user function named like an ENCLOSING compiler binding is not ca
       expect(document.getElementById("disp").textContent).toBe("5");
       expect(document.getElementById("attr").getAttribute("title")).toBe("t-5");
     });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// §4 — the names are READ from the emitted client, not listed by hand (S491)
+// ---------------------------------------------------------------------------
+//
+// Every un-prefixed local the compiler declares in a page with every dispatcher
+// kind (click, submit, input, change, keydown, bind:, each, lift, match arm) is
+// used as the author's own name, once per binding kind. A new compiler local is
+// covered the day it is emitted.
+
+const wideProgram = (decl, use, param = "amountQ") => `\${
+  type ShapeQ:enum = { Circle(rQ: number), Square(sQ: number) }
+}
+<program>
+${decl}
+<count> = 0
+<items> = [{ id: 1 }, { id: 2 }]
+<text> = ""
+<shape>: ShapeQ = ShapeQ.Circle(7)
+
+function bumpQ(${param}) { @count = @count + ${use(param)} }
+
+<div>
+  <button id="b-callref" onclick=bumpQ(1)>a</button>
+  <button id="b-inline" onclick={ bumpQ(2) }>b</button>
+  <button id="b-closure" onclick=\${() => bumpQ(4)}>c</button>
+  <form id="f" onsubmit=bumpQ(8)><button>s</button></form>
+  <input id="in" oninput=bumpQ(16)/>
+  <input id="kd" onkeydown=bumpQ(64)/>
+  <input id="chg" onchange=bumpQ(128)/>
+  <input id="bv" bind:value=@text/>
+  <ul><each in=@items as itQ><li><button class="row" onclick=bumpQ(32)>r</button></li></each></ul>
+  <ul>\${ for (let zQ of @items) { lift <li><button class="lrow" onclick=bumpQ(256)>q</button></li> } }</ul>
+  <div><match on=@shape>
+    <Circle(rQ)><button id="mb" onclick=bumpQ(512)>m</button></>
+    <Square(sQ)><span>sq</span></>
+  </match></div>
+  <p id="out">\${@count}</p>
+</div>
+</program>
+`;
+
+/** Every name bound anywhere in `js` (declarations, parameters, catch bindings). */
+function boundNames(js) {
+  const names = new Set();
+  const pat = (p) => {
+    if (!p) return;
+    if (p.type === "Identifier") names.add(p.name);
+    else if (p.type === "ObjectPattern") for (const q of p.properties) pat(q.value ?? q.argument);
+    else if (p.type === "ArrayPattern") p.elements.forEach(pat);
+    else if (p.type === "AssignmentPattern") pat(p.left);
+    else if (p.type === "RestElement") pat(p.argument);
+  };
+  const walk = (n) => {
+    if (!n || typeof n !== "object") return;
+    if (Array.isArray(n)) { n.forEach(walk); return; }
+    if (n.type === "VariableDeclarator") pat(n.id);
+    if (n.params) n.params.forEach(pat);
+    if (n.type === "CatchClause") pat(n.param);
+    for (const k of Object.keys(n)) if (k !== "type") walk(n[k]);
+  };
+  walk(acorn.parse(js, { ecmaVersion: "latest", sourceType: "script", allowReturnOutsideFunction: true }));
+  return names;
+}
+
+async function exerciseWide(source) {
+  const { get } = await compileAndLoad(source);
+  const fire = (el, type) => el.dispatchEvent(new Event(type, { bubbles: true, cancelable: true }));
+  const $ = (id) => document.getElementById(id);
+  $("b-callref").click();
+  $("b-inline").click();
+  $("b-closure").click();
+  fire($("f"), "submit");
+  fire($("in"), "input");
+  fire($("kd"), "keydown");
+  fire($("chg"), "change");
+  document.querySelector(".row").click();
+  document.querySelector(".lrow").click();
+  $("mb").click();
+  $("bv").value = "hi";
+  fire($("bv"), "input");
+  return { count: get("count"), text: get("text"), shown: $("out").textContent };
+}
+
+describe("§4 every local the emitted dispatchers declare, as an author's name (executed)", () => {
+  const KINDS = {
+    "function": (n) => wideProgram(`function ${n}(x) { return x }`, (v) => `${n}(${v})`),
+    "const": (n) => wideProgram(`\${ const ${n} = 1 }`, (v) => `${v} * ${n}`),
+    "cell": (n) => wideProgram(`<${n}> = 1`, (v) => `${v} * @${n}`),
+    "parameter": (n) => wideProgram("", (v) => v, n),
+  };
+
+  for (const [kind, make] of Object.entries(KINDS)) {
+    test(`as a ${kind}`, async () => {
+      const { errors, clientJs } = compileToOutputs(wideProgram("", (v) => v));
+      expect(errors).toEqual([]);
+      // `_scrml_` / `__scrml_` are reserved (§47.1.1); `ShapeQ…` / `…Q` are this program's own.
+      const emitted = [...boundNames(clientJs)].filter((n) => !/^__?scrml_|^ShapeQ|Q$/.test(n));
+      // The enumeration must have found the dispatcher's locals, or it proves nothing.
+      expect(emitted).toEqual(expect.arrayContaining(["id", "t", "event"]));
+      const wrong = [];
+      for (const n of new Set([...emitted, "id", "t", "event", "h", "el", "e", "target", "form"])) {
+        const r = await exerciseWide(make(n));
+        if (r.count !== 1023 || r.text !== "hi" || r.shown !== "1023") wrong.push({ n, ...r });
+      }
+      expect(wrong).toEqual([]);
+    }, 60_000);
   }
 });
 

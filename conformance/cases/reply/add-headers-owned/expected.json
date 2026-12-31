@@ -1,0 +1,32 @@
+{
+  "id": "reply-add-headers-owned",
+  "description": "§41.23 (S490) — `addHeaders(response, …)` in `handle()` with a literal `Set-Cookie` for the compiler's CSRF cookie `scrml_csrf` is E-REPLY-HEADER-OWNED: `addHeaders`'s headers are judged exactly as a reply's.",
+  "language-version": "1.0",
+  "spec": "§41.23",
+  "provenance": "ruling:user-voice-scrml.md-S490-reply-add-headers;ruling:user-voice-scrml.md-S490-reply-form;lane:s490-spec-reply-rulings",
+  "rationale": "§41.23 `addHeaders` (S490, ruling:user-voice-scrml.md-S490-reply-add-headers — \"`addHeaders(response, headers: Header[]) -> Reply`, append-only, §41.23 owned + CR/LF rules\"): \"`headers` is judged exactly as a reply's (A6 above): a literal owned header is `E-REPLY-HEADER-OWNED`\"; A6: the compiler owns \"a `Set-Cookie` whose cookie name is one the compiler mints — the CSRF cookie `scrml_csrf`\".",
+  "expect": {
+    "codes": [
+      "E-REPLY-HEADER-OWNED"
+    ],
+    "codeCounts": {
+      "E-REPLY-HEADER-OWNED": 1
+    },
+    "severity": {
+      "E-REPLY-HEADER-OWNED": "error"
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-reply-refusal-s490",
+      "fails": {
+        "codes": [
+          "codeCounts:code 'E-REPLY-HEADER-OWNED' fired 0 time(s), expected exactly 1",
+          "emitted:E-IMPORT-006=1",
+          "missing:E-REPLY-HEADER-OWNED",
+          "severity:code 'E-REPLY-HEADER-OWNED' did not fire (expected severity error)"
+        ]
+      }
+    }
+  }
+}

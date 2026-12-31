@@ -1,0 +1,15 @@
+${
+    type LoadError:enum = { Empty }
+    function risky(n: int)! -> LoadError {
+        if (n < 1) fail LoadError.Empty;
+        return n;
+    }
+    export function applyOr(f: (n: int)! LoadError => int, n: int) {
+        return f(n) !{ .Empty :> 0 };
+    }
+    function total() {
+        return applyOr(risky, 2);
+    }
+}
+
+<p id="out">${total()}</p>

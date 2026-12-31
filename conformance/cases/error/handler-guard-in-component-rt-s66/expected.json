@@ -1,0 +1,42 @@
+{
+  "id": "error-handler-guard-in-component-rt-s66",
+  "description": "§66.15 sibling of `error/handler-guard-in-component-rt` (S490): the same contract, with the component written in the §66.15 form — a declaration with typed attributes and `renders` (`<x:struct/>` + `renders` for a zero-prop one) — and the rest of the program in the §66 dialect. Added to the legacy contract: `notCodes` E-MARKUP-001 — the declaration is read as a declaration, not an unknown element. Legacy description: A `!{}`-guarded multi-statement handler inside a component body (RT). Clicking runs the .Empty arm (@r = 1) and then the second statement (@msg = \"y\"). Before S440 a component body's handler got no statement list from the native re-parse, so the string lowering emitted a raw `!{` (E-CODEGEN-INVALID-LOGIC).",
+  "language-version": "1.0",
+  "spec": "§5.2.3",
+  "provenance": "ruling:user-voice-scrml.md-S490-component-migration-siblings;lane:s490-spec-rulings2;ruling:user-voice-scrml.md S439 #14 + S440 \"all recs\" (restore conformance); review:S440-fix-round-F4",
+  "rationale": "§5.2.3 — an inline block's statements run in order and none is dropped, wherever the handler sits. §19.4.3 — `!{}` handles the failable call. (§66.15 sibling — ruling:user-voice-scrml.md-S490-component-migration-siblings: the component is setup here, not the subject; §66.15.1: \"A declaration with typed attributes and a `renders` clause IS the component.\")",
+  "expect": {
+    "codes": [],
+    "notCodes": [
+      "E-MARKUP-001"
+    ],
+    "notCodePrefixes": [
+      "E-ERROR-",
+      "E-CODEGEN-"
+    ],
+    "input": [
+      {
+        "click": "#c"
+      }
+    ],
+    "state": {
+      "r": 1,
+      "msg": "y"
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-s66-component-decl-unimplemented-s490",
+      "fails": {
+        "codes": [
+          "emitted:E-MARKUP-001=4",
+          "emitted:E-SCOPE-001=1",
+          "emitted:E-STATE-UNDECLARED=5",
+          "emitted:E-STMT-NO-EFFECT=1",
+          "forbidden:E-MARKUP-001"
+        ],
+        "runtime": "sha256:b7624df35ef5d3f8"
+      }
+    }
+  }
+}

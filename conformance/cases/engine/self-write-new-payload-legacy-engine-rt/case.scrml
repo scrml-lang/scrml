@@ -1,0 +1,13 @@
+${ type Phase:enum = { Idle, Busy(n: int) }
+/* retired-ok: engine-element — the legacy engine element is still live (§63 soft window); this case pins the S491 self-write ruling on it, where impl#1 drops the new payload */ }
+<engine for=Phase initial=.Idle>
+    <Idle rule=.Busy>
+        <button id="start" onclick=${@phase = .Busy(3)}>Start</>
+    </>
+    <Busy rule=(.Busy | .Idle)>
+        <button id="bump" onclick=${@phase = .Busy(4)}>Bump</>
+    </>
+</>
+<program>
+<p id="out">ready</p>
+</program>

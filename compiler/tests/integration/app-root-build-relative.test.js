@@ -406,7 +406,10 @@ describe("W-AUTH-REQUIRED-NOT-INHERITED under an inferred root states the infere
     expect(diag(r, "W-AUTH-REQUIRED-NOT-INHERITED").length).toBe(0);
     const e = diag(r, "E-PROGRAM-NESTED-AUTH");
     expect(e.length).toBe(1);
-    expect(e[0].filePath ?? e[0].span?.file ?? "").toContain("src/pages/index.scrml");
+    // S493 — normalise separators before matching a POSIX-spelled suffix: on win32 the diagnostic
+    // carries `src\pages\index.scrml`, so the bare `toContain` failed on every Windows clone while
+    // the compiler was behaving correctly. Same idiom this file already uses at the `root` matches above.
+    expect((e[0].filePath ?? e[0].span?.file ?? "").replace(/\\/g, "/")).toContain("src/pages/index.scrml");
   });
 });
 

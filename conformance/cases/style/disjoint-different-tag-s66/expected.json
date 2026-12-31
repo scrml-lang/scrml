@@ -1,0 +1,29 @@
+{
+  "id": "style-disjoint-different-tag-s66",
+  "description": "§66.15 sibling of `style/disjoint-different-tag` (S490): the same contract, with the component written in the §66.15 form — a declaration with typed attributes and `renders` (`<x:struct/>` + `renders` for a zero-prop one) — and the rest of the program in the §66 dialect. Added to the legacy contract: `notCodes` E-MARKUP-001 — the declaration is read as a declaration, not an unknown element. Legacy description: §65.2.4 — `button {}` and `a {}` both set `color`, but an element has exactly one tag name, so they are PROVABLY DISJOINT (no element can match both). No overlap → no diagnostic. This proves the checker does not false-fire on two same-property rules that simply cannot co-target an element.",
+  "language-version": "1.0",
+  "spec": "§65.2.4",
+  "provenance": "ruling:user-voice-scrml.md-S490-component-migration-siblings;lane:s490-spec-rulings2",
+  "source-test": "compiler/tests/unit/css-conflict-check.test.js",
+  "rationale": "§65.2.4 decidable core: `tag × tag` with DIFFERENT tags is provably disjoint (an element has exactly one tag name). Two rules that cannot share any element are not a conflict; neither the hard nor the soft diagnostic fires. (§66.15 sibling — ruling:user-voice-scrml.md-S490-component-migration-siblings: the component is setup here, not the subject; §66.15.1: \"A declaration with typed attributes and a `renders` clause IS the component.\")",
+  "expect": {
+    "codes": [],
+    "notCodes": [
+      "E-STYLE-CONFLICT",
+      "W-STYLE-CONFLICT-POSSIBLE",
+      "E-MARKUP-001"
+    ]
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-s66-component-decl-unimplemented-s490",
+      "fails": {
+        "codes": [
+          "emitted:E-MARKUP-001=2",
+          "emitted:E-STMT-NO-EFFECT=1",
+          "forbidden:E-MARKUP-001"
+        ]
+      }
+    }
+  }
+}

@@ -10,7 +10,7 @@
 ## Project Fingerprint
 Language:   TypeScript + JavaScript (impl#1, compiler/src) and scrml (impl#2 bootstrap, compiler/self-host-v2; the stdlib)
 Framework:  none (a compiler). Tooling: bun test, Playwright, happy-dom, puppeteer
-Runtime:    Bun >=1.3.13 (engines); CI pins bun 1.4.3. Bun-specific APIs throughout (`Bun.serve`, `bun:sqlite`, `Bun.SQL`, `Bun.password`)
+Runtime:    Bun >=1.4.3 (engines, S491); CI pins bun 1.4.3. Bun-specific APIs throughout (`Bun.serve`, `bun:sqlite`, `Bun.SQL`, `Bun.password`)
 Type:       compiler + CLI + language server + standard library (single package `scrml` 0.8.0, private; not a monorepo)
 Size:       ~15,203 tracked files (git ls-files at b3b9b79d2). docs/FACTS.md (bot-generated; lags HEAD): compiler/src 368,465 lines / 333 files; 1,901 test files; SPEC.md 58,239 lines; 2039 conformance cases; 22 stdlib modules; 18 CLI verbs (FACTS at b3b9b79d2, current). Bootstrap: 30 top-level .scrml = 133,958 lines; 286 acceptance cases
 CI:         `gate` (ci.yml) is the only required check; it aggregates checks, unit, integration, browser, slices, host-global, windows, postgres-live

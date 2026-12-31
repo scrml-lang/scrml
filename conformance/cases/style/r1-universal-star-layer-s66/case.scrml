@@ -1,0 +1,14 @@
+<program>
+
+  <card:struct/>
+  renders <div>
+      #{
+          *    { padding: 0; }
+          .btn { padding: 16px; }
+      }
+      <button class="btn">Go</button>
+  </div>
+
+  <card/>
+
+</program>

@@ -1,0 +1,35 @@
+{
+  "id": "style-reactive-cell-lowering-clean-s66",
+  "description": "§66.15 sibling of `style/reactive-cell-lowering-clean` (S490): the same contract, with the component written in the §66.15 form — a declaration with typed attributes and `renders` (`<x:struct/>` + `renders` for a zero-prop one) — and the rest of the program in the §66 dialect. Added to the legacy contract: `notCodes` E-MARKUP-001 — the declaration is read as a declaration, not an unknown element. Legacy description: §65.3.2 / §25.7 — a DERIVED reactive cell (`const <doubled> = @count * 2`) referenced via the `@` sigil in a flat-inline `#{}` (`width: @doubled`) lowers to the §25 reactive-CSS-var bridge (`var(--scrml-doubled)`) with NO diagnostic. The use-site `@name` membership is resolved from the COMPLETE reactive-var collector (`collectReactiveVarNames`: state + derived + tilde + engine/machine-projected), NOT the state-decl-only set — so a valid reactive cell is never mistaken for an unknown theme token (FIX2, S265 review). The emitted `var(--scrml-doubled)` shape is asserted in the source unit test.",
+  "language-version": "1.0",
+  "spec": "§65.3.2, §25.7",
+  "provenance": "ruling:user-voice-scrml.md-S490-component-migration-siblings;lane:s490-spec-rulings2",
+  "source-test": "compiler/tests/unit/css-wave1-emission.test.js",
+  "rationale": "§65.3.2: E-THEME-TOKEN-UNKNOWN fires ONLY when a `@name` is neither a theme token NOR a reactive cell. A derived/engine/tilde reactive cell IS a valid reference; the use-site check must use the complete reactive membership so it never false-rejects a valid reactive program. Guards the unsound-hard-error regression. (§66.15 sibling — ruling:user-voice-scrml.md-S490-component-migration-siblings: the component is setup here, not the subject; §66.15.1: \"A declaration with typed attributes and a `renders` clause IS the component.\")",
+  "expect": {
+    "codes": [],
+    "notCodes": [
+      "E-VARIANT-AMBIGUOUS",
+      "E-MARKUP-001"
+    ],
+    "notCodePrefixes": [
+      "E-THEME-"
+    ]
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-s66-component-decl-unimplemented-s490",
+      "fails": {
+        "codes": [
+          "emitted:E-MARKUP-001=4",
+          "emitted:E-SCOPE-001=1",
+          "emitted:E-STATE-UNDECLARED=3",
+          "emitted:E-STMT-NO-EFFECT=1",
+          "emitted:E-THEME-TOKEN-UNKNOWN=1",
+          "forbidden:E-MARKUP-001",
+          "prefix:E-THEME-TOKEN-UNKNOWN (matches forbidden E-THEME-*)"
+        ]
+      }
+    }
+  }
+}

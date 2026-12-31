@@ -1,0 +1,14 @@
+<program>
+
+  <card:struct/>
+  renders <div>
+      #{
+          button { color: red; }
+          .btn    { color: blue; }
+      }
+      <button class="btn">Go</button>
+  </div>
+
+  <card/>
+
+</program>

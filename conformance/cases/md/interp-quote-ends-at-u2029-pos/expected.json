@@ -1,0 +1,27 @@
+{
+  "id": "md-interp-quote-ends-at-u2029-pos",
+  "description": "§67.2 (S490) — U+2029 PARAGRAPH SEPARATOR ends a line in an `<md>` body: in `${\"a<U+2029>b\"}` the `\"` reaches its line end without its closing quote, so the interpolation has no balanced `}` and is E-MD-INTERP-UNCLOSED (the scan does not continue past that line end).",
+  "language-version": "1.0",
+  "spec": "§67.2",
+  "provenance": "ruling:user-voice-scrml.md-S490-line-terminators;lane:s490-spec-rulings2",
+  "rationale": "§67.2: \"A `\\\"` or `'` inside the extent that reaches its line end without its closing quote is not a string token, so the lexing fails and that `${` has no balanced `}`: it is `E-MD-INTERP-UNCLOSED` — the scan SHALL NOT continue past that line end\"; §2.1 (S490, ruling:user-voice-scrml.md-S490-line-terminators): U+2028 and U+2029 end a line, as LF / CR / CRLF do.",
+  "expect": {
+    "codes": [
+      "E-MD-INTERP-UNCLOSED"
+    ],
+    "severity": {
+      "E-MD-INTERP-UNCLOSED": "error"
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-line-terminators-u2028-s490",
+      "fails": {
+        "codes": [
+          "missing:E-MD-INTERP-UNCLOSED",
+          "severity:code 'E-MD-INTERP-UNCLOSED' did not fire (expected severity error)"
+        ]
+      }
+    }
+  }
+}
