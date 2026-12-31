@@ -61,7 +61,7 @@ import { recordRefusedLowering } from "./refused-lowering-errors.ts";
 import { readShorthandBody, walkedArmBodyOrRefuse } from "../arm-body-reader.ts";
 import { readEngineBody, ENGINE_BODY_FILE, messageArmSource, onTransitionBodySource, guardSource, bodyWasWalked, ownerReported } from "../engine-body-reader.ts";
 import { markupNotRenderedMessage, refuseUnrenderedStatementMarkup } from "../markup-statement-refusal.ts";
-import { engineDeclNamed, type ImportedEngine } from "../imported-engines.ts";
+import { engineDeclNamed, enginesNamedIn, recordEnginesNamedIn, type ImportedEngine } from "../imported-engines.ts";
 import { toPosix } from "../path-canonical.js";
 
 /** One anchor per engine body text + refusal offset (see parseEngineSynthLogicBody). */
@@ -3141,7 +3141,6 @@ export interface EngineBindingInfo {
 // write in any file. The declaring file emits one PORT per engine another file imports: its own checked
 // write, `.advance` and message dispatch as functions. The importer calls them, so the facts exist once.
 
-const importedEngines = new WeakMap<object, Map<string, ImportedEngine>>();
 const portedEngines = new WeakMap<object, Set<string>>();
 
 /** Take in the engines each file names (api.js). Run once per compile, before any file is emitted. */
@@ -3149,7 +3148,6 @@ export function installImportedEngines(files: any[], enginesByFile: { get(filePa
   const byPath = new Map<string, any>(files.map((f) => [toPosix(f?.filePath ?? ""), f]));
   const fileOf = (p: string) => byPath.get(toPosix(p));
   for (const file of files) {
-    importedEngines.delete(file);
     portedEngines.delete(file);
   }
   for (const file of files) {
@@ -3161,13 +3159,8 @@ export function installImportedEngines(files: any[], enginesByFile: { get(filePa
       found.set(local, { ...engine, decl });
       if (isC12EngineDecl(decl)) portedEngines.set(dep, (portedEngines.get(dep) ?? new Set<string>()).add(engine.varName));
     }
-    if (found.size > 0) importedEngines.set(file, found);
+    if (file) recordEnginesNamedIn(file, found);
   }
-}
-
-/** Every engine of another file this file's cells name, by local name. */
-export function enginesNamedIn(fileAST: unknown): Map<string, ImportedEngine> {
-  return importedEngines.get(fileAST as object) ?? new Map();
 }
 
 /** The ones it can write. A derived engine takes no write (§51.0.J); SYM refuses one. */
