@@ -49,7 +49,13 @@ beforeAll(() => {
   templateDb = makeTemplateDb(root);
 });
 afterAll(() => {
-  if (root) rmSync(root, { recursive: true, force: true });
+  // S494 — best-effort rm. This file `await import()`s an emitted `app.server.js`, and Windows holds the
+  // module (and the bun:sqlite handles it opened) for the life of the process, so `rmSync` throws EBUSY.
+  // Thrown from a teardown hook that makes the WHOLE FILE report as an unnamed FAILING test with every
+  // assertion in it already green, which is what reds the pre-push hook on a Windows clone. The scratch
+  // is under the per-run OS tmp root, so `pruneStale` in helpers/tmp-root-preload.js is the real reaper
+  // and a swallowed failure here accumulates nothing. Same remedy as #2462 (s465-await-arm-bodies).
+  if (root) { try { rmSync(root, { recursive: true, force: true }); } catch { /* best effort */ } }
 });
 
 describe("security-await-pack: the instrument", () => {

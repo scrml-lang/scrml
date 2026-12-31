@@ -21,6 +21,11 @@
 
 import { describe, test, expect, setDefaultTimeout } from "bun:test";
 import { mkdirSync, writeFileSync, readFileSync, existsSync, mkdtempSync, cpSync, rmSync, symlinkSync, realpathSync } from "fs";
+// S494 — every DIRECTORY link here (including the dangling and the self-referential ones) becomes a
+// win32 junction, which needs no privilege and reproduces each shape exactly: dangling -> ENOENT,
+// self-referential -> ELOOP, relative target resolved against the link's own directory. The two FILE
+// links have no junction equivalent and are gated by CAN_FILE_SYMLINK. See helpers/fs-links.js.
+import { dirLink, CAN_FILE_SYMLINK } from "../helpers/fs-links.js";
 import { tmpdir } from "os";
 import { join, resolve, dirname, sep } from "path";
 import { fileURLToPath } from "url";
@@ -204,7 +209,7 @@ describe("r5b-3 the R4-1 containment check resolves symlinks", () => {
   test("SCRML_DATA_DIR is a SYMLINK to the volume holding the absolute db path: created, not refused", async () => {
     const vol = realpathSync(mkdtempSync(join(tmpdir(), "s447-realvol-")));
     const link = join(realpathSync(tmpdir()), `s447-vollink-${Date.now()}-${Math.random().toString(36).slice(2)}`);
-    symlinkSync(vol, link);
+    dirLink(vol, link); // a DIRECTORY link to the volume
     const abs = join(vol, "app.db").split(sep).join("/");
     const { root } = project("r5b3a", { "app.scrml": OWNING_APP(abs) });
     compile(root, ["app.scrml"]);
@@ -215,7 +220,7 @@ describe("r5b-3 the R4-1 containment check resolves symlinks", () => {
   test("the db= path goes THROUGH a symlink into SCRML_DATA_DIR: created, not refused", async () => {
     const vol = realpathSync(mkdtempSync(join(tmpdir(), "s447-realvol2-")));
     const link = join(realpathSync(tmpdir()), `s447-dblink-${Date.now()}-${Math.random().toString(36).slice(2)}`);
-    symlinkSync(vol, link);
+    dirLink(vol, link); // a DIRECTORY link to the volume
     const viaLink = join(link, "sub", "app.db").split(sep).join("/"); // sub/ does not exist yet
     const { root } = project("r5b3b", { "app.scrml": OWNING_APP(viaLink) });
     compile(root, ["app.scrml"]);
@@ -226,7 +231,7 @@ describe("r5b-3 the R4-1 containment check resolves symlinks", () => {
   test("a symlink pointing OUTSIDE SCRML_DATA_DIR is still refused", async () => {
     const vol = realpathSync(mkdtempSync(join(tmpdir(), "s447-vol3-")));
     const elsewhere = realpathSync(mkdtempSync(join(tmpdir(), "s447-elsewhere-")));
-    symlinkSync(elsewhere, join(vol, "escape")); // vol/escape -> elsewhere
+    dirLink(elsewhere, join(vol, "escape")); // a DIRECTORY link: vol/escape -> elsewhere
     const viaEscape = join(vol, "escape", "app.db").split(sep).join("/");
     const { root } = project("r5b3c", { "app.scrml": OWNING_APP(viaEscape) });
     compile(root, ["app.scrml"]);
@@ -263,12 +268,15 @@ describe("s449-2 a symlink whose target cannot be resolved is not inside SCRML_D
     const vol = join(base, "data");
     mkdirSync(join(vol, "src"), { recursive: true });
     mkdirSync(join(base, "out"));
-    symlinkSync("../../out/target.db", join(vol, "src", "app.db")); // data/src/app.db -> out/target.db (missing)
+    // DANGLING, and never traversed — the case asserts it is REFUSED. A dangling junction is
+    // unresolvable in exactly the same way (realpath -> ENOENT) and still lstats as a link, so the
+    // "symbolic link" refusal and the "target never created" assertion both keep running on win32.
+    dirLink("../../out/target.db", join(vol, "src", "app.db")); // data/src/app.db -> out/target.db (missing)
     let err = null;
     try { await withDataDir(vol, () => importFresh(join(copy, "app.server.js"))); } catch (e) { err = e; }
     const msg = String(err?.message);
     expect(msg).toContain("refusing to create database");
-    expect(msg).toContain(`${vol}/src/app.db`);
+    expect(msg).toContain(`${vol.split(sep).join("/")}/src/app.db`); // the emitted server prints "/" on every platform
     expect(msg).toContain("symbolic link");
     expect(existsSync(join(base, "out", "target.db"))).toBe(false);
   });
@@ -278,7 +286,7 @@ describe("s449-2 a symlink whose target cannot be resolved is not inside SCRML_D
     const base = realpathSync(mkdtempSync(join(tmpdir(), "s449-dangdir-")));
     const vol = join(base, "data");
     mkdirSync(vol);
-    symlinkSync("../out/gone", join(vol, "src")); // data/src -> out/gone (missing)
+    dirLink("../out/gone", join(vol, "src")); // a DANGLING DIRECTORY link: data/src -> out/gone (missing)
     let err = null;
     try { await withDataDir(vol, () => importFresh(join(copy, "app.server.js"))); } catch (e) { err = e; }
     const msg = String(err?.message);
@@ -293,7 +301,7 @@ describe("s449-2 a symlink whose target cannot be resolved is not inside SCRML_D
     const vol = join(base, "data");
     mkdirSync(vol);
     mkdirSync(join(base, "elsewhere"));
-    symlinkSync("../elsewhere", join(vol, "src")); // data/src -> elsewhere (exists)
+    dirLink("../elsewhere", join(vol, "src")); // a DIRECTORY link out of the volume: data/src -> elsewhere
     let err = null;
     try { await withDataDir(vol, () => importFresh(join(copy, "app.server.js"))); } catch (e) { err = e; }
     const msg = String(err?.message);
@@ -307,12 +315,18 @@ describe("s449-2 a symlink whose target cannot be resolved is not inside SCRML_D
     const copy = relativeOwning("s449okdir");
     const vol = realpathSync(mkdtempSync(join(tmpdir(), "s449-okdir-")));
     mkdirSync(join(vol, "real"));
-    symlinkSync("real", join(vol, "src")); // data/src -> data/real
+    dirLink("real", join(vol, "src")); // a DIRECTORY link inside the volume: data/src -> data/real
     await withDataDir(vol, () => importFresh(join(copy, "app.server.js")));
     expect(existsSync(join(vol, "real", "app.db"))).toBe(true);
   });
 
-  test("a database symlink to an EXISTING file still opens (only creation is refused)", async () => {
+  // S494 — the ONE case here that a junction cannot keep: sqlite must OPEN the database THROUGH the
+  // link, and a junction is a directory reparse point (measured on win32: `existsSync` through a
+  // junction aimed at a file is false), so only a real FILE symlink reproduces it. Gated by capability,
+  // not by platform: a Developer-Mode Windows box still runs it. Assertion given up where the OS
+  // refuses the privilege: "an existing database reached through a symlink still OPENS (only CREATION
+  // is refused)" — i.e. the positive control that the s449 refusal is not over-broad.
+  test.skipIf(!CAN_FILE_SYMLINK)("a database symlink to an EXISTING file still opens (only creation is refused)", async () => {
     const copy = relativeOwning("s449okfile");
     const base = realpathSync(mkdtempSync(join(tmpdir(), "s449-okfile-")));
     const vol = join(base, "data");
@@ -331,18 +345,29 @@ describe("s449-3 a symlink loop surfaces a scrml error naming the path, not a ra
     compile(root, ["app.scrml"]);
     const copy = copyOf(root);
     const vol = realpathSync(mkdtempSync(join(tmpdir(), "s449-loop-")));
-    symlinkSync("src", join(vol, "src")); // data/src -> data/src
+    dirLink("src", join(vol, "src")); // a SELF-REFERENTIAL DIRECTORY link: data/src -> data/src (ELOOP)
     let err = null;
     try { await withDataDir(vol, () => importFresh(join(copy, "app.server.js"))); } catch (e) { err = e; }
     const msg = String(err?.message);
     expect(msg).toContain("refusing to create database");
-    expect(msg).toContain(`${vol}/src/app.db`);
+    expect(msg).toContain(`${vol.split(sep).join("/")}/src/app.db`); // the emitted server prints "/" on every platform
     expect(msg).not.toMatch(/^EEXIST/);
   });
 
-  test("SCRML_DATA_DIR unset: a loop under the project root is a scrml error naming the path", async () => {
+  // S494 — the ONE loop case a junction cannot keep, and the reason is in the emitted server, not here.
+  // With SCRML_DATA_DIR UNSET there is no realpath containment check, so the only thing that notices the
+  // loop is `_scrml_db_mkdir(dir, { recursive: true })` throwing (sqlite-file-target.ts: the EEXIST arm,
+  // "a symbolic link that loops or points nowhere"). MEASURED on win32: `mkdirSync(recursive)` through a
+  // SELF-REFERENTIAL JUNCTION SUCCEEDS silently — only `realpath`/`open` ELOOP — so the refusal never
+  // fires and the case would assert on an error that cannot happen. The sibling case above keeps running
+  // as a junction because the SCRML_DATA_DIR-set path resolves with realpath, which does ELOOP.
+  // Capability-gated, not platform-gated: a Developer-Mode Windows box makes a real symlink and runs it.
+  // Assertion given up on an unelevated Windows clone: "a loop under the project root is a scrml error
+  // naming the path, not a raw fs error". See DEFERRED note in the S494 report: the win32 mkdir-recursive
+  // behaviour is also a production detection gap, which is compiler/src and out of this change's scope.
+  test.skipIf(!CAN_FILE_SYMLINK)("SCRML_DATA_DIR unset: a loop under the project root is a scrml error naming the path", async () => {
     const { root } = project("s449loop2", { "app.scrml": OWNING_APP("./loop1/app.db") });
-    symlinkSync("loop1", join(root, "src", "loop1")); // src/loop1 -> src/loop1
+    symlinkSync("loop1", join(root, "src", "loop1")); // src/loop1 -> src/loop1; only reached where symlinks work
     compile(root, ["app.scrml"]);
     let err = null;
     try { await withDataDir(null, () => importFresh(join(copyOf(root), "app.server.js"))); } catch (e) { err = e; }
