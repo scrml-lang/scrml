@@ -168,6 +168,7 @@ describe("§2 compiler output holds no free host-global reference (static, every
       // impl#1 parse-cost hotspot). bun's default 5 s is then ~5x headroom, and a loaded CI runner
       // was measured at 6.2x local on the same parse work (expr-node-corpus-invariant's summary:
       // 0.84 s local, 5221 ms on PR #2423 run 52878130130). 60 s still catches a hang.
+      // NOT a perf gate: a compile-cost regression well inside 60 s (1 s -> 50 s) passes silently.
     }, 60_000);
   }
 });

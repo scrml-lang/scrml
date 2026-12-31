@@ -289,7 +289,14 @@ const macrotask = (ms = 0) => new Promise((r) => setTimeout(r, ms));
 //   Both need the watch to BEGIN at that write: a test first lets the page yield (`yieldPage`), else the watch a
 //   previous flush began (the mount, or the previous test) is still open and, on a slow runner, already past
 //   the bound when the write lands (measured: logged 0.3 ms after the write, under a 10% CPU quota).
-const STALL_MIN_RERUNS = 3;
+// STALL_MIN_RERUNS and RENDER_STALL_MS are runtime.js's own constants (it exports neither), read from its source
+// so a change there cannot leave these assertions pinned to a stale copy.
+function runtimeConst(name) {
+  const m = readFileSync(RUNTIME, "utf8").match(new RegExp(`^const ${name} = (\\d+);`, "m"));
+  if (m === null) throw new Error(`runtime.js: no \`const ${name} = <int>;\` — update runtimeConst`);
+  return Number(m[1]);
+}
+const STALL_MIN_RERUNS = runtimeConst("STALL_MIN_RERUNS");
 // the page yields: the runtime's yield tick (a MessageChannel message posted when the open watch began) runs,
 // ending that watch — two timer turns, as a `setTimeout(0)` may run before the tick (s483 r6 flake F/U)
 const yieldPage = async () => { await macrotask(); await macrotask(); };
@@ -302,6 +309,12 @@ const yieldPage = async () => { await macrotask(); await macrotask(); };
 // the clock passes the bound — so one task holds MORE than STALL_MIN_RERUNS runs of it, on any machine. A
 // stopped loop's retry runs an effect once and skips its re-run. So count each effect's runs per task (a task
 // ends at a `setTimeout(0)` armed by its first counted run) and pin the most at STALL_MIN_RERUNS.
+// LIMITATION (#2464 review LOW-1): this counts RUNS, so it cannot see a freeze that does not re-run anything — a
+// retry path that busy-waits the bound and then skips (review mutant m5-retry-spin) passes it; the old heartbeat
+// caught that, at the price of failing on the machine's own scheduling. No speed-free check here catches it (a
+// heartbeat gap spanning the retry is >= the 50 ms bound under a 10% CPU quota with the runtime doing nothing
+// wrong). The Chromium probes N3/N4 and chain_retry (below; SCRML_BROWSER_TESTS=1, local only) cover it: there the
+// bound is the full RENDER_STALL_MS, and a retry freeze of it breaks their responsiveness assertions.
 function perTaskRuns() {
   let task = 0;
   let armed = false;
@@ -1417,43 +1430,74 @@ afterAll(async () => {
 // TIME, so assert it directly, in the direction a slow machine cannot break:
 //   - the loop lapped: #c moved at least STALL_MIN_RERUNS times (runtime.js lets that many re-runs through in a
 //     watch whatever the clock says, so this floor holds on any machine);
-//   - the page went at least the bound without yielding before the loop stopped: an in-page 10 ms timer
-//     heartbeat, started before any page script, saw a gap of >= RENDER_STALL_MS during the load. A slower
-//     machine only lengthens a freeze; a COUNT stop (the r1 lap cap, or the re-run count alone) ends the
-//     freeze after a few laps — milliseconds — and fails it.
-const RENDER_STALL_MS = 1000;                        // runtime.js RENDER_STALL_MS (the default; no override here)
-const LOAD_HEARTBEAT = () => {
-  window.__loadGap = 0;
-  let last = performance.now();
-  const beat = () => {
-    const t = performance.now();
-    if (t - last > window.__loadGap) window.__loadGap = t - last;
-    last = t;
-    setTimeout(beat, 10);
+//   - the page went at least the bound without yielding AROUND THE LOOP'S LOG: an in-page 10 ms timer heartbeat,
+//     started before any page script, records when each timer task ran, and a `console.error` wrapper records
+//     when the runtime logged the loop (the first `[scrml]` message: the stall bound's, logged as it stops the
+//     loop, or the per-flush cap's, logged in its first lap — either lies inside the freeze). The heartbeat gap
+//     that SPANS that log is the freeze that contains it: at least RENDER_STALL_MS when the clock stopped the
+//     loop, on any machine (a slower machine only lengthens a freeze). A COUNT stop (the r1 lap cap, or the
+//     re-run count alone) ends the freeze after a few laps. (s492 r2: r1 took the LARGEST gap of the whole load;
+//     under a 10% CPU quota the page's own loading makes gaps of up to 1400 ms whatever the loop does, so a
+//     runtime capped at 50 laps passed — #2464 review MED-1.)
+// RENDER_STALL_MS: the runtime's default bound (no override here), read from runtime.js itself.
+const RENDER_STALL_MS = runtimeConst("RENDER_STALL_MS");
+const LOAD_WATCH = () => {
+  const beats = [performance.now()];
+  const logs = [];
+  window.__beats = beats;
+  window.__scrmlLogAt = logs;
+  const err = console.error;
+  console.error = function (...a) {
+    if (typeof a[0] === "string" && a[0].startsWith("[scrml]")) logs.push(performance.now());
+    return err.apply(this, a);
   };
+  const beat = () => { beats.push(performance.now()); setTimeout(beat, 10); };
   setTimeout(beat, 10);
 };
-const stoppedByClock = ({ before, loadGap }) => {
-  expect(before).toBeGreaterThanOrEqual(STALL_MIN_RERUNS);   // it lapped (was `> 100`: a lap count, the machine's speed)
-  expect(loadGap).toBeGreaterThanOrEqual(RENDER_STALL_MS);  // and the clock stopped it, not a count
+// the heartbeat gap spanning the first `[scrml]` log (ms), or null when there was no log or no beat after it
+const spanOfLog = async (page) => page.evaluate(() => {
+  const at = window.__scrmlLogAt[0];
+  if (at === undefined) return null;
+  const beats = window.__beats;
+  let prev = beats[0];
+  for (const b of beats) {
+    if (b <= at) { prev = b; continue; }
+    return b - prev;
+  }
+  return null;
+});
+// THE SPAN'S LIMIT, and why `before > 100` stays beside it (s492 r2). The span can only tell a count stop from a
+// clock stop when the freeze is longer than whatever else ran in the same no-timer stretch. The page's own script
+// evaluation runs there too (the loop starts at mount), so when the CPU is throttled hard enough that evaluation
+// alone takes about the bound, a count stop passes it: measured under `systemd-run -p CPUQuota=10%`, a runtime
+// that stops on the re-run count alone (`pastStallBound` always true) gave R10 a span of 999 ms, and one capped at
+// 50 laps 800 ms (the others 200-600 ms; at normal speed every count stop spans 18-30 ms, the clock stop
+// 1020-1033 ms, and 1200-2300 ms at 10%). So the lap count stays as a backstop: a count stop ends at about 50
+// laps, while the clock stop has never come near 100 (>= 3,493 laps at CPUQuota=10%, ~300,000 at normal speed).
+// It is a machine-speed pin, kept because it never flaked (#2464 review; this lane's 10% runs) — a machine that
+// fits under 100 laps in a second fails it with the runtime doing nothing wrong.
+const stoppedByClock = ({ before, stallSpan }) => {
+  expect(before).toBeGreaterThanOrEqual(STALL_MIN_RERUNS);   // it lapped
+  expect(stallSpan).toBeGreaterThanOrEqual(RENDER_STALL_MS); // and the page froze the bound around its log
+  expect(before).toBeGreaterThan(100);                       // backstop for the span's limit (above)
 };
 
 /**
  * Load the compiled probe, read #c, click #b, and report whether the page answers within 8s: #c
- * before and after, the errors logged during the load and after the click, and the longest the page
- * went without running a timer task during the load (`loadGap`, ms; LOAD_HEARTBEAT).
+ * before and after, the errors logged during the load and after the click, and how long the page went
+ * without running a timer task around the loop's first log during the load (`stallSpan`, ms; LOAD_WATCH).
  */
 async function clickProbe(name, { expectLog = true, loadLog = false } = {}) {
   const page = await browser.newPage();
   const errors = [];
   page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
   page.on("pageerror", (e) => errors.push("pageerror " + e.message));
-  await page.evaluateOnNewDocument(LOAD_HEARTBEAT);
+  await page.evaluateOnNewDocument(LOAD_WATCH);
   await page.goto(`http://127.0.0.1:${port}/${name}/`);
   await page.waitForSelector("#c", { timeout: 10000 });
   for (let i = 0; i < 30 && (i < 3 || (loadLog && errors.length === 0)); i++) await new Promise((r) => setTimeout(r, 100));
   const before = Number(await page.evaluate(() => document.querySelector("#c").textContent));
-  const loadGap = await page.evaluate(() => window.__loadGap);
+  const stallSpan = await spanOfLog(page);
   const atLoad = errors.splice(0);
   page.click("#b").catch(() => {});
   const t = await Promise.race([
@@ -1467,7 +1511,7 @@ async function clickProbe(name, { expectLog = true, loadLog = false } = {}) {
   // console messages arrive over CDP after the page answers; a loop the click started reports once
   for (let i = 0; i < 30 && (i < 3 || (expectLog && errors.length === 0)); i++) await new Promise((r) => setTimeout(r, 100));
   page.close().catch(() => {});
-  return { before, loadGap, atLoad, clicks: typeof t === "number" ? t - before : t, errors, o };
+  return { before, stallSpan, atLoad, clicks: typeof t === "number" ? t - before : t, errors, o };
 }
 
 suite("s483 host-render-request — Chromium, the compiled probes", () => {
@@ -1482,7 +1526,7 @@ suite("s483 host-render-request — Chromium, the compiled probes", () => {
   }, 60000);
 
   test("probe R10 (p-R10_req_settle, compiled — the loop laps through a `<request>`'s settle): the page stays responsive, the loop reported once", async () => {
-    const { before, loadGap, atLoad, clicks, errors } = await clickProbe("r10", { loadLog: true });
+    const { before, stallSpan, atLoad, clicks, errors } = await clickProbe("r10", { loadLog: true });
     // The request's MOUNT settle re-runs the interpolation with the handler bound: a loop already, at
     // load. Each lap's flush meets the per-flush cap (the handler's read subscribes the interpolation to
     // `@n`), logged once; the request carries the loop into its settle's flush, lap after lap, until the
@@ -1490,8 +1534,8 @@ suite("s483 host-render-request — Chromium, the compiled probes", () => {
     // not logged a second time. Before r1: PAGE UNRESPONSIVE, the cap logged on
     // every lap; under the r1 lap cap it stopped at 100 laps (before = 100). How many laps fit in the
     // bound depends on the machine (the ruling accepts a timing-dependent trip point), so the stop is
-    // asserted as time (stoppedByClock), not as a lap count.
-    stoppedByClock({ before, loadGap });            // s492: was `before > 100` — see LOAD_HEARTBEAT
+    // asserted as time (stoppedByClock), the lap count kept only as its backstop.
+    stoppedByClock({ before, stallSpan });          // s492: was `before > 100` alone — see LOAD_WATCH
     expect(atLoad.length).toBe(1);
     expect(atLoad[0]).toContain("[scrml] render effect exceeded 100 runs in one update");
     expect(typeof clicks).toBe("number");
@@ -1505,8 +1549,8 @@ suite("s483 host-render-request — Chromium, the compiled probes", () => {
 
   test("probe X2 (p-X2_glue_microtask, compiled — the glue writes from its own microtask): the page loads and stays responsive, the stall logged once", async () => {
     // on base and under the r1 lap cap the page never finished loading
-    const { before, loadGap, atLoad, clicks, errors } = await clickProbe("x2", { loadLog: true });
-    stoppedByClock({ before, loadGap });            // s492: was `before > 100` — see LOAD_HEARTBEAT
+    const { before, stallSpan, atLoad, clicks, errors } = await clickProbe("x2", { loadLog: true });
+    stoppedByClock({ before, stallSpan });          // s492: was `before > 100` alone — see LOAD_WATCH
     expect(atLoad.length).toBe(1);
     expect(atLoad[0]).toContain(STALL);
     expect(typeof clicks).toBe("number");
@@ -1531,8 +1575,8 @@ suite("s483 host-render-request — Chromium, the compiled probes", () => {
   }, 60000);
 
   test("s483 q15b r1 — the same use-site X2 loop over a binding declared `fn` (a false claim, the backstop case): the page loads and stays responsive, the stall logged once", async () => {
-    const { before, loadGap, atLoad, clicks, errors } = await clickProbe("x2use", { loadLog: true });
-    stoppedByClock({ before, loadGap });            // s492: was `before > 100` — see LOAD_HEARTBEAT
+    const { before, stallSpan, atLoad, clicks, errors } = await clickProbe("x2use", { loadLog: true });
+    stoppedByClock({ before, stallSpan });          // s492: was `before > 100` alone — see LOAD_WATCH
     expect(atLoad.length).toBe(1);
     expect(atLoad[0]).toContain(STALL);
     expect(typeof clicks).toBe("number");
@@ -1556,8 +1600,8 @@ suite("s483 host-render-request — Chromium, the compiled probes", () => {
   }, 60000);
 
   test("s483 q15b r3 — the same A1 X2 loop over a binding declared `fn` (a false claim, the backstop case): the page loads and stays responsive, the stall logged once", async () => {
-    const { before, loadGap, atLoad, clicks, errors } = await clickProbe("x2a1", { loadLog: true });
-    stoppedByClock({ before, loadGap });            // s492: was `before > 100` — see LOAD_HEARTBEAT
+    const { before, stallSpan, atLoad, clicks, errors } = await clickProbe("x2a1", { loadLog: true });
+    stoppedByClock({ before, stallSpan });          // s492: was `before > 100` alone — see LOAD_WATCH
     expect(atLoad.length).toBe(1);
     expect(atLoad[0]).toContain(STALL);
     expect(typeof clicks).toBe("number");
@@ -1575,8 +1619,8 @@ suite("s483 host-render-request — Chromium, the compiled probes", () => {
 
   test("probe P6 (compiled, no host code — a request ring through `if=` arm remounts the analyzer does not refuse): bounded, the page loads and stays responsive, one log per stall", async () => {
     // on base the page never finished loading (gap g-boot-request-ring-if-arm-s483)
-    const { before, loadGap, atLoad, clicks, errors, o } = await clickProbe("p6", { loadLog: true });
-    stoppedByClock({ before, loadGap });            // s492: was `before > 100` — see LOAD_HEARTBEAT
+    const { before, stallSpan, atLoad, clicks, errors, o } = await clickProbe("p6", { loadLog: true });
+    stoppedByClock({ before, stallSpan });          // s492: was `before > 100` alone — see LOAD_WATCH
     expect(atLoad.length).toBe(1);
     expect(atLoad[0]).toContain(STALL);
     expect(typeof clicks).toBe("number");
@@ -1596,8 +1640,8 @@ suite("s483 host-render-request — Chromium, the compiled probes", () => {
   test("probe M1 (review r2 HIGH-1, compiled, no host code — a `^{}` block and a `<request>` in a ring through `meta.set`): the page loads and stays responsive, the stall logged once", async () => {
     // on base and r2 the page never finished loading: the block was outside the stall bound
     // (pa-ruled:S483-render-bound-covers-markup-meta — a runtime `^{}` block in markup is rendering work)
-    const { before, loadGap, atLoad, clicks, errors } = await clickProbe("m1", { loadLog: true });
-    stoppedByClock({ before, loadGap });            // s492: was `before > 100` — see LOAD_HEARTBEAT
+    const { before, stallSpan, atLoad, clicks, errors } = await clickProbe("m1", { loadLog: true });
+    stoppedByClock({ before, stallSpan });          // s492: was `before > 100` alone — see LOAD_WATCH
     expect(atLoad.length).toBe(1);
     expect(atLoad[0]).toContain(STALL);
     expect(typeof clicks).toBe("number");
@@ -1608,8 +1652,8 @@ suite("s483 host-render-request — Chromium, the compiled probes", () => {
   }, 60000);
 
   test("probe M1c (the same ring, no render effect reading `@r`): the page loads and stays responsive, the stall logged once", async () => {
-    const { before, loadGap, atLoad, clicks, errors } = await clickProbe("m1c", { loadLog: true });
-    stoppedByClock({ before, loadGap });            // s492: was `before > 100` — see LOAD_HEARTBEAT
+    const { before, stallSpan, atLoad, clicks, errors } = await clickProbe("m1c", { loadLog: true });
+    stoppedByClock({ before, stallSpan });          // s492: was `before > 100` alone — see LOAD_WATCH
     expect(atLoad.length).toBe(1);
     expect(atLoad[0]).toContain(STALL);
     expect(typeof clicks).toBe("number");

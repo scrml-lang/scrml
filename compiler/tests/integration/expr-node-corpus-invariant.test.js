@@ -375,13 +375,15 @@ function auditFileCached(filePath) {
 // Explicit budget for every audit test in this file (bun's default is 5 s).
 //   - Per-file tests: one example, ~10 ms each EXCEPT 12-snippets-slots.scrml, whose
 //     buildAST alone measures ~0.7-1.0 s locally (S492; an impl#1 parse-cost hotspot, not
-//     this test's to fix). At the ~5x slowdown CI showed above that one file sits at the
-//     5 s default, and under `systemd-run -p CPUQuota=10%` it took 25.8 s.
+//     this test's to fix). At the ~6.2x slowdown CI showed above (0.84 s local, 5221 ms on
+//     run 52878130130) that one file sits at the 5 s default, and under
+//     `systemd-run -p CPUQuota=10%` it took 25.1 s.
 //   - The summary test's FALLBACK path: run without the per-file tests (e.g.
 //     `bun test -t "catalog summary"`) the cache is empty and it audits every example
 //     itself (~1.3 s cold locally). In a normal full-file run the cache is warm and the
 //     summary does no audit work at all.
 // 60 s is headroom over every measured figure; a genuine hang still fails.
+// NOT a perf gate: a parse-cost regression well inside 60 s (12-snippets-slots going 1 s -> 50 s) passes silently.
 const AUDIT_TIMEOUT_MS = 60_000;
 
 // ---------------------------------------------------------------------------
