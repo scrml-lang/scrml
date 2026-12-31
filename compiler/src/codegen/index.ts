@@ -130,7 +130,7 @@ import { collectDerivedVarNames, collectReactiveVarNames, collectStructuralDeclN
 import { beginEmitLogicFile, endEmitLogicFile } from "./emit-logic.ts";
 import { resetEachModuleState, resetEachLocalIdCounter } from "./emit-each.ts";
 import { resetLiftModuleState } from "./emit-lift.js";
-import { setVariantFieldsForRewriter, setProtectContextForRewriter, setBoolColumnsForRewriter, setTenantContextForRewriter } from "./rewrite.ts";
+import { setMapCellNamesForRewriter, setVariantFieldsForRewriter, setProtectContextForRewriter, setBoolColumnsForRewriter, setTenantContextForRewriter } from "./rewrite.ts";
 import { collectTopLevelLogicStatements, containsSql, getNodes, collectFunctions } from "./collect.ts";
 import { computeClientAsyncSets } from "./emit-functions.ts";
 import { buildCalleeImportMap, _clientServerFnNames } from "./scheduling.ts";
@@ -1327,6 +1327,7 @@ export function resetCodegenModuleState(): void {
   setImportedTypesForCodegen(null);
   // rewrite.ts — per-file variant / protect / bool-column / tenant contexts.
   setVariantFieldsForRewriter(null, null);
+  setMapCellNamesForRewriter(null);
   setProtectContextForRewriter(null);
   setBoolColumnsForRewriter(null);
   setTenantContextForRewriter(null);
@@ -3753,6 +3754,7 @@ export function runCG(input: CgInput): CgOutput {
     setVariantFieldsForFile(null, null);
     setShadowedVariantNames(null);
     setVariantFieldsForRewriter(null, null);
+    setMapCellNamesForRewriter(null);
     // §32 / §47 (S397) — drain the fail-closed `~` floor. DELIBERATELY here in the
     // `finally` and not at the loop tail: the tool (`outputs.set(filePath, toolOutput)`)
     // and library (`libOutput`) paths each leave the iteration by their own `continue`,
