@@ -37408,6 +37408,35 @@ Loud in the shape measured. Workaround: name the object first, or use a block bo
 Loud when the second operand is a write. When it is a plain value the emitted text is `set("n", 1, X)`, which is valid JavaScript, so `X` is evaluated and the value of the sequence is lost; that form was seen in emitted text only. Workaround: two statements.
 
 <!-- @gap id=g-impl1-map-bracket-read-raw-outside-functions-s491 sev=HIGH status=open locus=searched:compiler/src/codegen(the text path of `if=` / `show=` / `class:` / rows / handlers / `when` bodies emits `get("bans")["u1"]`; a named function uses `_scrml_map_get`) prov=review:#2437;empirical:S491-compile-on-e485de7b3;spec:§59.6 -->
+<!-- @gap id=g-test-guards-crlf-blind-comment-strip-s494 sev=LOW status=open locus=compiler/tests/integration/s465-server-text-guard.test.js:106(`src.split("\n")` leaves a trailing CR)+:108(`line.replace(/\/\/.*$/, "")`)+compiler/tests/parser-conformance-lexer.test.js:602(the same `/\/\/.*$/gm` shape) prov=review:S494-lane-s494-map-bracket-read(deferred item 3);empirical:S494-PA-verified-by-execution-on-cf861a7cf -->
+### g-test-guards-crlf-blind-comment-strip-s494 — two test guards strip comments with a `$`-anchored regex over CR-terminated lines, so the strip is a NO-OP on every line of a Windows checkout and the guard scans comments as code — `NEW S494; LOW; open; Windows-only, green in CI`
+
+`core.autocrlf=true` leaves a trailing `\r` on every line of every tracked file, and **in JavaScript `.` does not match `\r`** (it excludes every line terminator). With `$` anchored at end-of-string, `line.replace(/\/\/.*$/, "")` over `src.split("\n")` can therefore never match a `\r`-terminated line — the comment strip silently does nothing, and the guard reads every comment as code.
+
+**PA-verified by execution** (not inherited) on `cf861a7cf`:
+
+```js
+"code(); // mentions rewriteServerExpr\r".replace(/\/\/.*$/, "")
+// -> "code(); // mentions rewriteServerExpr\r"   (UNCHANGED)
+```
+
+Live consequence: `s465-server-text-guard.test.js` fails on any Windows clone because a **comment** at `compiler/src/codegen/emit-expr.ts:5285` merely NAMES `rewriteServerExpr`. Green in CI because CI is Linux (LF). Sibling: `parser-conformance-lexer.test.js:602` carries the same shape and is blind for the same reason — even `m`-mode `$` cannot match there, because the `\r` sits between the comment and the `\n`.
+
+**Fix, one line either way:** split on `/\r?\n/` at the read (preferred — it also protects anything else in the file that `$`-anchors or exact-compares), or drop the `$` so `.*` stops before the `\r`. The structural fix is to tokenize instead (`string-equality-lowering.ts splitAtOperator` shows the shape — `acornTokenizer` skips comments), which makes the CRLF question moot and is the Rule 7 answer: the guard is asking the text what the tree already knows.
+
+⛑ **Reproduce it in JavaScript, not in a transcription.** The lane first "disproved" this with a Python transcription of the same regex, which found ZERO offenders — Python's `.` DOES match `\r`. A green transcription over a red gate.
+
+**No product-code exposure found.** `compiler/src/symbol-table.ts:8086` looks like a third instance but splits on `/\r?\n/` first, so it is safe. Same class as [[g-bootstrap-m2-spec-drift-guard-fails-on-crlf]] and [[g-windows-path-separator-crlf-test-suite]]; the discipline is the same — split on a CR-optional LF, or normalize at the read.
+
+<!-- @gap id=g-impl1-self-junction-under-project-root-not-refused-s494 sev=MED status=open locus=compiler/src/codegen/sqlite-file-target.ts(the `_scrml_db_mkdir(dir, { recursive: true })` EEXIST arm — the only thing that notices a path loop when SCRML_DATA_DIR is unset) prov=review:S494-lane-s494-local-gate-classes(lane-measured);spec:§47.14 -->
+### g-impl1-self-junction-under-project-root-not-refused-s494 — on win32 a self-referential DIRECTORY junction under the project root is not refused when `SCRML_DATA_DIR` is unset, so a database is created inside the loop instead of erroring — `NEW S494; MED; open; Windows-only`
+
+§47.14: a moved build refuses, and no owning database is created outside `SCRML_DATA_DIR`. With `SCRML_DATA_DIR` **unset** there is no realpath containment check, so the only thing that notices a path loop is `_scrml_db_mkdir(dir, { recursive: true })` throwing on its EEXIST arm. **`mkdirSync(recursive)` through a self-referential junction SUCCEEDS silently on win32** — only `realpath` / `open` give ELOOP — so the refusal never fires. The sibling path with `SCRML_DATA_DIR` **set** does refuse it, because that one resolves with realpath.
+
+⛑ **LANE-MEASURED, NOT PA-VERIFIED.** Reported by the S494 local-gate lane, which measured it while converting a test to a junction: the emitted server printed `created new database .../src/loop1/app.db` and `err` was `undefined`. The PA has not reproduced it. Treat the mechanism as a hypothesis until someone runs it.
+
+**Repro:** `compiler/tests/commands/build-sqlite-data-root.test.js`'s "SCRML_DATA_DIR unset: a loop under the project root is a scrml error naming the path" case, with `dirLink` (a junction) in place of `symlinkSync`. That case is currently `skipIf(!CAN_FILE_SYMLINK)` precisely because a junction cannot express it — so the skip hides this, which is why it is filed rather than pinned. Not reproducible on POSIX, where a self-symlink gives ELOOP on `mkdir` too.
+
 ### g-impl1-map-bracket-read-raw-outside-functions-s491 — impl#1: outside a named function a typed map's `@m[k]` is a raw property read, always undefined, so a present key counts as missing — `NEW S491 (review of PR #2437); HIGH; open; fail-open`
 
 `<bans>: [string: string] = ["u1": "spam"]` with `if=(@bans["u1"] is not)`: the element shows although `u1` is banned. Exit 0, no diagnostic. The same in `show=` and `class:` (compiled by the PA), and per the review in `<each>` rows and their handlers, arrow handlers, `<onTransition>`, timers, and for `!@bans["u1"]` in a `when` body. SPEC §59.6: a present key yields its value. Workaround: do the check in a named function and call that. PR #2437 (draft) carries a fuller host list under this id.
