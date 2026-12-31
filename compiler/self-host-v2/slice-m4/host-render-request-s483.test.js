@@ -276,6 +276,24 @@ describe("s483 Q15 (a) — the render queue's run cap", () => {
 
 const macrotask = (ms = 0) => new Promise((r) => setTimeout(r, ms));
 
+// s492-ci-flakes — WHAT A STALL TEST MAY ASSERT ABOUT HOW FAR THE LOOP GOT (ruling:user-voice-scrml.md-S483-render-bound-time:
+// "stop re-running render effects once the page has gone ~1 s without yielding … Cost accepted: the trip point
+// depends on timing"). How many laps fit in the bound is the MACHINE's speed: `runs > 100` within a 50 ms
+// bound failed on a slow CI runner that managed 15 (merge_group run 52795984372, slices 2/4). The ruled
+// property is TIME, not a count, so these tests assert it directly and speed-free:
+//   - the loop really lapped: at least STALL_MIN_RERUNS re-runs ran (runtime.js — a watch lets that many
+//     re-runs through whatever the clock says, so this floor holds on any machine);
+//   - it was stopped by the clock: the stall was logged no sooner than the bound after the write that began
+//     it (the watch begins at that write's flush, so `logAt - t0 >= bound` holds on any machine, and a COUNT
+//     cap — the r1 lap cap stopped this loop at 100 laps, a few ms on a fast machine — fails it).
+//   Both need the watch to BEGIN at that write: a test first lets the page yield (`yieldPage`), else the watch a
+//   previous flush began (the mount, or the previous test) is still open and, on a slow runner, already past
+//   the bound when the write lands (measured: logged 0.3 ms after the write, under a 10% CPU quota).
+const STALL_MIN_RERUNS = 3;
+// the page yields: the runtime's yield tick (a MessageChannel message posted when the open watch began) runs,
+// ending that watch — two timer turns, as a `setTimeout(0)` may run before the tick (s483 r6 flake F/U)
+const yieldPage = async () => { await macrotask(); await macrotask(); };
+
 describe("s483 fix r2 — the stall bound (RULED S483, ruling:user-voice-scrml.md-S483-render-bound-time)", () => {
   // probe R10's runtime shape: a render effect reads `r` and (the host glue's click) writes `n`; a
   // request on `n` sets `r` when it settles — a microtask, so every lap is a NEW flush, and the
@@ -286,17 +304,18 @@ describe("s483 fix r2 — the stall bound (RULED S483, ruling:user-voice-scrml.m
     const n = rt.cell(0);
     const r = rt.cell(0);
     const logged = [];
+    const loggedAt = [];                             // performance.now() of each log (s492-ci-flakes)
     const savedErr = console.error;
-    console.error = (...a) => logged.push(a.join(" "));
+    console.error = (...a) => { loggedAt.push(performance.now()); logged.push(a.join(" ")); };
     if (stallMs !== null) globalThis.__scrml_render_stall_ms = stallMs;
     let runs = 0;
     let armed = false;
     try {
       rt.requestOn(scope, r, [n], () => ({ on: n.peek() + 1, then: (v) => { r.set(v); } }));
       rt.effect(scope, () => { runs++; r.get(); if (armed) n.set(n.peek() + 1); });
-      await macrotask();                             // the mount run settles
+      await yieldPage();                             // the mount run settles; its watch ends
       armed = true;
-      await drive({ n, r, logged, runs: () => runs, reset: () => { runs = 0; } });
+      await drive({ n, r, logged, loggedAt, runs: () => runs, reset: () => { runs = 0; } });
     } finally {
       delete globalThis.__scrml_render_stall_ms;
       console.error = savedErr;
@@ -306,7 +325,7 @@ describe("s483 fix r2 — the stall bound (RULED S483, ruling:user-voice-scrml.m
   const STALL_LOG = "[scrml] render effects stopped: the page has gone ";
 
   test("a loop lapping through a request's settle stops once the page has gone the bound without yielding, logged once; after the page yields, a write runs again (r5: the loop it restarts is not given another bound)", async () => {
-    await lapLoop(async ({ n, r, logged, runs, reset }) => {
+    await lapLoop(async ({ n, r, logged, loggedAt, runs, reset }) => {
       reset();
       const t0 = performance.now();
       n.set(n.peek() + 1);                           // the click
@@ -314,7 +333,9 @@ describe("s483 fix r2 — the stall bound (RULED S483, ruling:user-voice-scrml.m
       const ms = performance.now() - t0;
       expect(ms).toBeGreaterThanOrEqual(50);
       expect(ms).toBeLessThan(5000);
-      expect(runs()).toBeGreaterThan(100);           // not a lap count: the r1 lap cap stopped this at 100
+      // not a lap count (the r1 lap cap stopped this at 100): it lapped, and the clock stopped it — see STALL_MIN_RERUNS
+      expect(runs()).toBeGreaterThanOrEqual(STALL_MIN_RERUNS);
+      expect(loggedAt[0] - t0).toBeGreaterThanOrEqual(50);
       expect(logged.length).toBe(1);
       expect(logged[0]).toContain(STALL_LOG + "50 ms without yielding to the browser");
       expect(r.peek()).toBe(n.peek() + 1);           // the request's last settle landed; the render re-run was skipped
@@ -331,7 +352,7 @@ describe("s483 fix r2 — the stall bound (RULED S483, ruling:user-voice-scrml.m
   });
 
   test("the bound is RENDER_STALL_MS, 1000 ms by default (`globalThis.__scrml_render_stall_ms` overrides)", async () => {
-    await lapLoop(async ({ n, logged, runs, reset }) => {
+    await lapLoop(async ({ n, logged, loggedAt, runs, reset }) => {
       reset();
       const t0 = performance.now();
       n.set(n.peek() + 1);
@@ -341,7 +362,8 @@ describe("s483 fix r2 — the stall bound (RULED S483, ruling:user-voice-scrml.m
       expect(ms).toBeLessThan(10000);
       expect(logged.length).toBe(1);
       expect(logged[0]).toContain(STALL_LOG + "1000 ms without yielding");
-      expect(runs()).toBeGreaterThan(100);
+      expect(loggedAt[0] - t0).toBeGreaterThanOrEqual(1000);   // stopped by the clock (see STALL_MIN_RERUNS)
+      expect(runs()).toBeGreaterThanOrEqual(STALL_MIN_RERUNS);
     }, { stallMs: null });
   }, 30000);
 
@@ -382,19 +404,25 @@ describe("s483 fix r2 — the stall bound (RULED S483, ruling:user-voice-scrml.m
   test("an uncaused write stream bounds the same way (probe X2's shape: the render's own microtask writes what it reads) — one principle for caused and uncaused writes", async () => {
     const scope = rt.root.child();
     const logged = [];
+    const loggedAt = [];
     const savedErr = console.error;
-    console.error = (...a) => logged.push(a.join(" "));
+    console.error = (...a) => { loggedAt.push(performance.now()); logged.push(a.join(" ")); };
     globalThis.__scrml_render_stall_ms = 50;
     try {
       const n = rt.cell(0);
       let runs = 0;
       let armed = false;
       rt.effect(scope, () => { runs++; n.get(); if (armed) queueMicrotask(() => n.set(n.peek() + 1)); });
+      await yieldPage();                             // s492-ci-flakes: the watch begins at the write below
       armed = true;
+      runs = 0;                                      // count the re-runs only (the mount run is not one)
+      const t0 = performance.now();
       n.set(1);
       const res = await Promise.race([macrotask().then(() => "yielded"), new Promise((x) => setTimeout(() => x("hung"), 10000))]);
       expect(res).toBe("yielded");
-      expect(runs).toBeGreaterThan(100);
+      // s492-ci-flakes: was `runs > 100` — a machine-speed pin (15 on a slow runner); see STALL_MIN_RERUNS
+      expect(runs).toBeGreaterThanOrEqual(STALL_MIN_RERUNS);
+      expect(loggedAt[0] - t0).toBeGreaterThanOrEqual(50);
       expect(logged.length).toBe(1);
       expect(logged[0]).toContain(STALL_LOG);
       armed = false;
@@ -455,6 +483,11 @@ describe("s483 fix r2 — the stall bound (RULED S483, ruling:user-voice-scrml.m
     const logged = [];
     const savedErr = console.error;
     console.error = (...a) => logged.push(a.join(" "));
+    // s492-ci-flakes: what this pins is that no COUNT stops a long chain of different runs (the r1 lap cap
+    // stopped it at 100). Under the default 1000 ms bound it also asserted the machine runs 120 settles in a
+    // second — the time bound tripped here under a 5% CPU quota (ruled: the trip point depends on timing).
+    // A bound far past any runner's time keeps the count question and drops the speed one.
+    globalThis.__scrml_render_stall_ms = 60000;
     try {
       const n = rt.cell(0);
       const rs = [];
@@ -478,6 +511,7 @@ describe("s483 fix r2 — the stall bound (RULED S483, ruling:user-voice-scrml.m
       expect(renders).toBeGreaterThan(100);          // a re-render per settle
       expect(logged).toEqual([]);
     } finally {
+      delete globalThis.__scrml_render_stall_ms;
       console.error = savedErr;
       scope.dispose();
     }
@@ -557,11 +591,12 @@ describe("s483 fix r3 — the stall bound: runtime `^{}` blocks, the re-run coun
   async function withStall(stallMs, fn) {
     const scope = rt.root.child();
     const logged = [];
+    const loggedAt = [];                             // performance.now() of each log (s492-ci-flakes)
     const savedErr = console.error;
-    console.error = (...a) => logged.push(a.join(" "));
+    console.error = (...a) => { loggedAt.push(performance.now()); logged.push(a.join(" ")); };
     if (stallMs !== null) globalThis.__scrml_render_stall_ms = stallMs;
     try {
-      await fn(scope, logged);
+      await fn(scope, logged, loggedAt);
     } finally {
       delete globalThis.__scrml_render_stall_ms;
       console.error = savedErr;
@@ -598,11 +633,13 @@ describe("s483 fix r3 — the stall bound: runtime `^{}` blocks, the re-run coun
   }
 
   test("HIGH-1 (probe M1, pa-ruled:S483-render-bound-covers-markup-meta): a runtime `^{}` block's ring through a `<request>` (`meta.set` of the request's dependency) is bounded by the same stall bound, logged once", async () => {
-    await withStall(50, async (scope, logged) => {
+    await withStall(50, async (scope, logged, loggedAt) => {
       const n = rt.cell(0);
       const r = rt.cell(0);
       let runs = 0;
       rt.requestOn(scope, r, [n], () => ({ on: n.peek() + 1, then: (v) => { r.set(v); } }));
+      await yieldPage();                             // s492-ci-flakes: the watch begins with the block's ring
+      const t0 = performance.now();
       // the compiled `^{ meta.set("n", meta.get("r")); }`: every lap is the request's settle (a
       // microtask) re-running the block — a new flush each lap, below the block's per-flush cap.
       // Before r3 the block was outside the stall bound and the page never finished loading.
@@ -612,7 +649,9 @@ describe("s483 fix r3 — the stall bound: runtime `^{}` blocks, the re-run coun
       });
       const res = await Promise.race([macrotask(20).then(() => "yielded"), new Promise((x) => setTimeout(() => x("hung"), 10000))]);
       expect(res).toBe("yielded");
-      expect(runs).toBeGreaterThan(100);
+      // s492-ci-flakes: was `runs > 100` — a machine-speed pin; see STALL_MIN_RERUNS (+1: the block's first run)
+      expect(runs).toBeGreaterThanOrEqual(1 + STALL_MIN_RERUNS);
+      expect(loggedAt[0] - t0).toBeGreaterThanOrEqual(50);
       expect(logged.length).toBe(1);
       expect(logged[0]).toContain(STALL_LOG + "50 ms without yielding");
       const settled = runs;
