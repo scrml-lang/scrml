@@ -77,3 +77,55 @@ are true at once.
 
 `rewrite.ts` is a text seam, as the brief guessed — but it contains NO map-bracket handling to fix;
 the pass has to be added.
+
+## 2026-12-31T14:20Z — the fix, in three commits (one rule, three wiring points)
+- `a138bf556` NEW `compiler/src/codegen/map-bracket-read-lowering.ts` —
+  `lowerMapCellBracketReads(code, mapCellNames)`. PARSES the already-JS-shaped text
+  (acorn, through `string-equality-lowering.ts parseWhole`, newly exported so there is ONE
+  reader of "is this text a readable JS tree") and wraps only genuine READ positions.
+  Target-spine marking (`markTargetSpine`) excludes `AssignmentExpression.left`,
+  `UpdateExpression.argument`, `delete`, `for-in`/`for-of` `left` and every destructuring
+  pattern — descending the member chain's `object` but NEVER a computed `property`, because a
+  key expression inside a target is a genuine read. Unparseable text returns UNCHANGED (never
+  a new refusal). Wired as client **Pass 20** in `rewrite.ts`, keyed on a new per-file
+  registry (`setMapCellNamesForRewriter` / `rewriterMapCellNames`, published by
+  `generateClientJs`, carried by the existing `snapshotRewriterVariantFields` tuple, cleared
+  at both `codegen/index.ts` reset points). CLIENT only — the server text path resolves `@m`
+  to the request body, per `emit-expr.ts mapSetLoweringBoundaryOk`.
+- `464e85223` `emit-each.ts` — the row lowerings (`rewriteAtCellAccess`,
+  `lowerEachExpr`'s structured return) call the SAME definition.
+  ⚑ Threading `mapVarNames` into the row's `emitExprField` ctx does NOT work:
+  `rewriteIterValueExpr` has already replaced `@m` with `_scrml_reactive_get("m")`, so the
+  ExprNode's chain root is a CallExpression and the name-set classifier cannot match it.
+  Measured, not assumed — the ctx thread was written, measured still-RAW, and reverted.
+- `a6100ed87` `if-gate-condition.ts` + `emit-bindings.ts` (+ the `emit-html.ts`
+  `<match>`-arm caller, + `emit-event-wiring.ts ifGateEnv`) — `mapVarNames` / `setVarNames` /
+  `orderedMapVarNames` now ride `IfGateLoweringEnv` and the class-directive ctx. This is the
+  brief's predicted limb. Bonus in-class restoration: `if=(@m.has(k))` now lowers to
+  `_scrml_map_has` instead of a `.has is not a function` TypeError.
+
+### Post-fix matrix (same probe, same cases) — EVERY row `ok`
+attr-if · attr-if TWO reads · attr-show · class: · arrow handler (1 and 2 reads) ·
+block handler (1 read and nested-in-`if`) · when body (1 read, 2 reads, nested-in-`if`) ·
+each row `if=` · each row text · each row text NESTED chain · onTransition ·
+markup text (1, 2, nested chain) · top-level run (1, 2) · named fn (1, 2, nested-in-`if`).
+
+Two cases stay "NO-READ-EMITTED", both PRE-EXISTING and unrelated to maps (identical on base):
+`show="@bans[@k] is not"` in DOUBLE quotes emits no toggle at all (a quoted `show=` value is
+read as a string literal); and `if=(@bans.has("u1"))` emits no bracket read because there is
+none — it now emits `_scrml_map_has`, verified by reading the artifact.
+
+## 2026-12-31T14:35Z — write-target hazard, MEASURED base-vs-head
+`probe-s494-writes.mjs`, 9 shapes, base `e39ca6432` vs head, compiled with `write:true` and
+diffed on both diagnostics and emitted text. `rm -rf compiler/tests/integration/_tmp_*` first.
+EIGHT of nine byte-identical:
+- `[xs[0], xs[1]] = [xs[1], xs[0]]` -> compiles, same emit, no diagnostic
+- `(o["a"]) = 3` -> `E-CODEGEN-INVALID-LOGIC` (base and head)
+- `for (o["a"] of xs)` -> `E-IMPL1-RULED-FORM-UNSUPPORTED` (base and head)
+- `@m[k] = v` -> `E-MAP-BRACKET-WRITE` (base and head)
+- the same write in a `when` body -> `E-CODEGEN-INVALID-LOGIC` (base and head)
+- `@rows[0] = 9` on an array cell, `o["a"] += 2`, `delete o["a"]` -> same emit
+ONE deliberate change: `o[@idx["k"]] = 7` now emits
+`o[_scrml_map_get(_scrml_cs_reactive_get("idx"), "k")] = 7` — the map read is the write's KEY,
+i.e. a READ, and §59.6 says it must lower. This is the evidence that the spine marking is
+precise rather than blanket.
