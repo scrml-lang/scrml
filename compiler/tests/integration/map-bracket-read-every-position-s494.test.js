@@ -156,8 +156,89 @@ const READ_CASES = [
   { name: "named function body, TWO reads", gets: 2, src: prog('function f() -> bool { const m = @bans["u1"] is not\n            return m && @bans["u1"] != "spam" }', "<p>${f()}</p>") },
 ];
 
+/**
+ * ⚑ ROUND 2. The §51 ENGINE statement bodies. The first pass of this suite only
+ * built the DEPRECATED `<onTransition machine=@m>` markup form — which was already
+ * correct — and therefore read the brief's `<onTransition>` RAW row as an
+ * over-report. It was not: the §51.0.H hook placed INSIDE an `<engine>` is lowered
+ * by `emit-engine.ts emitHookArm` → `emitLogicBody`, whose opts carried no
+ * `mapVarNames`, and the SAME omission sat in all THREE hand-copied assemblies of
+ * the engine emit-opts object — so the state-child `effect=`, the opener `effect=`
+ * and a `(state × message)` arm body were raw too. Every one of them is pinned here.
+ *
+ * These bodies DO hold ExprNodes and DO take the structured path; the statement-kind
+ * rule above is intact. What was missing was only the name set in `EmitLogicOpts`
+ * ("NULL or empty → no map interception", emit-logic.ts:299).
+ *
+ * An `<onTransition if=…>` GUARD is a different limb: it reaches
+ * `rewriteHookExprText` → `rewriteExpr`, so it is closed by the string pipeline's
+ * Pass 20, not by the opts. Measured — with `emit-engine.ts` reverted to base and
+ * the rest of the fix in place, the guard rows pass and the body rows fail — so both
+ * limbs are pinned and a regression in either is attributable.
+ */
+const ENGINE_PRE =
+  '<bans>: [string: string] = ["u1": "spam"]\n' +
+  "<hit> = false\n" +
+  "type Ph:enum = { Idle, Busy }\n";
+
+/** `<program>`-shaped engine case. `states` is the engine's children; `openerAttrs` its extra attributes. */
+function engineProg(pre, openerAttrs, states) {
+  return `<program>\n${pre}<engine for=Ph initial=.Idle${openerAttrs}>\n${states}\n</>\n</program>\n`;
+}
+
+const ENGINE_CASES = [
+  {
+    name: "engine <onTransition> body in a state-child, bare cell write",
+    gets: 1,
+    src: engineProg(ENGINE_PRE, "", '<Idle rule=.Busy>i<onTransition to=.Busy>${ @hit = @bans["u1"] is not }</></>\n<Busy>b</>'),
+  },
+  {
+    name: "engine <onTransition> body, read NESTED in if",
+    gets: 1,
+    src: engineProg(ENGINE_PRE, "", '<Idle rule=.Busy>i<onTransition to=.Busy>${ if (@bans["u1"] is not) { @hit = true } }</></>\n<Busy>b</>'),
+  },
+  {
+    name: "engine <onTransition> body, TWO reads",
+    gets: 2,
+    src: engineProg(
+      ENGINE_PRE,
+      "",
+      '<Idle rule=.Busy>i<onTransition to=.Busy>${ const m = @bans["u1"] is not\n  @hit = m && @bans["u1"] != "spam" }</></>\n<Busy>b</>',
+    ),
+  },
+  {
+    name: "engine <onTransition> body, NESTED map chain",
+    gets: 2,
+    src: engineProg(
+      '<deep>: [string: [string: string]] = ["a": ["b": "c"]]\n<hit> = false\ntype Ph:enum = { Idle, Busy }\n',
+      "",
+      '<Idle rule=.Busy>i<onTransition to=.Busy>${ @hit = @deep["a"]["b"] is not }</></>\n<Busy>b</>',
+    ),
+  },
+  {
+    name: "engine <onTransition> if= GUARD (closed by the string pipeline, not the opts)",
+    gets: 1,
+    src: engineProg(ENGINE_PRE, "", '<Idle rule=.Busy>i<onTransition to=.Busy if=(@bans["u1"] is not)>${ @hit = true }</></>\n<Busy>b</>'),
+  },
+  {
+    name: "engine OPENER effect= body",
+    gets: 1,
+    src: engineProg(ENGINE_PRE, ' effect=${ @hit = @bans["u1"] is not }', "<Idle rule=.Busy>i</>\n<Busy>b</>"),
+  },
+  {
+    name: "engine state-child effect= body",
+    gets: 1,
+    src: engineProg(ENGINE_PRE, "", '<Idle rule=.Busy effect=${ @hit = @bans["u1"] is not }>i</>\n<Busy>b</>'),
+  },
+  {
+    name: "engine (state × message) arm body",
+    gets: 1,
+    src: `<program>\n${ENGINE_PRE}type Msg:enum = { Go }\n<engine for=Ph initial=.Idle accepts=Msg>\n<Idle rule=.Busy>\n    | .Go :> { @hit = @bans["u1"] is not\n      .Busy }\n    | _   :> @ph\n</>\n<Busy>b</>\n</>\n</program>\n`,
+  },
+];
+
 describe("§59.6 — a map cell's bracket READ lowers to _scrml_map_get in every position", () => {
-  for (const c of READ_CASES) {
+  for (const c of [...READ_CASES, ...ENGINE_CASES]) {
     test(c.name, () => {
       const { codes, js } = compileOne(c.src);
       expect(codes).toEqual([]);
