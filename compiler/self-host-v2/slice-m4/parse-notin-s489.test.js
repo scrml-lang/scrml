@@ -158,8 +158,10 @@ describe("#2366 r1 LOW-1 — an object-literal operand (`{`) is admitted: one na
   });
   test("type positions unchanged: a `{` after a function type's `void` result is not its operand", () => {
     const comp = (p) => P(`<Comp props={ ${p} }>\n  <p>x</p>\n</>\n<Comp/>`);
-    // exactly the base (297ac2570) reports
-    expect(shown(comp("onGo?: () => void {}"))).toEqual(["E-STMT-MISSING-SEMICOLON@", "E-PARSE-EXPR@:", "E-PARSE-EXPR@=>", UNS + "@props={ onGo?: () => void {} }", "E-COMPONENT-035@<Comp/>"]);
+    // exactly the base (297ac2570) reports — but for the props block:
+    // s490-parse-hygiene: the `props={ … }` block (§15.10) is refused ONCE by the parser over the whole
+    // attribute and its record is not read (refusedPropsBlock) — its inner E-STMT / E-PARSE cascade is gone
+    expect(shown(comp("onGo?: () => void {}"))).toEqual([UNS + "@props={ onGo?: () => void {} }", "E-COMPONENT-035@<Comp/>"]);
     expect(shown(P("${\nfunction f() -> void { }\n}\n<p>x</p>"))).toEqual([]);
   });
 });
@@ -395,7 +397,9 @@ describe("r1 LOW-3 — `void {…}` after a conditional's or an object field's `
     expect(shown(P("${\nfunction h() -> void {\n  return;\n}\n}\n<p>x</p>"))).toEqual([]);
     expect(shown(fnBody("let x: void = g(1);"))).toEqual(["E-TYPE-UNKNOWN@void"]);
     const comp = (p) => P(`<Comp props={ ${p} }>\n  <p>x</p>\n</>\n<Comp/>`);
-    expect(shown(comp("onGo?: void {}"))).toEqual(["E-STMT-MISSING-SEMICOLON@", "E-PARSE-EXPR@:", UNS + "@props={ onGo?: void {} }", "E-COMPONENT-035@<Comp/>"]);
+    // s490-parse-hygiene: the `props={ … }` block (§15.10) is refused ONCE by the parser over the whole
+    // attribute and its record is not read (refusedPropsBlock) — its inner E-STMT / E-PARSE cascade is gone
+    expect(shown(comp("onGo?: void {}"))).toEqual([UNS + "@props={ onGo?: void {} }", "E-COMPONENT-035@<Comp/>"]);
     expect(errs(fnBody("const h = (a: int): void { };")).map((d) => d.code)).not.toContain(VOID);
   });
   test("the conditional scan (condOpenBefore) stops at another `:` and looks only at depth 0 (mutant-killing pins, r1)", () => {
