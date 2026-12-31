@@ -184,3 +184,92 @@ The single crash is `samples/gauntlet-s19-phase4/nested-comments.scrml`
   `E-CODEGEN-INVALID-LOGIC` on BOTH sides — the text path does not admit the declaration at
   all, so it fails CLOSED. Nothing to fix and nothing deferred there; the structured
   (function-body) local path already lowers correctly.
+
+# ── ROUND 2 (coordinator: the `<onTransition>` row is NOT an over-report) ──
+
+## 2026-12-31T17:10Z — falsified, and I was wrong for a nameable reason
+The coordinator's repro reproduces VERBATIM on my own round-1 FINAL_SHA `e0ee56d9f`:
+
+```scrml
+<engine for=Ph initial=.Idle>
+<Idle rule=.Busy>i<onTransition to=.Busy>${ @hit = @bans["u1"] is not }</></>
+```
+-> `_scrml_cs_reactive_set("hit", ((__scrml_is_v) => … )(_scrml_cs_reactive_get("bans")["u1"]));`
+
+**Why round 1 missed it:** my probe built the DEPRECATED markup form
+`<onTransition machine=@machine>` (the §51 legacy machine surface), which was already
+correct on base. The brief's row is the §51.0.H HOOK placed inside an `<engine>` — a
+different element, a different emitter. I generalised "the position is fine" from a
+shape that was never the reported one. The discipline I missed: when a brief's row does
+not reproduce, the first hypothesis is MY shape, not the brief's claim.
+
+## 2026-12-31T17:25Z — the real discriminator (traced, not guessed)
+It is NOT placement-inside-a-state-child, and it is NOT the statement kind.
+`emit-engine.ts emitHookArm` :4765 calls `emitLogicBody` with opts whose `mapVarNames`
+is null (instrumented `emitIndex` MISS trace: `mode=client mapVarNames=null`, via
+`emitBinary` <- `_emitLogicNode` <- `emitLogicBody` <- `emitHookArm` <-
+`emitEngineHookFiringFunction`). The body DOES hold ExprNodes and DOES take the
+structured path — round 1's statement-kind rule is intact. What was missing is only the
+NAME SET in `EmitLogicOpts` (`emit-logic.ts`:299, "NULL or empty → no map interception").
+
+**The substrate, and it is bigger than the one row.** `emit-engine.ts` carried THREE
+hand-copied assemblies of the engine emit-opts object — `fileEngineEmitOpts` (:2264,
+read by the hook-firing emitter), one inside `emitEngineOpenerEffectsForFile` (:2298),
+one inside `emitEngineMessageArmTable` (:1294) — each labelled "mirrors the … opts
+assembly". ALL THREE lacked the map/set names, so ALL FOUR §51 engine statement bodies
+were raw. Measured on BASE:
+
+| engine statement body | base | head |
+|---|---|---|
+| `<onTransition>` in a state-child, bare cell write | RAW | ok |
+| `<onTransition>`, read nested in `if` | RAW | ok |
+| `<onTransition>`, TWO reads | RAW (2) | ok (2) |
+| `<onTransition>`, NESTED map chain | RAW | ok (2) |
+| state-child `effect=` | RAW | ok |
+| engine OPENER `effect=` | RAW | ok |
+| `(state × message)` arm body | RAW | ok |
+| `<onTransition to=.X if=(…)>` GUARD | RAW | ok |
+| `<onTransition machine=@m>` (round-1 control) | ok | ok |
+
+Fix: the two copies now CALL `fileEngineEmitOpts`, and the names are added there once
+(`compiler/src/codegen/emit-engine.ts`, -41/+42 — three definitions become one). No
+fourth wiring point; no text pass (these bodies have ExprNodes).
+
+**Attribution of the guard limb, measured by a discriminating experiment.** With
+`emit-engine.ts` ALONE reverted to base and the rest of the fix in place, the two
+`if=` guard rows PASS and the four body rows FAIL. So the guard is closed by round 1's
+string-pipeline Pass 20 (it reaches `rewriteHookExprText` -> `rewriteExpr`), and the
+bodies by round 2's opts. Both limbs are pinned separately so a regression in either is
+attributable to the right change. This replaces the round-1 report's unevidenced
+"already closed by Pass 20" assertion with a measurement.
+
+## 2026-12-31T17:45Z — pin + bite (round 2)
+`map-bracket-read-every-position-s494.test.js`: 26 -> **34 tests, 34 pass / 0 fail**.
+Eight new rows: the four `<onTransition>` body shapes, the hook `if=` guard, the opener
+`effect=`, a state-child `effect=`, and a `(state × message)` arm body.
+BITE-TESTED: inflating the expected get-count on the hook body / hook guard / opener
+effect / message-arm body fails exactly those four; and against BASE `compiler/src` the
+suite now fails **22 of 34** (round 1: 14 of 26 — the delta is exactly the 8 new rows),
+passing 34 of 34 on the fix.
+
+## 2026-12-31T18:00Z — gates RE-RUN against the new emission
+- **Write targets:** re-ran all 9 shapes. Diff vs the base artifact is ONE hunk — the
+  deliberate `o[@idx["k"]] = 7` -> `o[_scrml_map_get(_scrml_cs_reactive_get("idx"), "k")] = 7`.
+  The four hazard shapes and `E-MAP-BRACKET-WRITE` are byte-identical. Still the ONLY delta.
+- **Corpus, both sides RE-COMPILED (not reused):** 5285 files.
+  BASE accepted 2629 / refused 2655 / crash 1. HEAD identical.
+  **newly REFUSED 0 · newly ACCEPTED 0 · code CHANGED 0 · newly CRASHED 0.**
+- **Engine regression scope:** all 93 `engine|machine|transition|b17` test files —
+  **1435 pass / 0 fail**, 3696 expect() calls.
+
+## 2026-12-31T18:05Z — two PRE-EXISTING findings surfaced, not fixed (out of brief)
+Both measured identical on base and head, so neither is this arc's:
+1. **`<onTransition>` at ENGINE ROOT emits NOTHING.** `<engine for=Ph initial=.Idle>` with
+   `<onTransition to=.Busy>${ @hit = … }</>` as a DIRECT child (not inside a state-child)
+   compiles exit 0 with no diagnostic and the body never appears in the artifact — the hook
+   never fires. `engineDeferredStatementBodies` reads a `meta.engineOnTransitions` array, so
+   the form IS recognised somewhere; `collectEngineHooks` apparently does not reach it. A
+   silently-dropped hook body, which is the same FAIL-OPEN species as this gap. Worth filing.
+2. **A `derived=` engine expression carrying a bracket read is refused**
+   `E-CODEGEN-INVALID-LOGIC` (`<engine for=Ph derived=if (@bans["u1"] is not) then .Idle else
+   .Busy>`). Identical on base. May be my syntax rather than a defect — unverified.
