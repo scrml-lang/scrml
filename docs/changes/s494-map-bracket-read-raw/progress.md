@@ -273,3 +273,41 @@ Both measured identical on base and head, so neither is this arc's:
 2. **A `derived=` engine expression carrying a bracket read is refused**
    `E-CODEGEN-INVALID-LOGIC` (`<engine for=Ph derived=if (@bans["u1"] is not) then .Idle else
    .Busy>`). Identical on base. May be my syntax rather than a defect — unverified.
+
+## 2026-12-31T19:40Z — round-2 suite gate (FULL output captured, name set diffed)
+`bun test compiler/tests/{unit,integration,conformance}` on head after the engine fix:
+`46444 pass / 148 skip / 13 todo / 54 fail`, 46659 tests across 1696 files [2091.7s].
+(Round 1 head: 46436 / 148 / 13 / 54, 46651 tests — +8 tests is exactly the 8 new pin rows.)
+NAMED failure set: **34, identical to BASE — `comm` empty in both directions.** Zero new,
+zero fixed. The other 20 are `(unnamed)`; all 20 are the Windows `EBUSY … rm` afterAll
+cleanup error (verified by counting the EBUSY context line for each of the 20, not assumed).
+`bun run pretest` re-run green. Round-1 probe matrix re-run: 23 of 25 `ok`, the two
+exceptions being the same pre-existing non-map rows (`show="…"` quoted emits no toggle;
+`if=(@m.has(k))` has no bracket read — it emits `_scrml_map_has`).
+
+## 2026-12-31T19:45Z — answer to the coordinator's Rule 7 aside (NOT fixed, test-only)
+`compiler/tests/integration/s465-server-text-guard.test.js`:108 is **one character from
+working**, and the live cause on this box is NOT comment-awareness — it is CRLF.
+
+    const code = line.replace(/\/\/.*$/, "");     // over src.split("\n")
+
+`core.autocrlf=true` leaves a trailing `\r` on every line, and **in JavaScript `.` does not
+match `\r`** (it excludes every line terminator), so with `$` anchored at end-of-string the
+pattern can NEVER match a `\r`-terminated line. The comment strip is therefore a NO-OP on
+EVERY line of EVERY file on a Windows checkout — the guard scans all comments as code, which
+is why `emit-expr.ts:5285` (a comment that merely NAMES `rewriteServerExpr`) is reported.
+It is green in CI because CI is LF.
+Minimal fixes, either one line: `src.split(/\r?\n/)` at the read (preferred — it also
+protects anything else in the file that compares or `$`-anchors), or drop the `$` so `.*`
+can stop before the `\r`.
+⚑ VERIFY-BY-LANGUAGE WARNING for whoever takes it: I first "disproved" the failure with a
+PYTHON transcription of the same regex, which found ZERO offenders — Python's `.` DOES match
+`\r`. The transcription was green on a red gate. Reproduce it in JS.
+Beyond the one-liner, the Rule 7 limb stands: the guard asks the text what the tree knows.
+`string-equality-lowering.ts splitAtOperator` already shows the shape — tokenize with
+`acornTokenizer`, which skips comments — and that would make the CRLF question moot.
+Sibling scan (cheap, done): `compiler/tests/parser-conformance-lexer.test.js`:602 has the
+same `/\/\/.*$/gm` shape and is CRLF-blind for the same reason (the `\r` sits between the
+comment and the `\n`, so even `m`-mode `$` cannot match there). `compiler/src/symbol-table.ts`
+:8086 looks like a third instance but is SAFE — it splits on `/\r?\n/` first. No product-code
+exposure found.
