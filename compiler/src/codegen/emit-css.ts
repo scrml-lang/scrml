@@ -1,5 +1,5 @@
 import { collectCssBlocks } from "./collect.ts";
-import { collectReactiveVarNames } from "./reactive-deps.ts";
+import { collectReadableCellNames } from "./reactive-deps.ts";
 import { resolveApplyToken } from "../tailwind-classes.js";
 import { CGError } from "./errors.ts";
 import { emitThemeCss, emitResetLayer, lowerCssValueRefs, wrapSelectorWhere, collectThemeContext } from "./emit-theme-reset.ts";
@@ -414,7 +414,7 @@ export function generateCss(
   // when the fileAST is available (state + derived + tilde + engine/machine); the
   // state-decl-only `themeContext.cellNames` is the fallback for direct
   // `generateCss(nodes)` unit callers (which don't exercise theme tokens).
-  const cellNames = fileAST ? collectReactiveVarNames(fileAST) : themeContext.cellNames;
+  const cellNames = fileAST ? collectReadableCellNames(fileAST) : themeContext.cellNames;
   const lowerCtx: LowerCtx = { themeTokens: tokenNames, cellNames, errors };
 
   // --- Program-level CSS (no @scope wrapping, no :where()-flat — the global
