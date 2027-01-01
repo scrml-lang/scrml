@@ -1,10 +1,10 @@
-import { respond } from 'scrml:reply';
+import { respond, Reply } from 'scrml:reply';
 <program db="app.db">
   <schema>
     ?{`CREATE TABLE drafts (id INTEGER PRIMARY KEY, title TEXT)`}
   </schema>
   <db src="app.db" tables="drafts">
-    function saveDraft(title) {
+    function saveDraft(title: string) -> Reply {
       let row = ?{`INSERT INTO drafts (title) VALUES (${title}) RETURNING id, title`}.get() !{ _ :> not };
       return respond(201, [{ name: "Cache-Control", value: "no-store" }], row);
     }

@@ -1,14 +1,28 @@
 {
   "id": "middleware-handle-headers-read-neg",
-  "description": "§41.23 / §40.3 (S490) — control for handle-headers-mutation-pos: a `handle()` body READS the resolved response's headers (`response.headers.get(\"Content-Type\")`) and returns the response unchanged. Reading is not E-MW-HEADERS-MUTATION.",
+  "description": "§41.23 / §40.3 (S490) — control for handle-headers-mutation-pos: a `handle()` body READS the resolved response's headers (`response.headers.get(\"Content-Type\")`) and returns the response unchanged. Reading is not E-MW-HEADERS-MUTATION. XFAIL on impl#1: it rejects the annotated §40.3.2 signature (E-TYPE-UNKNOWN-NAME on `Request`), which the clean claim (`notCodePrefixes: [\"E-\"]`) now sees — g-impl1-handle-param-annotation-types-s490.",
   "language-version": "1.0",
   "spec": "§41.23",
   "provenance": "ruling:user-voice-scrml.md-S490-reply-add-headers;lane:s490-spec-reply-rulings",
-  "rationale": "§41.23 \"Host header mutation in `handle()`\" (S490): \"Reading the response is not this code — `response.status`, `response.headers.get(…)`, `response.headers.has(…)`.\"",
+  "rationale": "§41.23 \"Host header mutation in `handle()`\" (S490): \"Reading the response is not this code — `response.status`, `response.headers.get(…)`, `response.headers.has(…)`.\" The `handle()` parameters carry the §40.3.2 annotations (ruling:user-voice-scrml.md-S490-handle-params-annotated; S492 r2, #2463 review LOW-3) so no E-PARAM-TYPE-REQUIRED rides along on the bootstrap; impl#1 does not accept the annotated signature (E-TYPE-UNKNOWN-NAME, g-impl1-handle-param-annotation-types-s490). `notCodePrefixes: [\"E-\"]` makes the clean claim non-vacuous (S492 r2, #2463 review LOW-3).",
   "expect": {
     "codes": [],
     "notCodes": [
       "E-MW-HEADERS-MUTATION"
+    ],
+    "notCodePrefixes": [
+      "E-"
     ]
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-handle-param-annotation-types-s490",
+      "fails": {
+        "codes": [
+          "emitted:E-TYPE-UNKNOWN-NAME=1",
+          "prefix:E-TYPE-UNKNOWN-NAME (matches forbidden E-*)"
+        ]
+      }
+    }
   }
 }

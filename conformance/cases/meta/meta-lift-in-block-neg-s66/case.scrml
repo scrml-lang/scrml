@@ -1,0 +1,7 @@
+<program>
+<myComponent:struct/>
+renders <div class="card"/>
+^{
+  lift(<myComponent/>);
+}
+</program>

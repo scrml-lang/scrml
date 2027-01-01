@@ -3,6 +3,7 @@
   "description": "§41.23 — a literal `respond` status outside 200–599 (`600`) is E-REPLY-STATUS-INVALID at compile time (the platform throws a RangeError for it at run time).",
   "language-version": "1.0",
   "spec": "§41.23",
+  "provenance": "ruling:user-voice-scrml.md-S490-reply-form;lane:s490-spec-reply",
   "rationale": "§41.23 \"Status\" (S490, ruling:user-voice-scrml.md-S490-reply-form, adopting the design pass's §3 shape table — lane reading, owner veto): \"A literal `status` of `respond` SHALL be in 200–599 … Each is `E-REPLY-STATUS-INVALID`\". Design pass probe r1 (Bun 1.4.3): status 600 is a RangeError.",
   "expect": {
     "codes": [

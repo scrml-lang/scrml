@@ -1,4 +1,4 @@
-${ function handle(request, resolve) {
+${ function handle(request: Request, resolve: (req: Request) => Response) {
     const response = resolve(request);
     const kind = response.headers.get("Content-Type");
     if (kind is not) { return response; }

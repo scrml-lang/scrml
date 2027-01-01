@@ -3,6 +3,7 @@
   "description": "§41.23 A6 — a literal `Set-Cookie` (written lowercase) that sets the compiler's own session cookie `__Host-scrml_sid` is E-REPLY-HEADER-OWNED: the session cookie is minted only by `session.set` (§20.5.1).",
   "language-version": "1.0",
   "spec": "§41.23",
+  "provenance": "ruling:user-voice-scrml.md-S490-reply-form;lane:s490-spec-reply",
   "rationale": "§41.23 (S490, ruling:user-voice-scrml.md-S490-reply-form) A6: the compiler refuses \"its CSRF + session cookies\" — \"a `Set-Cookie` whose cookie name is one the compiler mints — the CSRF cookie `scrml_csrf` (§40.2) and the session cookie `__Host-scrml_sid` / `scrml_sid` (§20.5.1)\"; header names compared case-insensitively (RFC 9110 §5.1 — §41.23 lane reading, owner veto). §20.5.1: \"the developer SHALL NOT set session cookies from scrml source\".",
   "expect": {
     "codes": [

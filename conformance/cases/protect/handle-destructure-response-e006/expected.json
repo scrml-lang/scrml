@@ -4,7 +4,7 @@
   "language-version": "1.0",
   "spec": "§14.8.9",
   "source-test": "compiler/tests/integration/protect-handle-response-egress.test.js",
-  "rationale": "MEASURED at base 2dd6d35d9 (S456, g-handle-globalthis-response-ships-protected-columns): compiled at exit 0 and the emitted server answered HTTP 200 with the passwordHash in the body. §14.8.9 closed-world precondition: an author-constructed Response (§40) that carries a protected-origin column SHALL fail closed; Sinks: every argument of an author-built Response, Response.json, Response.redirect; the S447 r8 rule that a value read from the global heap resolves to its named path whether spelled or aliased.",
+  "rationale": "MEASURED at base 2dd6d35d9 (S456, g-handle-globalthis-response-ships-protected-columns): compiled at exit 0 and the emitted server answered HTTP 200 with the passwordHash in the body. §14.8.9 closed-world precondition: an author-constructed Response (§40) that carries a protected-origin column SHALL fail closed; Sinks: every argument of an author-built Response, Response.json, Response.redirect; the S447 r8 rule that a value read from the global heap resolves to its named path whether spelled or aliased. The `handle()` parameters carry the §40.3.2 annotations (ruling:user-voice-scrml.md-S490-handle-params-annotated; S492 r2, #2463 review LOW-3) so no E-PARAM-TYPE-REQUIRED rides along on the bootstrap. (impl#1 reads no `<db>` item body, g-impl1-db-item-body-s489, so it reports no E-TYPE-UNKNOWN-NAME for them here.)",
   "expect": {
     "codes": [
       "E-PROTECT-006"

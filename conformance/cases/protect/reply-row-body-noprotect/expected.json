@@ -3,6 +3,7 @@
   "description": "§41.23 — the scrml-source twin of `e-protect-005-neg`: the same `respond(200, headers, u)` as `reply-row-body-strip`, with `protect=` removed from the `<db>` block. Compiles clean: no protect diagnostic and no strip (there is no protected column), no reply diagnostic.",
   "language-version": "1.0",
   "spec": "§41.23",
+  "provenance": "ruling:user-voice-scrml.md-S490-reply-form;lane:s490-spec-reply",
   "rationale": "§14.8.9 applies only where a `protect=` column exists. Paired with `reply-row-body-strip`, this proves the strip there is keyed on `protect=` and that a 2xx reply from a stub-called server function is admitted (§41.23 A4, ruling:user-voice-scrml.md-S490-reply-form). `notCodePrefixes: [\"E-\"]` makes the clean claim non-vacuous.",
   "expect": {
     "codes": [],

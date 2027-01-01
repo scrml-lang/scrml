@@ -3,6 +3,7 @@
   "description": "§41.23 A4 / A6 — a stub-called server function answers `respond(201, [{ name: \"Cache-Control\", value: \"no-store\" }], row)`: a 2xx status with an author header is admitted on the client-stub path; the stub decodes the body as it decodes a plain return. Compiles clean.",
   "language-version": "1.0",
   "spec": "§41.23",
+  "provenance": "ruling:user-voice-scrml.md-S490-reply-form;lane:s490-spec-reply",
   "rationale": "§41.23 (S490, ruling:user-voice-scrml.md-S490-reply-form) A4: on the client-stub path a reply with \"a 2xx status\" is accepted, and \"Headers on such a reply are sent\"; A6: `Cache-Control` is not a header the compiler owns. The control for `status-internal-route-redirect` / `status-internal-route-404`. `notCodePrefixes: [\"E-\"]` makes the clean claim non-vacuous.",
   "expect": {
     "codes": [],
