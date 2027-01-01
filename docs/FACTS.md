@@ -24,7 +24,7 @@ Also absent: the §34 diagnostic-code total. It is load-bearing but not reliably
 | live compiler source (`compiler/src`) | 377,405 lines across 337 files |
 | test files | 1,917 |
 | specification lines (`compiler/SPEC.md`) | 60,412 |
-| conformance cases | 2178 |
+| conformance cases | 2183 |
 | standard-library modules | 22 |
 | CLI verbs | 18 |
 | LSP capabilities | 7 |
