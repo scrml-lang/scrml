@@ -8794,10 +8794,29 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
       ["an unmodelled runtime value", "const s = _scrml_state;"],
       ["a module import", "import { q } from \"./q.js\";"],
       ["a written value's other holder", "const a = { x: 1 }; _scrml_reactive_set(\"ys\", a); a.x = 2;"],
+      ["a logical assignment stores", "const o = {}; o.v ??= t; o.v.x = 1;"],
+      ["a thrown value", "try { throw t; } catch (e) { e.x = 1; }"],
+      ["a promise resolution", "new Promise((res) => res(t));"],
+      ["an async return", "async function g() { return t; } g().then((v) => { v.x = 1; });"],
+      ["defineProperty getter", "const o = {}; Object.defineProperty(o, \"g\", { get() { return t; } }); o.g.x = 1;"],
+      ["__defineGetter__", "const o = {}; o.__defineGetter__(\"g\", () => t); o.g.x = 1;"],
+      ["forEach through call", "const h = [t]; Array.prototype.forEach.call(h, (x) => { x.y = 1; });"],
+      ["a __proto__ write", "t.__proto__.x = 1;"],
+      ["a timer with code text", "setTimeout(\"1\", 0);"],
     ];
     expect(SITE.map(([l, c]) => [l, at(c) !== null])).toEqual(SITE.map(([l]) => [l, true]));
     // a parse failure, and a host module (its own program), are read too
-    expect([cr([{ label: "c", key: "clientJs", code: "(" }]) !== null, cr([], [{ label: "h.js", code: "export function f(v) { v.x = 1 }" }]) === null]).toEqual([true, true]);
+    expect([
+      cr([{ label: "c", key: "clientJs", code: "(" }]) !== null,
+      cr([], [{ label: "h.js", code: "export function f(v) { v.x = 1 }" }]) === null,
+      cr([], [{ label: "h.js", code: "export const k = 1;\n_scrml_reactive_get(\"xs\")[0].x = 1;" }]) !== null,
+      // a server artifact is parsed (unparseable refuses) but runs in another process: its writes reach no client cell
+      cr([{ label: "s", key: "serverJs", code: "(" }]) !== null,
+      cr([{ label: "s", key: "serverJs", code: "const t = _scrml_reactive_get(\"xs\")[0]; t.x = 1;" }]) === null,
+    ]).toEqual([true, true, true, true, true]);
+    // a `<program mcp>` program ships its handlers in per-route chunks (`payloadJs`): a write there is read too
+    const mcp = run(IP(H.p1).replace("<program>", "<program mcp>"));
+    expect([/<xs:/.test(mcp.output), reasons(mcp)]).toEqual([false, expect.stringContaining(JS)]);
     // the server-call exemption: a DIRECT call of an admitted stub is fresh; any other reference is a value flow — its
     // result (here a host response) written into a cell reaches the host
     const STUB = "async function _scrml_fetch_load_4() { const r = await _scrml_g.fetch(\"/x\"); return r.json(); }\n";

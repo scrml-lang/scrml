@@ -7062,6 +7062,18 @@ const QUERY_TERMINALS = new Set(["all", "get", "run", "first", "prepare"]);
  * PERMANENT (g-fix-s66-server-call-fresh-interim-s492): count impl#1's own `call` nodes of `N` — deduped by node
  * identity / span, since impl#1's tree holds a handler twice (r7) — against the stub references, or value flow; then
  * the text reading of (j3) is no longer load-bearing.
+ * r11 (ruling:user-voice-scrml.md-S492-2447-read-compiled-js — "text scans may only ADD refusals, never admit"):
+ *   (j6) every occurrence of the stub's identifier in a client artifact is its ONE FunctionDeclaration or the callee of
+ *        a non-optional CallExpression (jsCodeReading `stubUse`) — so, the name having no other binding, every such call
+ *        resolves to the stub; a sequence / member / optional / `.call` callee, a value, a second binding, the name in a
+ *        string or as a property — refused. And no client artifact spells `N` as a property / member / key name (the
+ *        r10 review's MED-1: `window./**\/load(t)` compiles to `window.load(t)`, a host call (j3) read as `load(`).
+ *   The text readings (j3) / (j4) stay, as REFUSERS only. What admits is the compiled program: the names returned here
+ *   are a precondition, and the two things they drive are re-checked against the compiled JS — the in-place exemption
+ *   (cellReachSiteJs exempts exactly the CallExpressions that resolve to the stub; its body is read with the arguments
+ *   it is handed; a component prop impl#1 substituted compiles to a call of another function, which is read as one), and
+ *   a written server result's freshness (fresh only where cellReachSiteJs finds no in-place site that may reach a cell
+ *   value — tapeGrantsFor). So a misread of the source text here can no longer admit a write in place.
  * Linear: one parse and one walk of each artifact, one pass over each text. `js`: `[{ label, code, key }]`
  * (compiledReading / outputJsArtifacts — `key` is the output key, `serverJs` the server's; any other key is client-side
  * and the label is never read). Returns a Set of names.
@@ -7317,6 +7329,13 @@ function sourceNonCodeMask(s) {
   return mask;
 }
 
+/**
+ * The SOURCE-TEXT reading of a possible in-place mutation (r4–r10): the first offset of a text superset of in-place
+ * writes and calls (INPLACE_*), or -1. s492-fix-s66-grants-r11 (ruling:user-voice-scrml.md-S492-2447-read-compiled-js):
+ * this reading only ADDS refusals — tapeGrantsFor reads it first, then cellReachSiteJs over the compiled program, and
+ * admits only where neither finds a site. Its known misreads (a parenthesized target, a comment between tokens, the r10
+ * review's p1–p8 / c1–c15) therefore no longer admit: the compiled JS reads each exactly.
+ */
 export function inPlaceMutationSite(src, exempt) {
   const s = String(src ?? "");
   let first = -1;
@@ -7969,6 +7988,8 @@ export function cellReachSiteJs(js, hostFiles = [], exemptStubs = new Set()) {
       const hp = c.type === "MemberExpression" || c.type === "Identifier" ? hostPath(c) : null;
       if (hp !== null) {
         if (hp === "eval" || hp === "Function") { refuse(pi, n.start, `a call of \`${hp}\` (code from text)`); return GLOBAL; }
+        // a timer handed something other than a function runs it as code text
+        if (TIMER_CALLEES.has(hp) && !(n.arguments[0] && (n.arguments[0].type === "FunctionExpression" || n.arguments[0].type === "ArrowFunctionExpression"))) { refuse(pi, n.start, `\`${hp}\` with no function first (a string argument is code from text)`); return GLOBAL; }
         const kind = CR_HOST_READ.get(hp);
         // (JSON.stringify / JSON.parse with a replacer / reviver call it with the value's parts: the generic host call below)
         if (kind !== undefined && !((hp === "JSON.stringify" || hp === "JSON.parse") && n.arguments.length > 1)) {
