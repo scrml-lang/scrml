@@ -4409,6 +4409,9 @@ ${
         if (t.cls == TC.Variant) return mkE(adv(tp), start, AExprK.Variant(t.v));
         if (t.cls == TC.At) return parseAt(tp);
         if (isWord(tp, "lift") && peekAt(tp, 1).cls == TC.Markup) return liftedMarkupExpr(tp, start);   // s490-parse-hygiene-r1 (LOW-3)
+        // s492-gen-expr (g-boot-gen-expression-not-refused-whole-s492) — a generator EXPRESSION `function* (…) { … }` /
+        // `fn* (…) { … }` where a value stands: refused whole, by name, as a generator declaration is (genFnExpr)
+        if (genFnAhead(tp)) return genFnExpr(tp, start);
         if (t.cls == TC.Keyword) return parseKeywordPrimary(tp);
         if (t.cls == TC.Ident) {
             if (t.v == "not") return notPrimary(tp, start);
@@ -12299,6 +12302,29 @@ ${
         return refuseSpan(tp, start, g.r, genFnMsg(), g.note);
     }
 
+    // s492-gen-expr (g-boot-gen-expression-not-refused-whole-s492) — a generator EXPRESSION, at `function` / `fn` with
+    // a `*` after it where a VALUE stands (parsePrimary: a `const` / `let` initialiser, a call argument, an array element,
+    // an object field, a `return` operand, a ternary arm …). §7.5 names a function "declaration or expression — named or
+    // anonymous, … generator (`function*`)"; the bootstrap builds no generator (§37, §10.1). Before, the expression
+    // reader read `function* (…) { … }` as the name `function` times a group: a parse cascade, or — with a `yield` in
+    // the body — the named-refusal table's `yield` row (refusals.scrml), whose firing drops every cascade-code error
+    // file-wide (an unrelated E-SCOPE-001 lost). Now it is refused ONCE, by name, over the extent a generator
+    // DECLARATION gets (genFnEndAt: the function-head reader's head — an anonymous head read with the `*` where the
+    // name stands — then the body's brace match; the same bounded fallback for a head the reader does not read), and
+    // its value is a Recovered placeholder, so the enclosing statement and everything after it are read as written.
+    // The body is not read, so no `yield` in it reaches analyze: the table's row has no E-SCOPE-001 to fire on (as for
+    // a declaration).
+    fn genFnExpr(tp: TP, start: int) -> RExpr {
+        let h0: int = 1;
+        if (tk(peekAt(tp, 2), "(")) h0 = 0;
+        const g: GenEnd = genFnEndAt(tp, h0);
+        return mkE(refuseSpan(tp, start, g.r, genFnExprMsg(), g.note), start, AExprK.Recovered);
+    }
+
+    fn genFnExprMsg() -> string {
+        return "a generator function expression `function* (…) { … }` (§37, §7.5) is not in the bootstrap yet; it is refused here by name rather than misread — generators (`function*`, `yield`) are not in the bootstrap, so the whole function expression is refused and its body is not read";
+    }
+
     // the ends of a generator refused other than through a proven head and its closed body, by the message's own words
     fn genBodyNote() -> string {
         return " (its close was not found: its body's `}` is not written, so it is refused to the end of the enclosing block)";
@@ -12320,11 +12346,20 @@ ${
     }
 
     fn genFnEnd(tp: TP) -> GenEnd {
+        return genFnEndAt(tp, 1);
+    }
+
+    // s492-gen-expr — `h0`: the view index the head reader starts at. 1 (the `*`) for a declaration and a named
+    // expression: the reader steps to the name. 0 (the `function` / `fn`) for an ANONYMOUS expression `function* (…)`:
+    // the reader steps to the `*`, which stands where a name would (its E-PARSE-FN "expected a function name" is not a
+    // parse error firstParseErrTok counts — a function expression has no name, §7.5), and reads the parameter list
+    // after it, so a well-formed anonymous head is PROVEN as a named one is — the same reader, no other reading.
+    fn genFnEndAt(tp: TP, h0: int) -> GenEnd {
         const b: int = genHeadBound(tp);
         const view: TP = genHeadView(tp, b);
         const n0: int = view.diags.length;
         // THE HEAD, read by the function-declaration reader itself, at the `*` (the reader steps to the name)
-        const h: RFnHead = parseFnHead(tpAtTok(view, 1));
+        const h: RFnHead = parseFnHead(tpAtTok(view, h0));
         let from: int = tp.i + h.tp.i;                            // where the reader stopped, in tp's tokens
         const bad: int = firstParseErrTok(h.tp, n0, 1);
         // (r7, #2423 r6 review NIT M25: today a no-op — parseFnHead stops at its first parse error, so `from` is never
@@ -12426,6 +12461,8 @@ ${
     //     (pa-ruled S490-gen-refusal-extent-own-braces) is about well-formed input, so n15 wins. Refinement idea, not
     //     built: exempt a line-start named `function` in value position only when its `}` is followed by `,`, `)` or
     //     an operator. Pinned as current behavior ("r8 LOW-1").
+    //   - s492-gen-expr: NO stop fires at a member NAME — a word right after a member `.` / `?.`, on the dot's line or the
+    //     next (genMemberNameAt): `xs: int[] = [0, e.⏎if]` is the member `e.if`, never an `if` statement.
     // Every token it reads is inside the refusal, so a block of malformed heads is read linearly.
     fn genFallbackEnd(tp: TP, from0: int) -> GenEnd {
         let open: string[] = [];
@@ -12443,8 +12480,12 @@ ${
             // (inside a group, an anonymous `function* (…)` is a default's value; a named one is the next head — unless
             // it stands in value position, r7)
             const vk: boolean = genValueKwAt(tp, j, open);
-            if (genFnAhead(at) && (open.length == 0 || bindNameTok(peekAt(at, 2))) && !vk) return stop;
-            if (open.indexOf("{e") < 0) {
+            // s492-gen-expr — a member NAME (`e.⏎if`, `e?.⏎given`, `x.y.⏎const`) is never a stop (genMemberNameAt)
+            // — unless it begins a declaration a member name is never followed by (genMemberDeclAt, s492-gen-expr r2): a
+            // declaration word before a binding name (not `as` before a spaced `.` / `/`, the cast — s492-gen-expr r3)
+            const mem: boolean = genMemberNameAt(tp, j) && !genMemberDeclAt(tp, j, open);
+            if (!mem && genFnAhead(at) && (open.length == 0 || bindNameTok(peekAt(at, 2))) && !vk) return stop;
+            if (!mem && open.indexOf("{e") < 0) {
                 const ls: boolean = x.line > tokEndLine(tp.toks[j - 1]);
                 if (open.length == 0) {
                     if (paramListEndsAt(at)) return stop;
@@ -12597,6 +12638,74 @@ ${
         const c: PTok = tp.toks[k];
         if (!tk(a, ".") || !tk(b, ".") || !tk(c, ".")) return false;
         return touching(a, b) && touching(b, c);
+    }
+
+    // s492-gen-expr (g-boot-gen-fallback-member-name-stops-s492) — toks[j] is a member NAME: a word right after a member
+    // `.` or `?.` — on the dot's line or the next (`e.⏎if`, `e?.⏎given`, `e.⏎function`). A keyword-named member is legal
+    // (§7.2; g-boot-keyword-named-member-s481: `e.fn`, `t.server`, `d.if`), so the word there is never a declaration, a
+    // statement, a generator's or a named function's head, nor a line that does not go on with the head: no stop of
+    // genFallbackEnd fires at it. Before, a line-start `if` / `given` / `function` after a line-ending `e.` stopped the
+    // fallback inside the author's default (the refusal cut at `e.`, the body read as code, its `yield` refused again
+    // and the markup's E-SCOPE-001 lost — the D28 `yield` row's file-wide drop). Not a member dot: the last Dot of a
+    // spread `...` (genSpreadEndsAt — the word is then the spread's OPERAND, in value position: genValueKwAt's reading,
+    // whose stops still fire at a declaration word that begins no expression), and a range `..` / `..=` (one DotDot /
+    // DotDotEq token, never `.`).
+    fn genMemberNameAt(tp: TP, j: int) -> boolean {
+        const x: PTok = tp.toks[j];
+        if (x.cls != TC.Ident && x.cls != TC.Keyword) return false;
+        const p: PTok = tp.toks[j - 1];
+        if (tk(p, "?.")) return true;
+        return tk(p, ".") && !genSpreadEndsAt(tp, j - 1);
+    }
+
+    // s492-gen-expr r2 (#2480 S239 review LOW F1) — the member-name reading (genMemberNameAt) gives way when the word
+    // after the dot begins a DECLARATION OR STATEMENT — a word sequence a member name is never followed by, since a
+    // member then a bare name is no expression: a declaration / statement word (paramListEndsAt) followed by a BINDING NAME (`function next`, `const k`, `let x`, `type T`, `return y`) or a
+    // named function's head (`server function next`, namedFnAt). `e.function next` is never well-formed — a member then
+    // a bare name — so on that MALFORMED input (a head left dangling at `-> e.` / `= e.` / `-> e?.`) the later
+    // declaration is read, as base read it, and keeps its own diagnostics. A contextual name that is also an OPERATOR
+    // after an operand is no binding name where its operator reading stands: `as` before a SPACED `.` or `/` is the cast
+    // (genCastAsAt, s492-gen-expr r3) — `e.⏎type as .K` is the member `e.type` cast to `.K`, well-formed, so the member
+    // reading stands there (`e.⏎const as = 1` — `as` a binding name — still gives way). Where it gives way:
+    //   - with NO group open (the head outside the author's own brackets: a return / error type) — anywhere, and also a
+    //     statement word followed by `(` (`-> e.⏎if (c) { … }`: a call `e.if(c)` is no type, and no value stands there),
+    //     and a NAMED generator's head (`-> e.⏎function* next() { … }` — the generator-head stop base took; in a group
+    //     `[0, e.⏎function * k]` is the member times `k`, pinned);
+    //   - inside a `(` / `[` / `<` / `{t` (a parameter list, a default's value) — only at a LINE START, the position the
+    //     in-group declaration stop itself takes (`a: int = e.⏎function next() { … }`); on the dot's own line the member
+    //     reading stands (`[0, e.function inner]`, `[0, a. function inner(x: int) …]` — #2465's pins); a `(` never gives
+    //     way there (`e.⏎if(c)` in a value is a method call);
+    //   - inside an expression `{e` nothing stops the scan but its `}` (pa-ruled S490-gen-refusal-extent-own-braces), so
+    //     this changes nothing there.
+    // Not: a word followed by anything else (`e.⏎if {`, `e.⏎if]`, `x.⏎const,`, `e.⏎function * k`) — those stay names.
+    fn genMemberDeclAt(tp: TP, j: int, open: string[]) -> boolean {
+        const at: TP = tpAtTok(tp, j);
+        if (open.length == 0 && genFnAhead(at) && bindNameTok(peekAt(at, 2))) return true;
+        if (!paramListEndsAt(at)) return false;
+        const n: PTok = peekAt(at, 1);
+        const named: boolean = !genCastAsAt(at, 1) && (bindNameTok(n) || namedFnAt(at));
+        if (open.length == 0) return named || (stmtKeywordAt(at) && tk(n, "("));
+        return named && tp.toks[j].line > tokEndLine(tp.toks[j - 1]);
+    }
+
+    // s492-gen-expr r3 (#2480 S239 re-review LOW F1-b) — the token `k` ahead is the CAST operator `as`, not the binding
+    // name `as`: the word `as` followed by a `.` or a `/` with whitespace, a line break or a comment between them (§14.12.6.2
+    // "`as .V` versus `as.member` — adjacency decides" and "`as /re/` versus `as/2`", the §7.2.2 rule 4 precedent: a
+    // SPACED `.` begins the cast's bare variant — a bare-variant `.V` token, or a `.` token (`as . K`) — and a spaced `/`
+    // a regular expression — a RegexLit, or the one-character `/` the lexer's unterminated-regex scan leaves at a line
+    // end (`as /⏎`), which isRegexLit does not count). A TOUCHING `.` / `/` reads the name: the lexer still emits `as` as
+    // a Keyword token there (its dotLastKind only decides how the `.` / `/` after it is read), so `touching` decides it
+    // here, as the rule does. The other contextual names (§18.5,
+    // isContextualName) have no reading after an operand the member-name test meets: `of` follows a for-BINDER, never a
+    // member (`for (const x of xs)`); `some` follows only the keyword `is`, which is no binding name; `match` opens a
+    // match-expression in PREFIX position only (`return match .A { … }` is a statement, so it keeps giving way);
+    // `from` / `server` / `pure` / `render` / `lin` precede a name or a declaration, never follow an operand.
+    fn genCastAsAt(tp: TP, k: int) -> boolean {
+        const a: PTok = peekAt(tp, k);
+        if (a.cls != TC.Keyword || a.v != "as") return false;
+        const m: PTok = peekAt(tp, k + 1);
+        if (touching(a, m)) return false;
+        return tk(m, ".") || m.cls == TC.Variant || tk(m, "/") || isRegexLit(m);
     }
 
     // A `<` group (genFallbackEnd's kind `a`), and one on top of `open`. (A string literal is kept out of a `for`
