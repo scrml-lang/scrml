@@ -7568,6 +7568,9 @@ const CR_ERROR_TAG_KEYS = new Set(["__scrml_status", "__scrml_unreachable", "__s
 /** A call signature's slots: the parameters at positions 0…CR_POS-1, one slot (CR_POS) for every later position, the
  * return value (CR_RET), `this` (CR_THIS). */
 const CR_POS = 4, CR_RET = 5, CR_THIS = 6, CR_SIG = 7;
+/** Function.prototype's own keys whose value is a builtin function (s492-fix-s66-grants-r12: read off a function where it
+ * flows, it is not program code). */
+const CR_FUNCTION_PROTO = new Set(["call", "apply", "bind", "toString", "arguments", "caller"]);
 /** Object.prototype's methods — every object's, a plain program object's only builtins (a function's add Function.prototype's). */
 const CR_OBJECT_PROTO = new Set(["constructor", "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable", "toLocaleString", "toString", "valueOf", "__defineGetter__", "__defineSetter__", "__lookupGetter__", "__lookupSetter__"]);
 
@@ -7579,9 +7582,13 @@ export function cellReachSiteJs(js, hostFiles = [], exemptStubs = new Set()) {
   // — a host class holds itself and calls with itself: its `ct` and every `lam` slot are the class), `np` (may hold an
   // object that is not a plain program object: an array, a promise, a regex, a host, runtime or cell object — one whose
   // builtin methods may keep or hand out what they are given), `fnv` (may hold a program function value) ----
-  const parent = [], cell = [], host = [], np = [], fnv = [], ctor = [], ct = [], lam = [], res = [];
+  // s492-fix-s66-grants-r12: three more flags — `nfn` (may hold a callable that is NOT a program function the flow
+  // created: a builtin read off a receiver, a primitive's method), `pu` (its objects' prototype may be any value: a
+  // `__proto__` / `prototype` / run-time-keyed store into them, a `new` instance), `ck` (holds a value stored under a
+  // key built at run time — a symbol-keyed protocol method such as an iterator among them)
+  const parent = [], cell = [], host = [], np = [], fnv = [], ctor = [], nfn = [], pu = [], ck = [], ct = [], lam = [], res = [];
   const lams = [];
-  const mk = (c = 0, h = 0, n = 0) => { const i = parent.length; parent.push(i); cell.push(c); host.push(h); np.push(n | h | c); fnv.push(0); ctor.push(0); ct.push(-1); lam.push(-1); res.push(-1); return i; };
+  const mk = (c = 0, h = 0, n = 0) => { const i = parent.length; parent.push(i); cell.push(c); host.push(h); np.push(n | h | c); fnv.push(0); ctor.push(0); nfn.push(0); pu.push(0); ck.push(0); ct.push(-1); lam.push(-1); res.push(-1); return i; };
   const find = (i) => { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
   const work = [];
   const GLOBAL_ROOT = 0; // the first class made (GLOBAL) stays its class's root: union keeps the smaller index
@@ -7599,7 +7606,7 @@ export function cellReachSiteJs(js, hostFiles = [], exemptStubs = new Set()) {
       if (y < x) { const t = x; x = y; y = t; }
       parent[y] = x;
       const selfBefore = host[x] || cell[x];
-      cell[x] |= cell[y]; host[x] |= host[y]; np[x] |= np[y]; fnv[x] |= fnv[y]; ctor[x] |= ctor[y];
+      cell[x] |= cell[y]; host[x] |= host[y]; np[x] |= np[y]; fnv[x] |= fnv[y]; ctor[x] |= ctor[y]; nfn[x] |= nfn[y]; pu[x] |= pu[y]; ck[x] |= ck[y];
       if (ct[y] >= 0) { if (ct[x] < 0) ct[x] = ct[y]; else work.push(ct[x], ct[y]); }
       if (lam[y] >= 0) {
         if (lam[x] < 0) lam[x] = lam[y];
@@ -7668,8 +7675,15 @@ export function cellReachSiteJs(js, hostFiles = [], exemptStubs = new Set()) {
   // may be (part of) a cell value; 1: when it may hold a host object; 2: when it may be a cell value AND `other` (a
   // callee) may hold host code
   const sites = [];
-  // deferred builtin-method unions (decided by the receiver's flags once the flow is complete)
-  const methodCalls = [];
+  // s492-fix-s66-grants-r12 — deferred to the fixed point (each decided by flags that later unions may still set):
+  // `invokes` every call whose callee may not be program code the flow created ({ pi, at, kind, o, key, cv, args, r,
+  // discarded }: kind "method" `o.m(…)` / a member-tagged template, "call" `f(…)` / a tagged template, "new", "prim" a
+  // method of a primitive); `reads` every member read whose value flows ([receiver, key, value class]) — a builtin when
+  // the receiver is not a plain program object or the key names an inherited one; `iters` every value iterated (for-of,
+  // a spread, an array pattern, `yield*`) — the iteration protocol may call a program method it holds
+  const invokes = [];
+  const reads = [];
+  const iters = [];
 
   // ---- pass 1: scopes, bindings, functions (iterative: a deep program does not overflow here) ----
   const scopeOf = new Map(); // scope-creating node → { parent, fn, names: Map name → binding class }
@@ -7741,7 +7755,7 @@ export function cellReachSiteJs(js, hostFiles = [], exemptStubs = new Set()) {
           }
           sc = { parent: outer, fn: true, names: new Map() }; scopeOf.set(n, sc);
           if (n.type === "FunctionExpression" && n.id) declare(sc, n.id.name, info.FV);
-          if (n.type !== "ArrowFunctionExpression") { const A = fresh(); argumentsOf.set(A, info); declare(sc, "arguments", A); }
+          if (n.type !== "ArrowFunctionExpression") { const A = fresh(); pu[A] = 1; argumentsOf.set(A, info); declare(sc, "arguments", A); }
           // a plain parameter is its position's slot; a pattern's / rest's binders are unified with its parts in pass 2
           n.params.forEach((q, i) => { if (q.type === "Identifier") declare(sc, q.name, info.L[posSlot(i)]); else declarePattern(q, sc); });
           break;
@@ -7831,20 +7845,47 @@ export function cellReachSiteJs(js, hostFiles = [], exemptStubs = new Set()) {
     // builtin (Object.prototype's methods, a constructor — `Function` among them: code from text): where the value flows
     // (it is not only tested, and not the method of a call, which `call` reads) its class is marked `ctor`, and calling it,
     // calling a method of it, or writing into it refuses (judged at the end)
+    // s492-fix-s66-grants-r12: a value read off a member may be a BUILTIN rather than what the object holds (`[].push`,
+    // `w.call`, `{}.__defineGetter__`, `"".concat`) — the read is recorded (`reads`) and its class marked `nfn` in the fixed
+    // point when the receiver may hold an object with builtins beyond Object.prototype's, or the key may name an inherited
+    // one; a read off a primitive is a fresh `nfn` class (a primitive's methods are builtins), save its `length`
     const memberRead = (m, discarded) => {
       const o = memberObject(m);
       if (scrmlKey(m)) return CELLS;
       if (CR_CODE_KEYS.has(keyOf(m))) site(m, o, `the host's \`${keyOf(m)}\` read as a value (it runs code from text)`, 1);
+      return discarded ? (o < 0 ? -1 : ctOf(o)) : propRead(o, keyOf(m));
+    };
+    // the value read off `o` under `key` (null: a key built at run time) where it flows — a member read, a destructured
+    // property
+    const propRead = (o, key) => {
+      if (o < 0) {
+        if (key === "length") return -1;
+        const c = fresh(); nfn[c] = 1;
+        if (key === null || CR_INHERITED_KEYS.has(key)) ctor[c] = 1;
+        return c;
+      }
       const v = ctOf(o);
-      if (!discarded && v >= 0 && (keyOf(m) === null || CR_INHERITED_KEYS.has(keyOf(m)))) { const c = mk(); ctor[c] = 1; return union(v, c); }
+      reads.push([o, key, v, 0]);
+      if (key === null || CR_INHERITED_KEYS.has(key)) { const c = mk(); ctor[c] = 1; return union(v, c); }
       return v;
     };
+    // the elements an iteration (for-of, a spread, an array pattern, `yield*`) reads off `x`: what it holds — and, where
+    // it may hold a protocol method (an iterator under a run-time key), what that method's iterator hands out (the fixed
+    // point)
+    const iterOf = (x) => { if (x < 0) return -1; iters.push([x, 0]); return ctOf(x); };
     // a store into a member: an in-place write of the object
+    // s492-fix-s66-grants-r12: a store under a key built at run time, or under `__proto__` / `prototype`, may set the
+    // object's prototype (or its instances') to the value — every read off it may then be the value's property or
+    // builtin (`pu`: what it holds joins what the value holds); a run-time key may be a symbol (`ck`: an iterator method)
     const memberWrite = (m, v, why) => {
       const o = memberObject(m);
       site(m, o, why);
       site(m, o, "a write into a value that may be an inherited builtin or a prototype object", 3);
-      if (o >= 0) union(ctOf(o), v);
+      if (o >= 0) {
+        union(ctOf(o), v);
+        const k = keyOf(m);
+        if (k === null || k === "__proto__" || k === "prototype") { pu[find(o)] = 1; ck[find(o)] = 1; if (v >= 0) union(ctOf(o), ctOf(v)); }
+      }
       if (cellKey(m)) union(v, CELLS);
     };
     // unify a value into a pattern: a declaration's / parameter's binders, an assignment or for-of target
@@ -7856,13 +7897,13 @@ export function cellReachSiteJs(js, hostFiles = [], exemptStubs = new Set()) {
           for (const q of pt.properties) {
             if (q.type === "RestElement") { const r = fresh(); union(ctOf(r), ctOf(v)); bindPattern(q.argument, v < 0 ? -1 : r); continue; }
             if (q.computed) ev(q.key);
-            bindPattern(q.value, ctOf(v));
+            bindPattern(q.value, propRead(v, q.computed ? (plainKey(q.key) ? String(q.key.value) : null) : q.key.type === "Identifier" ? q.key.name : String(q.key.value)));
           }
           return;
         case "ArrayPattern":
           for (const q of pt.elements) {
-            if (q && q.type === "RestElement") { const r = fresh(1); union(ctOf(r), ctOf(v)); bindPattern(q.argument, v < 0 ? -1 : r); continue; }
-            bindPattern(q, ctOf(v));
+            if (q && q.type === "RestElement") { const r = fresh(1); union(ctOf(r), iterOf(v)); bindPattern(q.argument, v < 0 ? -1 : r); continue; }
+            bindPattern(q, iterOf(v));
           }
           return;
         case "AssignmentPattern": bindPattern(pt.left, union(v, ev(pt.right))); return;
@@ -7899,7 +7940,7 @@ export function cellReachSiteJs(js, hostFiles = [], exemptStubs = new Set()) {
       if (n.superClass) union(K, ev(n.superClass));
       const ctx = { T: K, R: ctOf(K), arrow: false };
       for (const el of n.body.body) {
-        if (el.computed && el.key) ev(el.key);
+        if (el.computed && el.key) { ev(el.key); if (!plainKey(el.key)) ck[find(K)] = 1; }
         if (el.type === "MethodDefinition") {
           const f = fnValue(el.value);
           const info = fnInfo.get(el.value);
@@ -7919,11 +7960,14 @@ export function cellReachSiteJs(js, hostFiles = [], exemptStubs = new Set()) {
           leave(s2);
         } else refuse(pi, el.start, `a class member the tool does not read (${el.type})`);
       }
+      // s492-fix-s66-grants-r12 (r11 review LOW-1, A22): `new K()` with no explicit constructor still makes an instance
+      // of K — the class's own signature has `this` and the result K (a constructor above merged its signature in)
+      { const LK = lamOf(K); union(LK[CR_THIS], K); union(LK[CR_RET], K); }
       leave(sc);
       return find(K);
     };
     // the argument list's values: [{ v, spread }] (a spread hands its elements from its position on)
-    const argValues = (args) => args.map((a) => (a.type === "SpreadElement" ? { v: ctOf(ev(a.argument)), spread: true } : { v: ev(a), spread: false }));
+    const argValues = (args) => args.map((a) => (a.type === "SpreadElement" ? { v: iterOf(ev(a.argument)), spread: true } : { v: ev(a), spread: false }));
     // a call through a VALUE: its class's signature (a program function's parameters / return / `this`; a host class's
     // every slot is the class itself)
     const callThrough = (calleeCls, args, thisV) => {
@@ -7978,6 +8022,44 @@ export function cellReachSiteJs(js, hostFiles = [], exemptStubs = new Set()) {
       if (c.type === "MemberExpression" && !c.computed && (c.property.name === "then" || c.property.name === "catch" || c.property.name === "finally")) return definitePromise(c.object);
       return exemptCall(x) !== null;
     };
+    // a METHOD call `o.m(…)` / `o[k](…)` / a member-tagged template `o.m\`…\``: `this` is the receiver `o` (`args`: the
+    // argument values, `argNodes` the nodes they came from — a site's position)
+    const methodCall = (n, c, o, args, argNodes, discarded) => {
+      const key = keyOf(c);
+      // a host's code-from-text function called as a method (`window.window.eval(s)`, `frame.setTimeout(s)`)
+      const fnFirst = argNodes[0] && (argNodes[0].type === "FunctionExpression" || argNodes[0].type === "ArrowFunctionExpression");
+      if (CR_CODE_KEYS.has(key) && !(TIMER_CALLEES.has(key) && fnFirst)) site(c, o, `the host's \`${key}\` called with code text`, 1);
+      // a promise's own methods, on a receiver that IS a promise this expression just made
+      if (!c.computed && (key === "then" || key === "catch" || key === "finally") && definitePromise(c.object)) {
+        const q = fresh(1);
+        const fns = args.map((a) => (a.v >= 0 ? lamOf(a.v) : null));
+        const onOk = key === "then" ? fns[0] : null;
+        const onErr = key === "then" ? fns[1] : key === "catch" ? fns[0] : null;
+        if (onOk) { for (let k = 0; k <= CR_POS; k++) union(onOk[k], resOf(o)); union(resOf(q), onOk[CR_RET]); }
+        if (onErr) { for (let k = 0; k <= CR_POS; k++) union(onErr[k], REJECT); union(resOf(q), onErr[CR_RET]); }
+        if (key === "finally" && fns[0]) union(resOf(q), fns[0][CR_RET]);
+        union(resOf(q), resOf(o));
+        return q;
+      }
+      // a method of a primitive (String.prototype …): a builtin — what it is handed is judged in the fixed point
+      if (o < 0) { if (args.length) invokes.push({ pi, at: c.start, kind: "prim", o: -1, key, cv: -1, args, r: -1, discarded: true }); return -1; }
+      // an in-place site: the method may write its receiver
+      site(c, o, "a method call on a value that may be a cell value (the method may write its receiver)");
+      // a method of a value that may be an inherited builtin (the `Function` constructor's `call` …): refused
+      site(c, o, "a method call on a value that may be an inherited builtin (a constructor — `Function`: code from text)", 3);
+      // a function invoked with an explicit `this` / argument list may be a builtin method (`[].push.call(t, …)`): it may
+      // write what it is handed
+      if (key === "call" || key === "apply" || key === "bind") args.forEach((a, i) => site(argNodes[i] ?? n, a.v, `a value that may be a cell value handed to \`.${key}\` (the function may be a builtin that writes it)`));
+      // a program method the receiver holds: `this` the receiver
+      const r = scrmlKey(c) ? CELLS : callThrough(ctOf(o), args, o);
+      // the method may be an inherited builtin itself (what the receiver holds was read under a run-time key)
+      site(c, ctOf(o), "a method that may be an inherited builtin (a constructor — `Function`: code from text)", 3);
+      // a builtin method — decided once the flow is complete (the receiver's flags, the callee's provenance): the fixed point
+      invokes.push({ pi, at: c.start, kind: "method", o, key, cv: ctOf(o), args, r, discarded });
+      // a computed method may be an inherited one (`o[k](x)` with `k` "constructor"): its result may be a builtin
+      if (key === null && !discarded && r >= 0) { const c2 = mk(); ctor[c2] = 1; return union(r, c2); }
+      return r;
+    };
     const call = (n, discarded) => {
       const c = unwrap(n.callee);
       // a runtime function (an undeclared `_scrml_*` name)
@@ -8003,38 +8085,7 @@ export function cellReachSiteJs(js, hostFiles = [], exemptStubs = new Set()) {
       }
       if (c.type === "MemberExpression") {
         const o = memberObject(c);
-        const args = argValues(n.arguments);
-        const key = keyOf(c);
-        // a host's code-from-text function called as a method (`window.window.eval(s)`, `frame.setTimeout(s)`)
-        const fnFirst = n.arguments[0] && (n.arguments[0].type === "FunctionExpression" || n.arguments[0].type === "ArrowFunctionExpression");
-        if (CR_CODE_KEYS.has(key) && !(TIMER_CALLEES.has(key) && fnFirst)) site(c, o, `the host's \`${key}\` called with code text`, 1);
-        // a promise's own methods, on a receiver that IS a promise this expression just made
-        if (!c.computed && (key === "then" || key === "catch" || key === "finally") && definitePromise(c.object)) {
-          const q = fresh(1);
-          const fns = args.map((a) => (a.v >= 0 ? lamOf(a.v) : null));
-          const onOk = key === "then" ? fns[0] : null;
-          const onErr = key === "then" ? fns[1] : key === "catch" ? fns[0] : null;
-          if (onOk) { for (let k = 0; k <= CR_POS; k++) union(onOk[k], resOf(o)); union(resOf(q), onOk[CR_RET]); }
-          if (onErr) { for (let k = 0; k <= CR_POS; k++) union(onErr[k], REJECT); union(resOf(q), onErr[CR_RET]); }
-          if (key === "finally" && fns[0]) union(resOf(q), fns[0][CR_RET]);
-          union(resOf(q), resOf(o));
-          return q;
-        }
-        if (o < 0) return -1; // a method of a primitive (String.prototype …): it reads the primitive
-        // an in-place site: the method may write its receiver
-        site(c, o, "a method call on a value that may be a cell value (the method may write its receiver)");
-        // a method of a value that may be an inherited builtin (the `Function` constructor's `call` …): refused
-        site(c, o, "a method call on a value that may be an inherited builtin (a constructor — `Function`: code from text)", 3);
-        // a function invoked with an explicit `this` / argument list may be a builtin method (`[].push.call(t, …)`): it may
-        // write what it is handed
-        if (key === "call" || key === "apply" || key === "bind") args.forEach((a, i) => site(n.arguments[i], a.v, `a value that may be a cell value handed to \`.${key}\` (the function may be a builtin that writes it)`));
-        // a program method the receiver holds: `this` the receiver
-        const r = scrmlKey(c) ? CELLS : callThrough(ctOf(o), args, o);
-        // a builtin method — decided once the flow is complete (the receiver's flags): see the fixed point below
-        methodCalls.push([o, key, args, r, discarded]);
-        // a computed method may be an inherited one (`o[k](x)` with `k` "constructor"): its result may be a builtin
-        if (key === null && !discarded && r >= 0) { const c2 = mk(); ctor[c2] = 1; return union(r, c2); }
-        return r;
+        return methodCall(n, c, o, argValues(n.arguments), n.arguments, discarded);
       }
       // any other callee — `f(x)` on a binding, `(0, f)(x)`, `f()()`, an IIFE: a call through its value (`this` undefined /
       // the global object); a host function value may write what it is handed (judged at the end)
@@ -8043,6 +8094,7 @@ export function cellReachSiteJs(js, hostFiles = [], exemptStubs = new Set()) {
       const r = callThrough(cv, args, p.module ? -1 : GLOBAL);
       args.forEach((a, i) => site(n.arguments[i], a.v, "a value that may be a cell value handed to a function value that may be host code", 2, cv));
       site(n, cv, "a call of a value that may be an inherited builtin (a constructor — `Function`: code from text)", 3);
+      if (cv >= 0) invokes.push({ pi, at: n.start, kind: "call", o: -1, key: undefined, cv, args, r, discarded });
       return r;
     };
     const ev = (e, discarded = false) => {
@@ -8053,21 +8105,32 @@ export function cellReachSiteJs(js, hostFiles = [], exemptStubs = new Set()) {
         case "Literal": return e.regex ? fresh(1) : -1;
         case "TemplateLiteral": for (const x of e.expressions) ev(x, true); return -1;
         case "TaggedTemplateExpression": {
+          // s492-fix-s66-grants-r12: a tagged template IS a call — a member tag (`o.m\`…\``) a method call with `this` the
+          // receiver (the r11 review's h1t: `o.m\`${t}\`` with `m` Array.prototype.push pushes into `o`)
+          const tg = unwrap(e.tag);
+          const quasi = () => [{ v: fresh(1), spread: false }, ...e.quasi.expressions.map((x) => ({ v: ev(x), spread: false }))];
+          if (tg.type === "MemberExpression") { const o = memberObject(tg); return methodCall(e, tg, o, quasi(), [e.quasi, ...e.quasi.expressions], discarded); }
           const tv = ev(e.tag);
-          const args = [{ v: fresh(1), spread: false }, ...e.quasi.expressions.map((x) => ({ v: ev(x), spread: false }))];
+          const args = quasi();
           const r = callThrough(tv, args, p.module ? -1 : GLOBAL);
           site(e, tv, "a template tag that may be an inherited builtin (a constructor — `Function`: code from text)", 3);
           for (let i = 1; i < args.length; i++) site(e, args[i].v, "a value that may be a cell value handed to a template tag that may be host code", 2, tv);
+          if (tv >= 0) invokes.push({ pi, at: e.start, kind: "call", o: -1, key: undefined, cv: tv, args, r, discarded });
           return r;
         }
         case "ThisExpression": case "Super": return thisNode();
-        case "ArrayExpression": { const a = fresh(1); for (const x of e.elements) if (x) union(ctOf(a), x.type === "SpreadElement" ? ctOf(ev(x.argument)) : ev(x)); return find(a); }
+        case "ArrayExpression": { const a = fresh(1); for (const x of e.elements) if (x) union(ctOf(a), x.type === "SpreadElement" ? iterOf(ev(x.argument)) : ev(x)); return find(a); }
         case "ObjectExpression": {
           const o = fresh();
           for (const pr of e.properties) {
             if (pr.type === "SpreadElement") { union(ctOf(o), ctOf(ev(pr.argument))); continue; }
-            if (pr.computed) ev(pr.key);
+            if (pr.computed) { ev(pr.key); if (!plainKey(pr.key)) ck[find(o)] = 1; }
             const v = ev(pr.value);
+            // `{ __proto__: v }` sets the object's prototype: reads off it may be v's properties or builtins
+            if (!pr.computed && !pr.shorthand && pr.kind === "init" && !pr.method && (pr.key.name === "__proto__" || pr.key.value === "__proto__")) {
+              pu[find(o)] = 1;
+              if (v >= 0) union(ctOf(o), ctOf(v));
+            }
             // a method / accessor runs with `this` the object; a getter's result is read off it, a setter gets what is stored
             if (fnInfo.has(pr.value)) {
               const info = fnInfo.get(pr.value);
@@ -8129,16 +8192,28 @@ export function cellReachSiteJs(js, hostFiles = [], exemptStubs = new Set()) {
             return r;
           }
           // a program class / function (or a host one held in a value): the instance is `this` and may be the result
+          // s492-fix-s66-grants-r12: the instance's prototype is the constructor's `prototype` property (`pu`; what the
+          // constructor holds joins what the instance holds)
           const inst = mk();
+          pu[inst] = 1;
+          if (cv >= 0) union(ctOf(inst), ctOf(cv));
           const r = callThrough(cv, args, inst);
           site(e, cv, "a `new` of a value that may be an inherited builtin (a constructor — `Function`: code from text)", 3);
           args.forEach((a, i) => site(e.arguments[i], a.v, "a value that may be a cell value handed to a constructor that may be host code", 2, cv));
-          return union(inst, r);
+          const made = union(inst, r);
+          if (cv >= 0) invokes.push({ pi, at: e.start, kind: "new", o: -1, key: undefined, cv, args, r: made, discarded });
+          return made;
         }
-        case "YieldExpression": { const v = ev(e.argument); const f = fnStack[fnStack.length - 1]; const y = e.delegate ? union(v, ctOf(v)) : v; return f ? union(f.R, y) : y; }
+        case "YieldExpression": { const v = ev(e.argument); const f = fnStack[fnStack.length - 1]; const y = e.delegate ? union(v, iterOf(v)) : v; return f ? union(f.R, y) : y; }
         case "AwaitExpression": { const v = ev(e.argument); if (v < 0) return -1; return definitePromise(e.argument) ? resOf(v) : union(v, resOf(v)); }
         case "ImportExpression": refuse(pi, e.start, "a dynamic `import(…)` (the module it loads is not read)"); return CELLS;
-        case "MetaProperty": return e.meta.name === "new" ? thisNode() : hostNode();
+        // s492-fix-s66-grants-r12 (r11 review LOW-1, A31): `new.target` is the constructor — the innermost non-arrow
+        // function itself (a class's constructor is merged with its class), not its `this`
+        case "MetaProperty": {
+          if (e.meta.name !== "new") return hostNode();
+          for (let i = fnStack.length - 1; i >= 0; i--) if (!fnStack[i].arrow) return fnStack[i].FV ?? fnStack[i].T;
+          return -1;
+        }
         default: refuse(pi, e.start, `an expression kind the tool does not read (${e.type})`); return CELLS;
       }
     };
@@ -8165,7 +8240,7 @@ export function cellReachSiteJs(js, hostFiles = [], exemptStubs = new Set()) {
         case "ForInStatement": case "ForOfStatement": {
           const rv = ev(s.right);
           // for-of: each element (what the iterable holds; `for await`, their resolutions too); for-in: keys (strings)
-          let v = s.type === "ForOfStatement" ? ctOf(rv) : -1;
+          let v = s.type === "ForOfStatement" ? iterOf(rv) : -1;
           if (s.await && v >= 0) v = union(v, resOf(v));
           if (s.left.type === "VariableDeclaration") { for (const d of s.left.declarations) bindPattern(d.id, v); }
           else bindPattern(unwrap(s.left), v);
@@ -8224,37 +8299,103 @@ export function cellReachSiteJs(js, hostFiles = [], exemptStubs = new Set()) {
   }
   if (hit) return { label: progs[hit.pi].label, at: hit.at, why: hit.why };
 
-  // ---- the builtin methods, to a fixed point. A method call `o.m(…)` also runs a BUILTIN when `o`'s class holds
-  // something other than a plain program object:
-  //   (np) an array, promise, regex, host / runtime / cell object — its builtins may keep the arguments in the receiver
-  //        (`push`, `set`, `appendChild`), hand the receiver's contents to a callback (`map`, `then`) or return them:
-  //        the receiver, what it holds, its resolution, the arguments and the result become one self-holding class whose
-  //        functions are called with it;
-  //   (fnv) a function — Function.prototype's `call` / `apply` / `bind` (or a computed key, which may be one): the
-  //        receiver's signature gets the first argument as `this` and the rest as parameters (`apply`'s: what its array
-  //        holds), the result is its return value or (`bind`) the function;
-  //   and any object has Object.prototype's (only under a computed key or one of its names): `valueOf` / `constructor`
-  //   return the receiver / an argument; `__defineGetter__` / `__defineSetter__` install a function argument as an
-  //   accessor of the receiver.
-  // Each call is widened at most once per kind, so the passes are bounded by the calls; a flow still moving after 64
-  // passes refuses (fail closed) ----
-  const done = methodCalls.map(() => 0); // bit 1 np · 2 fnv · 4 Object.prototype result · 8 accessor install
+  // ---- s492-fix-s66-grants-r12 (the r11 review's HIGH-1): CALLEE PROVENANCE, to a fixed point. A call is read THROUGH
+  // (its callee's body judged with what the call hands it — the pass above) and is nothing more ONLY when its callee is
+  // PROVABLY program code: its class holds a program function the flow created (`fnv`) and nothing else — no builtin
+  // read off a receiver (`nfn`), no host value (`host`), no inherited builtin (`ctor`). Any other call may run a BUILTIN
+  // (or the host, or code the flow cannot see), and a builtin may keep, hand on or write what it is handed — `push`
+  // stores its arguments into its `this`, `concat` returns them, `__defineGetter__` installs one, `call` / `apply` /
+  // `bind` pass them on. Such a call is WIDENED: its callee, its receiver (a method call's `this`), its arguments, what
+  // each of them holds and its result become one self-holding class whose functions are called with it (so whatever the
+  // builtin did with them, the flow has it), and the call is an IN-PLACE SITE refused when that class may reach a cell
+  // value. Where a builtin can come from, each decided here (union-find classes only merge, so a flag once set holds):
+  //   (reads) a value read off a member where it flows: a BUILTIN of the receiver when the receiver may hold an object
+  //        with builtins past Object.prototype's — an array, promise, regex, host / runtime / cell object (`np`), one
+  //        whose prototype may be any value (`pu`), a builtin or host function itself — or the key may name an
+  //        inherited one (a run-time key, Object.prototype's names, `constructor` / `__proto__` / `prototype`, or on a
+  //        function Function.prototype's): the value's class is marked `nfn`. A read off a primitive is a fresh `nfn`
+  //        class (pass 2), save its `length`;
+  //   (method calls) `o.m(…)`: the receiver is one of the above, or what it holds is not provably program code — save
+  //        the builtins modelled exactly below (Object.prototype's under one of its names or a run-time key;
+  //        Function.prototype's `call` / `apply` / `bind` on a program function);
+  //   (calls, tagged templates, `new`) the callee value is not provably program code — a class with no program function
+  //        in it (a parameter nothing program-made reached, a primitive's method) is not;
+  //   (iteration) a value iterated that holds a program function stored under a run-time key (or has an unknown
+  //        prototype) may run it as its iterator: the value, what it holds and that function's signature become one
+  //        class (what the iterator yields is then among the elements) — the r11 review's LOW-1 A4–A4d;
+  //   (thenables) a value a promise resolves to (an `await`, an async return, a `then` callback's return) that holds a
+  //        program function may be a thenable: the engine calls its `then` with resolve / reject functions, whose
+  //        arguments become the resolution (and a rejection) — LOW-1 A5;
+  //   and the builtins modelled exactly (kept from r11): Function.prototype's `call` / `apply` / `bind` on a program
+  //   function (the receiver's signature gets the first argument as `this` and the rest as parameters — `apply`'s: what
+  //   its array holds; the result its return value or, `bind`, the function); Object.prototype's `valueOf` /
+  //   `constructor` (the receiver / an argument as the result); `__defineGetter__` / `__defineSetter__` (a function
+  //   argument installed as an accessor of the receiver).
+  // Each entry is processed at most once per kind (a thenable class once per root), so the passes are bounded by the
+  // entries; a flow still moving after 64 passes refuses (fail closed) ----
+  const progFn = (x) => { if (x < 0) return false; const k = find(x); return fnv[k] === 1 && !nfn[k] && !host[k] && !ctor[k]; };
+  const foreignRecv = (o) => { const k = find(o); return np[k] || pu[k] || host[k] || nfn[k] || ctor[k]; };
+  const modelledKey = (o, key) => key === null || CR_OBJECT_PROTO.has(key) || (fnv[find(o)] && (key === "call" || key === "apply" || key === "bind"));
+  const mayRunBuiltin = (e) => {
+    if (e.kind === "prim") return true;
+    if (e.kind !== "method") return !progFn(e.cv);
+    if (foreignRecv(e.o)) return true;
+    const c = find(e.cv);
+    if (nfn[c] || host[c] || ctor[c]) return true;
+    if (fnv[find(e.o)] && (e.key === "caller" || e.key === "arguments")) return true;
+    return !fnv[c] && !modelledKey(e.o, e.key);
+  };
+  const WIDE = "a call of a value that may be a builtin, host or unread function (not program code the tool reads), handed a value that may reach a cell value (it may write or keep it)";
+  const widen = (e) => {
+    let all = e.cv >= 0 ? find(e.cv) : fresh();
+    if (e.o >= 0) all = union(union(all, e.o), ctOf(e.o));
+    for (const a of e.args) if (a.v >= 0) all = union(union(all, a.v), ctOf(a.v));
+    if (!e.discarded && e.r >= 0) all = union(all, e.r);
+    all = union(all, resOf(all));
+    all = union(all, ctOf(all));
+    for (const s of lamOf(all)) union(s, all);
+    sites.push([e.pi, e.at, find(all), WIDE, 0]);
+  };
+  const thenDone = new Set();
   for (let pass = 0, moved = true; moved; pass++) {
     if (pass > 64) return { label: progs[0]?.label ?? "", at: 0, why: "the compiled program's value flow did not settle (its in-place writes are unread)" };
     moved = false;
-    for (let i = 0; i < methodCalls.length; i++) {
-      const [o, key, args, r, discarded] = methodCalls[i];
-      if (!(done[i] & 1) && np[find(o)]) {
-        done[i] |= 1; moved = true;
-        let all = union(o, ctOf(o));
-        all = union(all, resOf(all));
-        for (const a of args) all = union(union(all, a.v), ctOf(a.v));
-        if (!discarded) all = union(all, r);
-        union(all, ctOf(all));
-        for (const a of args) if (a.v >= 0 && fnv[find(a.v)]) for (const s of lamOf(a.v)) union(s, all);
+    for (const rd of reads) {
+      if (rd[3]) continue;
+      const [o, key, v] = rd;
+      const k = find(o);
+      if (np[k] || pu[k] || host[k] || nfn[k] || ctor[k] || key === null || CR_OBJECT_PROTO.has(key) || CR_INHERITED_KEYS.has(key) || (fnv[k] && CR_FUNCTION_PROTO.has(key))) {
+        rd[3] = 1; moved = true; nfn[find(v)] = 1;
       }
-      if (!(done[i] & 2) && fnv[find(o)] && (key === null || key === "call" || key === "apply" || key === "bind")) {
-        done[i] |= 2; moved = true;
+    }
+    for (const it of iters) {
+      if (it[1]) continue;
+      const k = find(it[0]);
+      if ((ck[k] || pu[k]) && ct[k] >= 0 && fnv[find(ct[k])]) {
+        it[1] = 1; moved = true;
+        let all = union(k, ctOf(k));
+        all = union(all, resOf(all));
+        all = union(all, ctOf(all));
+        for (const s of lamOf(all)) union(s, all);
+      }
+    }
+    for (let i = 0, n0 = parent.length; i < n0; i++) {
+      if (parent[i] !== i || res[i] < 0) continue;
+      const r = find(res[i]);
+      if (thenDone.has(r) || ct[r] < 0 || !fnv[find(ct[r])]) continue;
+      thenDone.add(r); moved = true;
+      const L = lamOf(ct[r]);
+      for (let k = 0; k <= CR_POS; k++) union(L[k], r);
+      union(L[CR_THIS], r);
+      const Lr = lamOf(r);
+      for (let k = 0; k <= CR_POS; k++) { union(Lr[k], r); union(Lr[k], REJECT); }
+    }
+    for (const e of invokes) {
+      if (!(e.done & 1) && mayRunBuiltin(e)) { e.done |= 1; moved = true; widen(e); }
+      if (e.kind !== "method") continue;
+      const { o, key, args, r, discarded } = e;
+      if (!(e.done & 2) && fnv[find(o)] && (key === null || key === "call" || key === "apply" || key === "bind")) {
+        e.done |= 2; moved = true;
         const L = lamOf(o);
         if (key === null) { for (const a of args) { union(L[CR_THIS], a.v); for (let k = 0; k <= CR_POS; k++) { union(L[k], a.v); union(L[k], ctOf(a.v)); } } }
         else {
@@ -8266,11 +8407,13 @@ export function cellReachSiteJs(js, hostFiles = [], exemptStubs = new Set()) {
         if (!discarded) union(r, key === "bind" ? o : key === null ? union(L[CR_RET], o) : L[CR_RET]);
       }
       if (key === null || CR_OBJECT_PROTO.has(key)) {
-        if (!(done[i] & 4) && !discarded) { done[i] |= 4; moved = true; let all = union(union(o, ctOf(o)), r); for (const a of args) all = union(all, a.v); }
-        // the accessor a `__defineGetter__` / `__defineSetter__` installs is its SECOND argument (or one a spread may place there)
+        if (!(e.done & 4) && !discarded) { e.done |= 4; moved = true; let all = union(union(o, ctOf(o)), r); for (const a of args) all = union(all, a.v); }
+        // the accessor a `__defineGetter__` / `__defineSetter__` installs is its SECOND argument (or one a spread may place
+        // there), under a key its first argument names (a symbol among them: `ck`)
         const acc = args.filter((a, j) => j === 1 || (a.spread && j <= 1) || (j > 1 && args.slice(0, j).some((b) => b.spread)));
-        if (!(done[i] & 8) && acc.some((a) => a.v >= 0 && fnv[find(a.v)])) {
-          done[i] |= 8; moved = true;
+        if (!(e.done & 8) && acc.some((a) => a.v >= 0 && fnv[find(a.v)])) {
+          e.done |= 8; moved = true;
+          ck[find(o)] = 1;
           for (const a of acc) if (a.v >= 0 && fnv[find(a.v)]) { const L = lamOf(a.v); union(L[CR_THIS], o); union(L[CR_RET], ctOf(o)); union(L[0], ctOf(o)); union(ctOf(o), a.v); }
         }
       }
