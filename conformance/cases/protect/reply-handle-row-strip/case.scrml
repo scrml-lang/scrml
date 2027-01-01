@@ -4,7 +4,7 @@ import { respond } from 'scrml:reply';
     ?{`CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, passwordHash TEXT)`}
   </schema>
   <db src="app.db" protect="passwordHash" tables="users">
-    function handle(request, resolve) {
+    function handle(request: Request, resolve: (req: Request) => Response) {
       const u = ?{`SELECT id, name, passwordHash FROM users WHERE id = 1`}.get() !{ _ :> not };
       if (u is not) { return resolve(request); }
       return respond(200, [], u);

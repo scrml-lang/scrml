@@ -1,4 +1,4 @@
-${ function handle(request, resolve) {
+${ function handle(request: Request, resolve: (req: Request) => Response) {
     const response = resolve(request);
     response.headers.set("Set-Cookie", "theme=dark");
     response.headers.delete("X-Powered-By");

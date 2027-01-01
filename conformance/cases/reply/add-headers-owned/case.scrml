@@ -1,6 +1,6 @@
 import { addHeaders } from 'scrml:reply';
 <program>
-  function handle(request, resolve) {
+  function handle(request: Request, resolve: (req: Request) => Response) {
     const response = resolve(request);
     return addHeaders(response, [{ name: "Set-Cookie", value: "scrml_csrf=forged; Path=/" }]);
   }

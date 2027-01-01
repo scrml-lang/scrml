@@ -3,6 +3,7 @@
   "description": "§41.23 — `respond(204, [], body)`: a 204 carries no body, so a body with a literal 204 / 205 / 304 is E-REPLY-STATUS-INVALID. `noContent(headers)` is the form for a 204.",
   "language-version": "1.0",
   "spec": "§41.23",
+  "provenance": "ruling:user-voice-scrml.md-S490-reply-form;lane:s490-spec-reply",
   "rationale": "§41.23 \"Status\" (S490, ruling:user-voice-scrml.md-S490-reply-form, adopting the design pass's §3 table — lane reading, owner veto): \"a `respond` with a body and a literal status of 204, 205 or 304 is refused (those statuses carry no body)\". Design pass probe r1: Bun accepts `new Response(\"x\", { status: 204 })` while WHATWG refuses it, so the compiler owns the check.",
   "expect": {
     "codes": [

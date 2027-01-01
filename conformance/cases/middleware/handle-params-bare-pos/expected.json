@@ -1,0 +1,31 @@
+{
+  "id": "middleware-handle-params-bare-pos",
+  "description": "§40.3.2 / §7.5 (S490) — the bare form of the ruled `handle()` signature: `function handle(request, resolve)` with neither parameter annotated. The ruling made the annotated signature the accepted spelling; bare parameters are not admitted — they fall under §7.5 like any parameter, so each is E-PARAM-TYPE-REQUIRED (2). Twin: `handle-params-annotated-accept`. (Named `-pos`, the directory's convention for the case where the error fires; first filed as `-neg`, #2463 review NIT-3.)",
+  "language-version": "1.0",
+  "spec": "§40.3.2",
+  "provenance": "ruling:user-voice-scrml.md-S490-handle-params-annotated;lane:s492-rulings-followup",
+  "rationale": "ruling:user-voice-scrml.md-S490-handle-params-annotated, PA reading recorded with it (owner veto): \"bare (unannotated) `handle()` parameters are not admitted — they fall under §7.5 like any parameter\". §7.5 (S469): a parameter without `: T` SHALL be compile error E-PARAM-TYPE-REQUIRED, reported at the parameter.",
+  "expect": {
+    "codes": [
+      "E-PARAM-TYPE-REQUIRED"
+    ],
+    "codeCounts": {
+      "E-PARAM-TYPE-REQUIRED": 2
+    },
+    "severity": {
+      "E-PARAM-TYPE-REQUIRED": "error"
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-param-type-required-unbuilt-s492",
+      "fails": {
+        "codes": [
+          "codeCounts:code 'E-PARAM-TYPE-REQUIRED' fired 0 time(s), expected exactly 2",
+          "missing:E-PARAM-TYPE-REQUIRED",
+          "severity:code 'E-PARAM-TYPE-REQUIRED' did not fire (expected severity error)"
+        ]
+      }
+    }
+  }
+}

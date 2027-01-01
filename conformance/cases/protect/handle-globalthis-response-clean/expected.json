@@ -4,12 +4,15 @@
   "language-version": "1.0",
   "spec": "§14.8.9",
   "source-test": "compiler/tests/integration/protect-handle-response-egress.test.js",
-  "rationale": "The S456 fix recognizes the Response constructor by value and makes handle()'s return a sink; neither may reject a handle() that sends only non-protected data (§40 keeps handle() an author-owned escape hatch).",
+  "rationale": "The S456 fix recognizes the Response constructor by value and makes handle()'s return a sink; neither may reject a handle() that sends only non-protected data (§40 keeps handle() an author-owned escape hatch). The `handle()` parameters carry the §40.3.2 annotations (ruling:user-voice-scrml.md-S490-handle-params-annotated; S492 r2, #2463 review LOW-3) so no E-PARAM-TYPE-REQUIRED rides along on the bootstrap. (impl#1 compiles no `<db>` item body, g-impl1-db-item-body-s489, so it reports no E-TYPE-UNKNOWN-NAME for them here.) `notCodePrefixes: [\"E-\"]` (S492 r2, #2463 review LOW-3) does NOT make the clean claim non-vacuous on either implementation today (corrected S492 r3, #2463 review LOW-A). impl#1 PASSes it only because it does not compile the `<db>` item body (g-impl1-db-item-body-s489): it reads that body as markup, so the `handle()` source ships verbatim as page text in case.html and is never compiled (nothing of it reaches case.server.js; corrected S492 r4, #2463 review LOW-1), so neither the Response-by-value recognition nor the exit sink is exercised. And the case is not scrml under the S489-b ruling: `new globalThis.Response(…)` / `new R(…)` are E-NEW-NOT-IN-SCRML (§7.2.1 Amendment S489-b, §34 row), which a correct compiler reports — so a correct compiler FAILs the `E-` prefix ban, and the bootstrap does: a parse-reject reporting E-NEW-NOT-IN-SCRML (×2), E-BOOTSTRAP-UNSUPPORTED, E-TYPE-UNKNOWN and E-SCOPE-001 (S492 r4, #2463 review NIT-1). E-NEW-NOT-IN-SCRML is the only parse-phase code, so it alone makes the case a FAIL; a `new`-free rewrite (g-conf-cases-new-s489) would not PASS on the bootstrap either: it refuses `<db protect=…>` / `tables=` (E-BOOTSTRAP-UNSUPPORTED → UNSUPPORTED) and still reports E-TYPE-UNKNOWN (and E-SCOPE-001 while `globalThis.Response` is aliased). The case is listed in the open gap g-conf-cases-new-s489, which owes its rewrite once a response-building form is named; the verdict is left as it stands until then.",
   "expect": {
     "codes": [],
     "notCodes": [
       "E-PROTECT-006",
       "E-PROTECT-005"
+    ],
+    "notCodePrefixes": [
+      "E-"
     ]
   }
 }

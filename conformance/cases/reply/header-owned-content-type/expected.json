@@ -3,6 +3,7 @@
   "description": "§41.23 A6 — a literal `Content-Type` header in `respond(…)`'s headers is E-REPLY-HEADER-OWNED: the compiler serializes the body and owns its media type (and with it the A5 rule that there is no author text body).",
   "language-version": "1.0",
   "spec": "§41.23",
+  "provenance": "ruling:user-voice-scrml.md-S490-reply-form;lane:s490-spec-reply",
   "rationale": "§41.23 (S490, ruling:user-voice-scrml.md-S490-reply-form) A6: \"compiler refuses the headers it owns (Content-Type, Content-Length, Transfer-Encoding, Connection, its CSRF + session cookies)\" — \"A literal one is `E-REPLY-HEADER-OWNED`\". PERMANENT.",
   "expect": {
     "codes": [

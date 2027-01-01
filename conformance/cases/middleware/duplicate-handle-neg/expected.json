@@ -1,13 +1,27 @@
 {
   "id": "middleware-duplicate-handle-neg",
-  "description": "A single `handle(request, resolve)` at file top level — the canonical §39.3.2 shape. Isolates the duplicate condition from the escape hatch itself.",
+  "description": "A single `handle(request, resolve)` at file top level — the canonical §39.3.2 shape. Isolates the duplicate condition from the escape hatch itself. XFAIL on impl#1: it rejects the annotated §40.3.2 signature (E-TYPE-UNKNOWN-NAME on `Request`), which the clean claim (`notCodePrefixes: [\"E-\"]`) now sees — g-impl1-handle-param-annotation-types-s490.",
   "language-version": "1.0",
   "spec": "§40",
-  "rationale": "§40 / §39.3.2 — `handle(request, resolve)` is the ONE middleware escape hatch per file: it receives the raw request and bypasses route inference. Two definitions give the pipeline no basis to choose, and picking by source order would make which middleware runs a function of declaration position rather than of anything the author stated.",
+  "rationale": "§40 / §39.3.2 — `handle(request, resolve)` is the ONE middleware escape hatch per file: it receives the raw request and bypasses route inference. Two definitions give the pipeline no basis to choose, and picking by source order would make which middleware runs a function of declaration position rather than of anything the author stated. The `handle()` parameters carry the §40.3.2 annotations (ruling:user-voice-scrml.md-S490-handle-params-annotated; S492 r2, #2463 review LOW-3) so no E-PARAM-TYPE-REQUIRED rides along on the bootstrap; impl#1 does not accept the annotated signature (E-TYPE-UNKNOWN-NAME, g-impl1-handle-param-annotation-types-s490). `notCodePrefixes: [\"E-\"]` makes the clean claim non-vacuous (S492 r2, #2463 review LOW-3).",
   "expect": {
     "codes": [],
     "notCodes": [
       "E-MW-005"
+    ],
+    "notCodePrefixes": [
+      "E-"
     ]
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-handle-param-annotation-types-s490",
+      "fails": {
+        "codes": [
+          "emitted:E-TYPE-UNKNOWN-NAME=1",
+          "prefix:E-TYPE-UNKNOWN-NAME (matches forbidden E-*)"
+        ]
+      }
+    }
   }
 }
