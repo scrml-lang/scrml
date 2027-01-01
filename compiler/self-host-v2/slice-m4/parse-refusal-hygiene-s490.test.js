@@ -1313,6 +1313,11 @@ describe("s492-gen-expr — a word right after a member `.` / `?.` is a member n
   test("a member named `function` before a name on the same line (the mid-line named-function stop)", () => {
     whole(G("[0, e.function inner]"));
   });
+  test("a member named `function` / `fn` times a value (`e.function * k`, the generator-head stop), on the dot's line and the next", () => {
+    whole(G("[0, e.function * k]"));
+    whole(G("[0, e.\nfunction * k]"));
+    whole(G("[0, e.fn * k]"));
+  });
   test("with no group open: a return type `-> e.⏎if` (the statement-word and line-start stops)", () => {
     whole("function* g(a: int) -> e.\nif {\n  yield 1;\n}");
   });
