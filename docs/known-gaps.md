@@ -29528,9 +29528,30 @@ Reported by the protect round-3 agent (case X1c). Needs PA reproduction.
 Reviewer-reproduced on #1162's merged tip `7cff98bb9`: 03-contact-book with `<db src="contacts.data">` plus a client fn returning `"see import './contacts.data'"`, rebuilt in place → manifest lists `contacts.data`, `GET /contacts.data` = 200 with the database. Fix: follow closure targets ending `.js`/`.mjs` only (parse imports with acorn) and add every declared `<db src>` path to the denied set.
 <!-- @gap id=g-static-manifest-closure-steerable-by-string-literal sev=MED status=open locus=compiler/src/static-serve-policy.js(collectClientAssets) prov=review:S441-static-review -->
 
-### g-static-no-public-dir-convention — author-placed static files (`robots.txt`, `site.webmanifest`, PDFs, `.well-known/acme-challenge/*`, JSON, vendored JS) now 404 with no way to admit them — `NEW S441`; **LOW** (design gap, fail-closed by §47.13); ruling-gated
+### g-static-no-public-dir-convention — author-placed static files (a **service worker**, `robots.txt`, `site.webmanifest`, PDFs, `.well-known/acme-challenge/*`, JSON, vendored JS) now 404 with no way to admit them — `NEW S441`; **MED** (re-ranked S494 on ADOPTER impact, not correctness — it still fails closed and is still intended by §47.13); ruling-gated
 Intended by §47.13 (#1162), which admits only build outputs plus passive media. A declared `public/` directory (copied into dist and added to the manifest) is a LANGUAGE decision for bryan. Operator cost: ACME/TLS and security.txt break.
-<!-- @gap id=g-static-no-public-dir-convention sev=LOW status=ruling-gated locus=compiler/SPEC.md(§47.13) prov=review:S441-static-review -->
+**S494 — MEASURED ADOPTER COST, and the service-worker instance the entry did not name.** A service worker
+is the worst case in this class: it MUST be served from its scope root to control that scope, and it can
+never qualify as passive media, so no allowlist extension short of admitting `.js` reaches it. Proven by
+execution on current `main` `11286463d` — a real `scrml dev`, files hand-placed in the dist root exactly
+as an adopter places them: `/app.html` 200, `/img/logo.png` 200, **`/sw.js` 404, `/site.webmanifest` 404,
+`/robots.txt` 404**. The policy function agrees directly (`_scrml_static_servable("sw.js", manifest)` =>
+false: not denied, not in the manifest, `js` absent from the media allowlist), and it is the gate in BOTH
+serve paths — `build.js` (`if (!_scrml_static_servable(rel, _SCRML_CLIENT_ASSETS)) continue;` -> 404
+fallthrough) and `dev.js:1473`.
+**Why the re-rank is ADOPTER-axis only:** fail-closed is still correct and LOW was right on the security
+axis; nothing here is silent-wrong. But this is the recorded reason assetManagement is pinned to
+`scrml-app-pin` @ `8f3c5b749` — **6,541 commits behind main** — so every fix landed since then reaches
+the flagship adopter at zero. Its `app/run.cmd` names this behaviour ("serves only build-written assets
+-> /sw.js 404"), and `tools/deploy/gen-sw.mjs` documents the workaround §47.13 closed: it writes `sw.js`
+into `dist/` precisely because "scrml has no static-asset copy step yet", relying on the open
+`join(SERVE_DIR, pathname)` passthrough, "proven by execution in S113". **NOT verified:** whether this is
+the ONLY blocker holding that pin — `run.cmd` also cites deploy-pi's S450 build guard.
+**Coverage note:** the §47.13 HTTP test pins the security denials (`app.db`, `.env`, `*.server.js`,
+traversal) but no benign hand-placed `.js`, so the adopter-facing refusal is unpinned by any gate.
+Already established at dpa (5/5 panel, see the offline-arc entry): **a static-asset floor is a
+prerequisite under EVERY fork** of that arc — so this gates more than one adopter.
+<!-- @gap id=g-static-no-public-dir-convention sev=MED status=ruling-gated locus=compiler/SPEC.md(§47.13) prov=review:S441-static-review,measure:S494-adopter-block -->
 
 ### g-static-svg-served-without-csp — passive-media SVG is served with no CSP; an SVG opened as a document runs its own script, contradicting §47.13's "none of these types runs as script" — `NEW S441`; **LOW**; open
 Fix: send `Content-Security-Policy: script-src 'none'` (or `sandbox`) on `.svg`, or drop the claim.
