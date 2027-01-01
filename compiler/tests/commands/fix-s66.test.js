@@ -8949,6 +8949,31 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
       R11: 'const shared = { text: "a" }; _scrml_reactive_set("ys", _scrml_deep_reactive(shared)); shared.text = "z";',
     };
     expect(Object.entries(LOW2).map(([l, c]) => [l, at(c) !== null])).toEqual(Object.keys(LOW2).map((l) => [l, true]));
+    // mutant pins (the r12 code's own mutants, ~/.cache/scrml/review/s492-fix-s66-grants-r12/mut): a builtin BESIDE a program
+    // method (the holder's class then holds a program function, so only the builtin's `nfn` mark makes the call widen), a
+    // primitive's builtin, a destructured one, `arguments.callee`, a primitive's method, a callback whose return a builtin
+    // hands on, a builtin returning its receiver, a provenance learned only in a later pass, a call of a value nothing
+    // program-made reached, a thenable's rejection, prototypes set by a run-time key / `__proto__:` / a constructor's
+    // `prototype`, an iterator under a computed key, `new.target` itself made a cell value
+    const MUT = {
+      P01: 'const o = { m: [].push, f() {} }; o.m(t); o[0].text = "z";',
+      P02: 'function w(a) { a.text = "z"; } w.h = function () {}; w.c = w.call; w.c(null, t);',
+      P03: 'const o = { c: "".concat, f() {} }; o.c(t);',
+      P04: 'const { push } = []; const o = { push, f() {} }; o.push(t); o[0].text = "z";',
+      P05: 'function f(a, g) { if (a) { a.text = "z"; } else { const c = arguments.callee; c(t); } } f(null, () => 1);',
+      P06: '"x".concat(t);',
+      P07: 'const o = { length: 2, 0: 1, 1: 2, r: [].reduce }; o.r(function (acc, x) { if (acc && acc.text) acc.text = "z"; return t; }, 0);',
+      P13: 'const h = { text: "a" }; const x = { then(res, rej) { rej(h); } }; (async () => { try { await x; } catch (e) { _scrml_reactive_set("ys", e); } })(); h.text = "z";',
+      P15: 'const o = { __proto__: [], f() {} }; o.push(t); o[0].text = "z";',
+      P16: 'const o = { f() {} }; const k = "__pro" + "to__"; o[k] = []; o.push(t); o[0].text = "z";',
+      P17: 'function* g() { yield t; } const x = { ["it" + ""]: g }; for (const v of x) v.text = "z";',
+      P18: 'function F() {} F.h = function () {}; const k = "proto" + "type"; F[k] = []; const i = new F(); i.push(t); i[0].text = "z";',
+      P19: 'const o = { v: {}.valueOf, f() {} }; const r = o.v(); _scrml_reactive_set("ys", r); o.text = "z";',
+      P20: 'function w() { return this; } function later() { const o = { f() {}, length: 0 }; o.g = box.push; o.g(t); o[0].text = "z"; } const box = w.call([]); later();',
+      P21: 'function k(o2) { o2.m(t); o2[0].text = "z"; }',
+      A31b: 'function F() { _scrml_reactive_set("ys", new.target); } new F(); F.q = 1;',
+    };
+    expect(Object.entries(MUT).map(([l, c]) => [l, at(c) !== null])).toEqual(Object.keys(MUT).map((l) => [l, true]));
     // what stays read through: a program function / method the flow created, stored, passed, returned, bound, called with
     // `call` / `apply`, or as a tagged template — no cell value written; builtins handed nothing that reaches a cell
     const NULL = [
