@@ -29,7 +29,14 @@
    directions move the language surface (newly-rejecting / newly-rejecting / semantics-changed), which is
    why this is his call and not ours — the HARD BOUNDARY, not a capacity dodge.
 
-3. **Review debt: 13 OWED** (stable at scan depth 200; see the `review-debt.ts` caveat in §Friction).
+3. **Review debt: 9 OWED, every one of them bryan's by measured partition — do NOT clear them.**
+   #2453 #2444 #2414 #2398 #2409 #2416 #2419 are ALREADY marked by his **OPEN #2463**; #2459 touches
+   `compiler/self-host-v2/` (his live `s492-ci-flakes` lane works the same file) and #2423 is bootstrap
+   parse hygiene at r7. Marking any of them duplicates his review and conflicts his PR. **Check for an
+   open PR already adding markers before writing one.** ⚡ And the floor is **1, and self-referential**:
+   a markers-only PR owes its own marker, so clearing it with another markers-only PR owes another,
+   forever. Break it by BATCHING the marker into a PR that carries other content — which is what the
+   re-wrap PR did for #2478. See §6. (Scan-depth caveat: see the `review-debt.ts` note in §Friction.)
 
 4. **Two leftover inline junction copies** at `compiler/tests/integration/corpus-emit-differential-exit-codes.test.js:128` and `:604` — #2470 centralised the rest into `compiler/tests/helpers/fs-links.js`; these two were out of its blast radius.
 
@@ -39,13 +46,16 @@
 
 - **Policy holds.** impl#1 frozen except ruled carve-outs; no `--no-verify`. Merge authorisation was
   given for THIS session only ("i will be on/off afk, so approving merging on green") — **ask again.**
-- **Merged S494 (6 PRs):**
+- **Merged S494 (9 PRs):**
   - **#2466** `7e49b6846` — text that shows an imported engine follows it (supersedes #2441).
   - **#2467** `9deec89f9` — file the #2436 review MED, retire a stale entry, narrow a carried one.
   - **#2470** `a4f10a4f5` — close the EPERM-junction + EBUSY-teardown classes reddening the local gate.
   - **#2471** `cf861a7cf` — a brace inside a string in a lifted function body is content (supersedes #2468; adopter issue #2334).
   - **#2473** `4d0f06ca3` — a typed map's `@m[k]` is a map read in every position (§59.6). *(See §1.)*
   - **#2474** `6c38ecfa8` — two gap filings, verification status kept distinct per entry.
+  - **#2475** `73ec14572` — the S494 wrap docs (this file, the delta-log, the repointed PICKUP bullet).
+  - **#2477** `de66c38fb` — S494 review markers, debt 21 → 14. *(See §6.)*
+  - **#2478** `f3f53ebdd` — review-debt sweep 17 → 9, the remainder bryan's by partition. *(See §6.)*
 - **Closed as superseded, not merged:** #2441 → #2466 · #2425 → #2468 → #2471 · #2468 itself.
 - **Adopter issue #2334 COMMENTED, deliberately not closed** with landing SHA `cf861a7cf`: their exact
   trigger compiles now, but braces in template literals, regexes, comments and strings *outside* a
@@ -142,3 +152,37 @@ The negative control is what makes it a name-collision finding rather than "comp
 - **Delta-log** — appended at this wrap via the wrap PR, so the merge queue serialises it behind bryan's.
 - **S493 not wrapped as its own session.** S492 was live when S494 booted, so the deferral still bound;
   its residue is folded into this file instead.
+
+## 6. POST-WRAP — the review-debt sweep (owner-requested AFTER the wrap above)
+
+§§0–5 were already written when the owner said *"clean up the rest of the review debt."* Everything here
+happened after them, so **where §6 and an earlier section disagree, §6 is the later state.**
+
+- **Debt arc this session: 13 (boot) → 21 → 14 (#2477) → 17 → 9 (#2478) → 10 → 9 (the re-wrap PR).**
+  Every merge creates its OWN marker debt, so the boot number is stale by wrap. Re-measure at wrap;
+  never quote the boot figure at the end — this session quoted a stale one four times.
+- **Cleared in #2478 after READING each diff:** #2475 #2477 (own wrap artifacts) · #2461 (bryan's S492
+  markers PR, `docs/pr-reviews.md` +60 only, no code) · #2476 #2472 #2469 #2460 (the four bot regens —
+  counter/percentage updates inside generated tables, no hand edit). **#2460's `FAIL 50→34` /
+  `UNSUPPORTED 488→504` shift is regenerated output reflecting merged cases, NOT an edit** — do not
+  reopen it as a regression.
+- **#2462 got a real S239 pass, not a stamp.** It had never had an independent review (S493 landed it
+  and stopped). `_userAsyncModuleOf`'s `mod.startsWith("/")` → `_pathIsAbsolute` is platform-correct,
+  and the cross-drive guard is the part such fixes usually miss: win32 `path.relative` returns an
+  **ABSOLUTE** path when the two sit on different drives, so a `./`-prefix would print
+  `./C:/lib/lib.scrml`. **Executed:** the four touched integration files — 185 pass / 2 skip / 0 fail,
+  611 expects. **Bite-tested:** reverting the fix in place fails exactly the gate it names (69 pass /
+  1 fail, `E-ASYNC-STDLIB-IN-SYNC-CALLBACK names a user-module callee's module`), restoring returns
+  70 / 0 with a clean tree. The PR's proof-claim holds **by execution, not by assertion.**
+- **#2478's own marker is batched into the re-wrap PR** (`verdict=carve-out`) — the regress-breaking
+  move, not a tenth markers-only PR.
+- **⛑ A collision this session CREATED for bryan, already routed.** #2463 appends at EOF of
+  `docs/pr-reviews.md`, where #2477, #2478 and the re-wrap PR have since appended, so it **WILL
+  conflict**; and it now carries a **duplicate `pr=2436` marker**, because #2477 transcribed his review
+  of it. His is authoritative, and `review-debt.ts` only checks presence — so the duplicate is
+  redundant provenance, not a wrong record, and the count is not broken. He resolves it; we do not
+  touch his PR. Note:
+  `scrml-support/handOffs/active-sessions/2026-12-31-from-S494-peter-to-bryan-2463-conflict-and-2436-marker.md`.
+- **Instrument note.** `review-debt.ts` intermittently 502s at `--limit 200`+ (GitHub-side — the graphql
+  budget read 4930/5000, so it is not rate limiting) and **fails CLOSED**, printing *"review debt NOT
+  verified this session"*. That is correct instrument behaviour: retry it, never trust a partial scan.
