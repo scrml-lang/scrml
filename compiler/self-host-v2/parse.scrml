@@ -12481,7 +12481,8 @@ ${
             // it stands in value position, r7)
             const vk: boolean = genValueKwAt(tp, j, open);
             // s492-gen-expr — a member NAME (`e.⏎if`, `e?.⏎given`, `x.y.⏎const`) is never a stop (genMemberNameAt)
-            // — unless it begins a declaration no member name could continue (genMemberDeclAt, s492-gen-expr r2)
+            // — unless it begins a declaration a member name is never followed by (genMemberDeclAt, s492-gen-expr r2): a
+            // declaration word before a binding name (not `as` before a spaced `.` / `/`, the cast — s492-gen-expr r3)
             const mem: boolean = genMemberNameAt(tp, j) && !genMemberDeclAt(tp, j, open);
             if (!mem && genFnAhead(at) && (open.length == 0 || bindNameTok(peekAt(at, 2))) && !vk) return stop;
             if (!mem && open.indexOf("{e") < 0) {
@@ -12658,11 +12659,14 @@ ${
     }
 
     // s492-gen-expr r2 (#2480 S239 review LOW F1) — the member-name reading (genMemberNameAt) gives way when the word
-    // after the dot begins a DECLARATION OR STATEMENT that no member name could continue: a declaration / statement word
-    // (paramListEndsAt) followed by a BINDING NAME (`function next`, `const k`, `let x`, `type T`, `return y`) or a
+    // after the dot begins a DECLARATION OR STATEMENT — a word sequence a member name is never followed by, since a
+    // member then a bare name is no expression: a declaration / statement word (paramListEndsAt) followed by a BINDING NAME (`function next`, `const k`, `let x`, `type T`, `return y`) or a
     // named function's head (`server function next`, namedFnAt). `e.function next` is never well-formed — a member then
     // a bare name — so on that MALFORMED input (a head left dangling at `-> e.` / `= e.` / `-> e?.`) the later
-    // declaration is read, as base read it, and keeps its own diagnostics. Where it gives way:
+    // declaration is read, as base read it, and keeps its own diagnostics. A contextual name that is also an OPERATOR
+    // after an operand is no binding name where its operator reading stands: `as` before a SPACED `.` or `/` is the cast
+    // (genCastAsAt, s492-gen-expr r3) — `e.⏎type as .K` is the member `e.type` cast to `.K`, well-formed, so the member
+    // reading stands there (`e.⏎const as = 1` — `as` a binding name — still gives way). Where it gives way:
     //   - with NO group open (the head outside the author's own brackets: a return / error type) — anywhere, and also a
     //     statement word followed by `(` (`-> e.⏎if (c) { … }`: a call `e.if(c)` is no type, and no value stands there),
     //     and a NAMED generator's head (`-> e.⏎function* next() { … }` — the generator-head stop base took; in a group
@@ -12679,9 +12683,27 @@ ${
         if (open.length == 0 && genFnAhead(at) && bindNameTok(peekAt(at, 2))) return true;
         if (!paramListEndsAt(at)) return false;
         const n: PTok = peekAt(at, 1);
-        const named: boolean = bindNameTok(n) || namedFnAt(at);
+        const named: boolean = !genCastAsAt(at, 1) && (bindNameTok(n) || namedFnAt(at));
         if (open.length == 0) return named || (stmtKeywordAt(at) && tk(n, "("));
         return named && tp.toks[j].line > tokEndLine(tp.toks[j - 1]);
+    }
+
+    // s492-gen-expr r3 (#2480 S239 re-review LOW F1-b) — the token `k` ahead is the CAST operator `as`, not the binding
+    // name `as`: the word `as` followed by a `.` or a `/` with whitespace, a line break or a comment between them (§14.12.6.2
+    // "`as .V` versus `as.member` — adjacency decides" and "`as /re/` versus `as/2`", the §7.2.2 rule 4 precedent: a
+    // SPACED `.` begins the cast's bare variant — one `.` token or a bare-variant `.V` token — and a spaced `/` a regular
+    // expression — a RegexLit, or a lone `/` the lexer left unread). A TOUCHING `.` / `/` reads the name (the lexer's
+    // dotLastKind makes that `as` an Ident, and `touching` says so here too). The other contextual names (§18.5,
+    // isContextualName) have no reading after an operand the member-name test meets: `of` follows a for-BINDER, never a
+    // member (`for (const x of xs)`); `some` follows only the keyword `is`, which is no binding name; `match` opens a
+    // match-expression in PREFIX position only (`return match .A { … }` is a statement, so it keeps giving way);
+    // `from` / `server` / `pure` / `render` / `lin` precede a name or a declaration, never follow an operand.
+    fn genCastAsAt(tp: TP, k: int) -> boolean {
+        const a: PTok = peekAt(tp, k);
+        if (a.cls != TC.Keyword || a.v != "as") return false;
+        const m: PTok = peekAt(tp, k + 1);
+        if (touching(a, m)) return false;
+        return tk(m, ".") || m.cls == TC.Variant || tk(m, "/") || isRegexLit(m);
     }
 
     // A `<` group (genFallbackEnd's kind `a`), and one on top of `open`. (A string literal is kept out of a `for`
