@@ -338,7 +338,9 @@ describe("Q5 fu r1 — arms, types and `<db>` bodies report as the integer twin'
   // `10` `.` `toString()` — the diagnostics of `(10).toString()` — not those of the text `10.toString()`
   test("token-level in `${ }`: `10n.toString()` reads as `(10).toString()`, not as the text `10.toString()`", () => {
     expect(codes(logic("    @s = 10n.toString();"))).toEqual(["E-BIGINT-NOT-IN-SCRML", "E-BOOTSTRAP-UNSUPPORTED"]);
-    expect(codes(logic("    @s = 10.toString();"))).toEqual(["E-PARSE-EXPR", "E-BOOTSTRAP-UNSUPPORTED"]);
+    // (s492-gen-expr r2, #2480 NIT N2: the text's callee is the parse error's Recovered value, and a call of a
+    // Recovered callee is no longer refused a second time — the E-BOOTSTRAP-UNSUPPORTED it had here was that symptom)
+    expect(codes(logic("    @s = 10.toString();"))).toEqual(["E-PARSE-EXPR"]);
     expect(codes(logic("    @s = (10).toString();"))).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
   });
 

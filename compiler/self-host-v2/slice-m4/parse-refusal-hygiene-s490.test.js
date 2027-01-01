@@ -1351,6 +1351,9 @@ describe("s492-gen-expr r2 — after a dangling member dot, a declaration word b
     cut("function* g() -> e?.", NX, NXE);                                          // k_ret_optdot_then_decl
     cut("function* g() -> e.", "const k: int = \"kk\";", "E-TYPE-031@\"kk\"");      // k_ret_dot_then_const
     cut("function* g() -> e.", "if (true) { const k: int = \"kk\"; }", "E-TYPE-031@\"kk\"");   // k_ret_dot_then_if
+    cut("function* g() -> e.", "let k: int = \"kk\";", "E-TYPE-031@\"kk\"");
+    cut("function* g() -> e.", NX.replace("function", "fn"), NXE);
+    cut("function* g() -> e.", "server " + NX, NXE);                              // `server` before `function` (namedFnAt)
   });
   test("no group open — a later generator declaration keeps its own refusal (k_ret_dot_then_decl_body)", () => {
     const h = "function* h() {\n  yield 1;\n}";
@@ -1459,6 +1462,20 @@ describe("s492-gen-expr — a generator EXPRESSION (`function* (…) { … }`, `
     const src = R(`const g = ${d};`);
     expect(shown(src).sort()).toEqual([UNS + "@" + d, Q, T031].sort());
     expect(errs(src).find((x) => x.code === UNS).message).toContain(READ);
+  });
+  test("r2 (NIT N2): an IIFE `(function* () { … })()` — the call of the refused value is not refused again; its arguments are read", () => {
+    ge(`(${Y})();\nconst zz: int = undeclaredZ;`, Y, ["E-SCOPE-001@undeclaredZ"]);
+    ge(`(${Y})(undeclaredArg);`, Y, ["E-SCOPE-001@undeclaredArg"]);   // (a30b8e63d: a second refusal, the argument unread)
+    ge("(fn* () {\n  yield 1;\n})(1);", "fn* () {\n  yield 1;\n}");
+    // an untyped `const` holding the call gets no "write the type" report for the refused callee (recoveredCall)
+    ge(`const r = (${Y})();`, Y);
+    ge(`const r: int = (${Y})();`, Y);
+    ge(`function m() -> int {\n  const r = (${Y})();\n  return 1;\n}`, Y);
+  });
+  test("r2 (NIT N2): any Recovered callee — a refused regex literal `(/re/)()` — likewise; a call of a value that is NOT refused still is", () => {
+    const src = R("const r = (/re/)();");
+    expect(shown(src).sort()).toEqual([UNS + "@/re/", Q, T031].sort());
+    expect(shown(R("(1)();"))).toContain(UNS + "@(1)()");
   });
   test("RESIDUAL (not this construct): a `yield` in a PLAIN function still fires the D28 `yield` row and drops the markup's E-SCOPE-001 (g-boot-plain-fn-yield-row-drops-scope-s492)", () => {
     expect(shown(R("function h() -> int {\n  yield 1;\n  return 1;\n}"))).toEqual([UNS + "@yield", T031]);
