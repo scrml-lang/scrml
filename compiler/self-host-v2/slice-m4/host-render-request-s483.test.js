@@ -1099,7 +1099,7 @@ describe("s483 fix r4 — a frame is a yield, a skipped retry runs again later, 
       await macrotask(150);
       expect(runs).toBe(settled);                    // nothing more to show: no further runs
     });
-  });
+  }, 30000);                                         // s492-stall-flakes2: room for the 10 s wait above
 
   test("LOW-1 (#2123 r3 review, probe slow_rerun): a loop whose every lap is slow stops about twice the bound in — the re-run count no longer applies there", async () => {
     globalThis.__scrml_render_stall_ms = 50;
