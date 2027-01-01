@@ -7497,7 +7497,9 @@ export function inPlaceMutationSite(src, exempt) {
  * compiler/src/runtime-template.js (impl#1 is frozen; a §38x pin fails if a modelled function leaves the template); (2)
  * that the emitted JS is the program that runs (the compile is impl#1's own, zero errors — tapeProgramRefusal); (3) that
  * no builtin the program's values reach is rebound (hostRebindSiteJs over the same artifacts, prototypeTouchSite over
- * the text). It does NOT rest on any text reading of the source.
+ * the text). It does NOT rest on any text reading of the source. s492-fix-s66-grants-r13: (4) the host allow-list
+ * CR_HOST_RESULT_SAFE, by method name (the host's objects are one class: a host call whose result is used is admitted
+ * only for a name checked to hand back no prototype, accessor or constructor).
  */
 const CR_GLOBAL_NAMES = new Set(["_scrml_g", "globalThis", "window", "self"]);
 /**
@@ -8399,11 +8401,13 @@ export function cellReachSiteJs(js, hostFiles = [], exemptStubs = new Set()) {
   //   (thenables) a value a promise resolves to (an `await`, an async return, a `then` callback's return) that holds a
   //        program function may be a thenable: the engine calls its `then` with resolve / reject functions, whose
   //        arguments become the resolution (and a rejection) — LOW-1 A5;
-  //   and the builtins modelled exactly (kept from r11): Function.prototype's `call` / `apply` / `bind` on a program
-  //   function (the receiver's signature gets the first argument as `this` and the rest as parameters — `apply`'s: what
-  //   its array holds; the result its return value or, `bind`, the function); Object.prototype's `valueOf` /
-  //   `constructor` (the receiver / an argument as the result); `__defineGetter__` / `__defineSetter__` (a function
-  //   argument installed as an accessor of the receiver).
+  //   and the builtins modelled exactly: Function.prototype's `call` / `apply` / `bind` on a PROVABLE program function
+  //   (the receiver's signature gets the first argument as `this` and the rest as parameters — `apply`'s: what its array
+  //   holds; the result its return value or, `bind`, the function); s492-fix-s66-grants-r13: of Object.prototype's, only
+  //   the PROVEN ones (CR_OBJECT_PROTO_PROVEN — `valueOf`'s result is the receiver) and `__defineGetter__` /
+  //   `__defineSetter__` installing a PROGRAM function (an accessor of the receiver); every other one is widened.
+  //   r13 turns the rule into an ALLOW-LIST (see mayRunBuiltin): a call is read through only where a proof says it runs
+  //   program code, and every value a builtin, the host or the runtime hands back is marked `nfn`.
   // Each entry is processed at most once per kind (a thenable class once per root), so the passes are bounded by the
   // entries; a flow still moving after 64 passes refuses (fail closed) ----
   const progFn = (x) => { if (x < 0) return false; const k = find(x); return fnv[k] === 1 && !nfn[k] && !host[k] && !ctor[k]; };
