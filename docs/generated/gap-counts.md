@@ -12,8 +12,8 @@ PR's own ledger edits.
 | Severity | Open (owed by impl#1, the TS compiler) | Carried (owed by the bootstrap; xfail on impl#1) |
 |---|---|---|
 <!-- @generated:gap-counts START (do not edit — `bun scripts/state.ts --write`) -->
-| HIGH | 287 | 6 |
-| MED | 815 | 32 |
-| LOW | 968 | 55 |
+| HIGH | 291 | 6 |
+| MED | 820 | 31 |
+| LOW | 970 | 55 |
 | Nominal (spec-ahead-of-impl) | 7 | 0 |
 <!-- @generated:gap-counts END -->

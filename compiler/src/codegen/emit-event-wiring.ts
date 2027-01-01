@@ -614,7 +614,18 @@ export function emitEventWiring(ctx: CompileContext, fnNameMap: Map<string, stri
   // §17.1 / §17.1.2 — the `if=` condition lowering lives in `if-gate-condition.ts` so a
   // structural element gated INSIDE an `<each>` row (emit-each.ts) lowers its predicate
   // through the SAME functions as the mount controller and the display toggle here.
-  const ifGateEnv = (): IfGateLoweringEnv => ({ derivedNames: ctx.derivedNames, synthCellKeys: ctx.synthCellKeys, encodingCtx, requestIds });
+  // §59.6 / §59.12 (S494) — `mapVarNames` / `setVarNames` / `orderedMapVarNames`
+  // are collected below (with `requestIds`, which this closure already reads the
+  // same way); the closure is only ever INVOKED after that, at the toggle sites.
+  const ifGateEnv = (): IfGateLoweringEnv => ({
+    derivedNames: ctx.derivedNames,
+    synthCellKeys: ctx.synthCellKeys,
+    encodingCtx,
+    requestIds,
+    mapVarNames,
+    setVarNames,
+    orderedMapVarNames,
+  });
   function computeDisplayToggleCondition(b: IfGateConditionFields): { conditionCode: string; subscribeVars: string[] } | null {
     return lowerDisplayToggleCondition(b, ifGateEnv());
   }

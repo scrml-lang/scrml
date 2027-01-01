@@ -10,6 +10,7 @@
  */
 import { describe, test, expect, afterAll } from "bun:test";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, renameSync, symlinkSync, copyFileSync } from "fs";
+import { CAN_FILE_SYMLINK } from "../helpers/fs-links.js";
 import { join } from "path";
 import { tmpdir } from "os";
 import { spawnSync } from "child_process";
@@ -148,8 +149,14 @@ describe("scripts/bot-owned-untouched.sh", () => {
     expect(s.check().rc).toBe(0);
   });
 
-  // POSIX only: a symlink needs a privilege on Windows (and core.symlinks=false there checks it out as text).
-  test.skipIf(process.platform === "win32")("BITE (S474 r1 F3): a bot-owned file replaced by a SYMLINK (type change) → 1", () => {
+  // S494 — gated by CAPABILITY, not by platform. This case asserts on a git TYPE CHANGE (mode 120000),
+  // so it needs a real FILE symlink: a junction is directory-only, and git would record a junction as a
+  // directory, not as the `T` this asserts. `CAN_FILE_SYMLINK` probes for SeCreateSymbolicLinkPrivilege,
+  // so a Windows box with Developer Mode on runs this case and an unelevated one gives up exactly the
+  // one assertion the OS refuses — never "win32 is excused" (see helpers/fs-links.js).
+  // Caveat on a Dev-Mode Windows box: git additionally needs core.symlinks=true, which it auto-detects
+  // from the same OS capability the probe measures, so the two agree in practice.
+  test.skipIf(!CAN_FILE_SYMLINK)("BITE (S474 r1 F3): a bot-owned file replaced by a SYMLINK (type change) → 1", () => {
     const s = sandbox();
     rmSync(join(s.root, "docs/generated/gap-counts.md"));
     symlinkSync("../known-gaps.md", join(s.root, "docs/generated/gap-counts.md"));

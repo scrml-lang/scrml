@@ -22,6 +22,7 @@ import { resolve, dirname, join } from "path";
 import { writeFileSync, rmSync, existsSync, mkdirSync } from "fs";
 
 import { compileScrml } from "../../src/api.js";
+import { perRunTmp } from "../helpers/per-run-tmp.js";
 
 // Executed-DB tests (compile, then a real driver round-trip) and the hooks that build them
 // declare their own budget: bun's 5 s default is too tight on the slow Windows CI runner
@@ -29,15 +30,20 @@ import { compileScrml } from "../../src/api.js";
 const EXECUTED_DB_TIMEOUT_MS = 30_000;
 
 const testDir = dirname(fileURLToPath(new URL(import.meta.url)));
-const TMP_ROOT = resolve(testDir, "_tmp_session_secure_b4b5");
+// S494 — a PER-RUN scratch root (helpers/per-run-tmp.js, the S438 remedy). The fixed `_tmp_*` path
+// below was removed by an `afterAll` `rmSync`, which throws EBUSY on Windows because this file imports
+// an emitted `app.server.js` whose bun:sqlite handles stay open for the life of the process. That threw
+// from a teardown hook, so the WHOLE FILE reported as an unnamed FAILING test with every assertion in it
+// already green — and the un-removed scratch then made the NEXT run's `CREATE TABLE` fail on rows left
+// behind, so a correct change read as a regression. `perRunTmp` gives each run its own subdirectory,
+// sweeps earlier runs' leftovers at setup (skipping any a LIVE process still holds) and tolerates the
+// held handle at teardown.
+const _tmp = perRunTmp(resolve(testDir, "_tmp_session_secure_b4b5"));
+const TMP_ROOT = _tmp.root;
 let tmpCounter = 0;
 
-beforeAll(() => {
-  if (!existsSync(TMP_ROOT)) mkdirSync(TMP_ROOT, { recursive: true });
-});
-afterAll(() => {
-  if (existsSync(TMP_ROOT)) rmSync(TMP_ROOT, { recursive: true, force: true });
-});
+beforeAll(_tmp.setup);
+afterAll(_tmp.teardown);
 
 function compile(scrmlSource, testName) {
   const tag = `${testName}-${++tmpCounter}`;

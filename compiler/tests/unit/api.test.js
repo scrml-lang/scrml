@@ -14,7 +14,11 @@
  */
 
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
-import { mkdirSync, writeFileSync, rmSync, existsSync, symlinkSync } from "fs";
+import { mkdirSync, writeFileSync, rmSync, existsSync } from "fs";
+// S494 — a DIRECTORY link, so win32 gets a junction and the case actually runs there
+// (type "dir" needed the symlink privilege, so the try/catch below swallowed it and the
+// assertion held vacuously on every unelevated clone). See helpers/fs-links.js.
+import { dirLink } from "../helpers/fs-links.js";
 import { join, resolve, sep } from "path";
 import { compileScrml, scanDirectory } from "../../src/api.js";
 
@@ -204,10 +208,11 @@ describe("scanDirectory", () => {
     writeFileSync(join(realExternal, "external.scrml"), 'p "external"\n');
     const linkPath = join(FIXTURE_DIR, "linked");
     try {
-      symlinkSync(resolve(realExternal), linkPath, "dir");
+      dirLink(resolve(realExternal), linkPath);
     } catch {
-      // Some platforms/CI forbid symlink creation without privilege; the
-      // assertion below still holds trivially (no symlink → nothing followed).
+      // A junction needs no privilege on win32 and a "dir" symlink is free on POSIX, so this is
+      // now reached only on a platform that forbids BOTH; the assertion below then holds
+      // trivially (no symlink → nothing followed) rather than failing for the wrong reason.
     }
     const files = scanDirectory(FIXTURE_DIR);
     expect(files.some(f => f.includes("external.scrml"))).toBe(false);

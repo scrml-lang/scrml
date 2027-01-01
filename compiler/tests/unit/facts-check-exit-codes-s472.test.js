@@ -18,9 +18,12 @@
 
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import {
-  mkdtempSync, mkdirSync, symlinkSync, readdirSync, copyFileSync, writeFileSync, readFileSync,
+  mkdtempSync, mkdirSync, readdirSync, copyFileSync, writeFileSync, readFileSync,
   rmSync, chmodSync,
 } from "fs";
+// S494 — win32: a DIRECTORY entry is mirrored as a junction (no privilege), a FILE entry is copied;
+// the dangling link below is a junction too. See helpers/fs-links.js for why, and why not a win32 skip.
+import { dirLink, mirrorEntry } from "../helpers/fs-links.js";
 import { join } from "path";
 import { tmpdir } from "os";
 import { spawnSync } from "child_process";
@@ -39,17 +42,19 @@ function mirror({ dangling = false, factsMd = null, factsMdIsDir = false } = {})
   const SPECIAL = new Set(["scripts", "stdlib", "docs", ".git", "node_modules"]);
   for (const e of readdirSync(REPO)) {
     if (SPECIAL.has(e)) continue;
-    symlinkSync(join(REPO, e), join(root, e));
+    mirrorEntry(join(REPO, e), join(root, e));
   }
   mkdirSync(join(root, "scripts"));
   copyFileSync(join(REPO, "scripts/facts.ts"), join(root, "scripts/facts.ts"));
   mkdirSync(join(root, "stdlib"));
-  for (const e of readdirSync(join(REPO, "stdlib"))) symlinkSync(join(REPO, "stdlib", e), join(root, "stdlib", e));
-  if (dangling) symlinkSync(join(root, "nowhere"), join(root, "stdlib", "dangling"));
+  for (const e of readdirSync(join(REPO, "stdlib"))) mirrorEntry(join(REPO, "stdlib", e), join(root, "stdlib", e));
+  // a DANGLING link — the subject of the exit-5 case. A dangling junction reproduces it exactly:
+  // created without privilege, `realpath` gives ENOENT, so facts.ts refuses for the same reason.
+  if (dangling) dirLink(join(root, "nowhere"), join(root, "stdlib", "dangling"));
   mkdirSync(join(root, "docs"));
   for (const e of readdirSync(join(REPO, "docs"))) {
     if (e === "FACTS.md") continue;
-    symlinkSync(join(REPO, "docs", e), join(root, "docs", e));
+    mirrorEntry(join(REPO, "docs", e), join(root, "docs", e));
   }
   if (factsMdIsDir) mkdirSync(join(root, "docs/FACTS.md"));
   else writeFileSync(join(root, "docs/FACTS.md"), factsMd ?? readFileSync(join(REPO, "docs/FACTS.md"), "utf8"));
@@ -72,6 +77,12 @@ describe("facts.ts --check — exit codes (S472)", () => {
     for (const r of roots) rmSync(r, { recursive: true, force: true });
   });
 
+  // S494 — a DECLARED timeout, per the repo convention for long tests (bun's default per-test budget is
+  // 5000 ms). This is the only case in the file that spawns facts.ts TWICE over a full repo mirror.
+  // MEASURED here: building the mirror is 35 ms, but ONE `facts.ts --check` over it is ~1,365 ms, so the
+  // case runs ~2.8 s alone and crossed 5,000 ms under the 6-way sharded pre-push run — a load-dependent
+  // red that has nothing to do with what it asserts. (It was previously masked: the mirror threw EPERM
+  // on win32 before it ever got here.) Not a budget raised globally; the other cases keep the default.
   test("a current mirror passes (exit 0) — the mirror measures the real tree", () => {
     // The real FACTS.md may be stale on a branch (the bot regenerates main), so regenerate the
     // mirror's copy first, then check it.
@@ -79,7 +90,7 @@ describe("facts.ts --check — exit codes (S472)", () => {
     const w = spawnSync("bun", [join(root, "scripts/facts.ts"), "--write"], { cwd: root, encoding: "utf8" });
     expect(w.status).toBe(0);
     expect(runFacts(root).rc).toBe(0);
-  });
+  }, 30_000);
 
   test("STALE exits 4 — a dedicated code, never 1 (bun's uncaught-exception code)", () => {
     const real = readFileSync(join(REPO, "docs/FACTS.md"), "utf8");
