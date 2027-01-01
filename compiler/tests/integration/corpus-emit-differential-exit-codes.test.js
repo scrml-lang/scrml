@@ -67,8 +67,8 @@
  *
  * ⛑ WINDOWS. The recovered file called `symlinkSync(REPO, linkRoot, "dir")`, which needs
  * SeCreateSymbolicLinkPrivilege on win32 — it threw EPERM in `beforeAll` and took the WHOLE file
- * down, 0 pass / 1 fail, so no case in it had ever run on a Windows clone. Now a junction there;
- * see the note at `linkRoot`.
+ * down, 0 pass / 1 fail, so no case in it had ever run on a Windows clone. Both directory links in
+ * this file now go through `dirLink` (`../helpers/fs-links.js`).
  *
  * ⛑ S419 — THE S417 VERDICT FLOOR HAD ONE MUTATION DETECTOR FOR A TWELVE-TERM SUM.
  * `findings` in the script sums twelve difference kinds, and both S417 `toBe(1)` cases built only an
@@ -91,10 +91,11 @@
  */
 import { test, expect, beforeAll, afterAll } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { readFileSync, writeFileSync, mkdtempSync, mkdirSync, rmSync, existsSync, symlinkSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdtempSync, mkdirSync, rmSync, existsSync } from "node:fs";
 import { join, dirname, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
+import { dirLink } from "../helpers/fs-links.js";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const SCRIPT = join(REPO, "scripts/corpus-emit-differential.ts");
@@ -111,13 +112,10 @@ let baseManifest; // a real, clean capture — the fixture every case is derived
  * `git rev-parse HEAD` inside it still answers with this checkout's revision. That is the cheapest
  * honest way to reach the later branches without a second clone.
  *
- * ⛑ WINDOWS — `"junction"`, NOT `"dir"`. A `"dir"` symlink needs SeCreateSymbolicLinkPrivilege
- * (elevation or Developer Mode) on win32, so `symlinkSync` threw EPERM in `beforeAll` and took the
- * WHOLE FILE down: 0 pass / 1 fail, no case in this file ever ran on a Windows clone. A junction is
- * a directory reparse point, needs no privilege, and gives the same property this fixture wants — a
- * distinct absolute path string resolving to the same checkout. Junctions are directory-only and
- * absolute-only, which is exactly this use. On POSIX the `type` argument is ignored, so the one
- * expression is correct on both platforms.
+ * ⛑ WINDOWS. This fixture needs a distinct absolute path string that resolves to the same checkout.
+ * `dirLink` (`../helpers/fs-links.js`) gives exactly that and needs no privilege on win32. The
+ * junction-vs-`"dir"`-symlink rationale, and the win32 measurements behind it, live in that module’s
+ * header — spelling the ternary out here was a copy of knowledge, not of code.
  */
 let linkRoot;
 let stubRoot;
@@ -125,7 +123,7 @@ let stubRoot;
 beforeAll(() => {
   tmp = mkdtempSync(join(tmpdir(), "ced-exit-codes-"));
   linkRoot = join(tmp, "root-link");
-  symlinkSync(REPO, linkRoot, process.platform === "win32" ? "junction" : "dir");
+  dirLink(REPO, linkRoot);
   const r = spawnSync(
     "bun",
     [SCRIPT, "capture", "--compiler-root", REPO, "--label", "fixture",
@@ -601,7 +599,7 @@ test("a compiler root that IS its own git toplevel records that repo's HEAD (pos
 
 test("a compiler root reached through a junction/symlink to its own toplevel still records the real HEAD", () => {
   const link = join(tmp, "outer-link");
-  symlinkSync(outer, link, process.platform === "win32" ? "junction" : "dir");
+  dirLink(outer, link);
   const { code, out, manifestPath } = runCapture("rev-link", "--compiler-root", link, "--roots", "src", "--concurrency", "1");
   expect(code, out).toBe(0);
   expect(JSON.parse(readFileSync(manifestPath, "utf8")).revision).toBe(outerHead);
