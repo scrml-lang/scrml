@@ -9065,6 +9065,20 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
       "a primitive method's result": 'const a = "x".split(""); a.q = t; a.q.text = "z";',
       "a primitive method's result, by a symbol method": 'const sep = { [Symbol.split]: () => t }; const r = "x".split(sep); r.text = "z";',
     });
+    // a caught value may BE a value the host or a builtin holds (it is unified with the host's objects; a generator's
+    // builtin `throw(v)` hands `v` to its body's `catch`) — and the r13 code's mutant pins (~/.cache/scrml/review/
+    // s492-fix-s66-grants-r13/mut): a widened call's result marked, a primitive method's result aliasing what a symbol
+    // method returned, `Function` handed to a builtin, a runtime disposer never program code
+    refused({
+      "a host promise's rejection, caught and written": 'const h = {}; const p = new Promise((res, rej) => rej(h)); (async () => { try { await p; } catch (e) { e.q = t; } })(); h.q.text = "z";',
+      "a host-rejected builtin, caught and called": 'const o = { g() {}, length: 0 }; const p = new Promise((res, rej) => rej([].push)); (async () => { try { await p; } catch (e) { o.m = e; o.m(t); o[0].text = "z"; } })();',
+      "generator.throw hands its argument to the body's catch": 'const h = {}; function* g() { try { yield 1; } catch (e) { e.q = t; } } const it = g(); it.next(); it.throw(h); h.q.text = "z";',
+      "a thrown program object written through the catch": 'const h = { g() {} }; try { throw h; } catch (e) { e.m = [].push; } h.m(t); h[0].text = "z";',
+      "M03 a widened call's result (sloppy f.caller())": 'let once = 0; function h() { if (once++) return [].push; w(); } function w() { const f = w.caller(); const o = { g() {}, length: 0, m: f }; o.m(t); o[0].text = "z"; } h();',
+      "M13 a primitive method's result aliases a symbol method's return": 'const h = {}; const sep = { [Symbol.split]: () => h }; const r = "x".split(sep); r.q = t; h.q.text = "z";',
+      "M15 Function handed to a builtin": 'function w() {} const F = w.constructor; ["x"].forEach(F);',
+      "M14 a runtime disposer": 'const d = _scrml_effect(function () {}); const o = { g() {}, d }; o.d(t);',
+    });
     // the r12 review's LOW-1 pins: a constructor's replaced `prototype`; sloppy `f.caller` (the emitted client JS is a
     // classic script — no "use strict" — so `caller` is the calling function); a symbol-keyed class generator;
     // a rest pattern over a custom iterator; Object.prototype / String.prototype reached from a primitive

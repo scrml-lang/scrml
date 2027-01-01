@@ -7643,6 +7643,7 @@ export function cellReachSiteJs(js, hostFiles = [], exemptStubs = new Set()) {
   // key built at run time — a symbol-keyed protocol method such as an iterator among them)
   const parent = [], cell = [], host = [], np = [], fnv = [], ctor = [], nfn = [], pu = [], ck = [], ct = [], lam = [], res = [];
   const lams = [];
+  const genObjs = []; // s492-fix-s66-grants-r13: each generator function's iterator object (its `throw(v)` hands `v` to the body's `catch`)
   const mk = (c = 0, h = 0, n = 0) => { const i = parent.length; parent.push(i); cell.push(c); host.push(h); np.push(n | h | c); fnv.push(0); ctor.push(0); nfn.push(0); pu.push(0); ck.push(0); ct.push(-1); lam.push(-1); res.push(-1); return i; };
   const find = (i) => { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
   const work = [];
@@ -7692,6 +7693,10 @@ export function cellReachSiteJs(js, hostFiles = [], exemptStubs = new Set()) {
   const CELLS = mk(1, 0); selfRefs(CELLS); drain();
   const REJECT = fresh(1); // every thrown value / rejection reason
   nfn[REJECT] = 1; // s492-fix-s66-grants-r13: a caught value may be one a builtin or the host threw or rejected with
+  // s492-fix-s66-grants-r13: and it may BE one the host holds — a host promise's rejection (`new Promise((res, rej) =>
+  // rej(h))`), an exception the host throws: a caught value is a host value (a cell value thrown, or written into one,
+  // reaches the host's objects and refuses), and every thrown program value is handed to the host
+  union(REJECT, GLOBAL);
   const MODULES = fresh(); // the program's own module registry / exports (a plain program object)
   const REG_EACH = fresh(1); // the runtime's `<each>` renderer registry: it calls what it holds with no argument
   lamOf(ctOf(REG_EACH));
@@ -7765,7 +7770,7 @@ export function cellReachSiteJs(js, hostFiles = [], exemptStubs = new Set()) {
     // its return value and the values sent into it
     let Rl = R;
     if (n.async && !n.generator) { Rl = fresh(1); res[Rl] = R; }
-    else if (n.generator) { Rl = fresh(1); ct[Rl] = R; if (n.async) res[Rl] = R; }
+    else if (n.generator) { Rl = fresh(1); ct[Rl] = R; if (n.async) res[Rl] = R; genObjs.push(Rl); }
     // an arrow's `this` is its enclosing function's (T, unified in pass 2): the `this` a call hands it goes nowhere
     const arrow = n.type === "ArrowFunctionExpression";
     L.push(Rl, arrow ? mk() : T);
@@ -8471,11 +8476,15 @@ export function cellReachSiteJs(js, hostFiles = [], exemptStubs = new Set()) {
     all = union(all, ctOf(all));
     for (const s of lamOf(all)) union(s, all);
     all = find(all);
+    wideAll.push(all);
     nfn[all] = 1; pu[all] = 1;
     sites.push([e.pi, e.at, all, WIDE, 0]);
     sites.push([e.pi, e.at, all, WIDE_CTOR, 3]);
   };
   const thenDone = new Set();
+  // s492-fix-s66-grants-r13: a generator object in a widened class may have its builtin `throw(v)` called, which hands
+  // `v` to the generator body's `catch` (a caught value: REJECT) — linked in the fixed point (classes still merge)
+  const wideAll = [], genLinked = new Set();
   for (let pass = 0, moved = true; moved; pass++) {
     if (pass > 64) return { label: progs[0]?.label ?? "", at: 0, why: "the compiled program's value flow did not settle (its in-place writes are unread)" };
     moved = false;
@@ -8511,6 +8520,10 @@ export function cellReachSiteJs(js, hostFiles = [], exemptStubs = new Set()) {
       for (let k = 0; k <= CR_POS; k++) { union(LF[k], r); union(LF[k], REJECT); }
       for (let k = 0; k <= CR_POS; k++) union(L[k], RF);
       union(L[CR_THIS], r);
+    }
+    if (genObjs.length && wideAll.length) {
+      const wr = new Set(wideAll.map(find));
+      for (const g of genObjs) if (!genLinked.has(g) && wr.has(find(g))) { genLinked.add(g); moved = true; union(g, REJECT); }
     }
     for (const e of invokes) {
       if (!(e.done & 1) && mayRunBuiltin(e)) { e.done |= 1; moved = true; widen(e); }
