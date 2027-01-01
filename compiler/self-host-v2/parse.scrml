@@ -12482,7 +12482,7 @@ ${
             const vk: boolean = genValueKwAt(tp, j, open);
             // s492-gen-expr — a member NAME (`e.⏎if`, `e?.⏎given`, `x.y.⏎const`) is never a stop (genMemberNameAt)
             // — unless it begins a declaration a member name is never followed by (genMemberDeclAt, s492-gen-expr r2): a
-            // declaration word before a binding name (not `as` before a spaced `.` / `/`, the cast — s492-gen-expr r3)
+            // declaration word before a binding name (not `as` before a spaced `.` / `/`, the operator — s492-gen-expr r3)
             const mem: boolean = genMemberNameAt(tp, j) && !genMemberDeclAt(tp, j, open);
             if (!mem && genFnAhead(at) && (open.length == 0 || bindNameTok(peekAt(at, 2))) && !vk) return stop;
             if (!mem && open.indexOf("{e") < 0) {
@@ -12664,7 +12664,7 @@ ${
     // named function's head (`server function next`, namedFnAt). `e.function next` is never well-formed — a member then
     // a bare name — so on that MALFORMED input (a head left dangling at `-> e.` / `= e.` / `-> e?.`) the later
     // declaration is read, as base read it, and keeps its own diagnostics. A contextual name that is also an OPERATOR
-    // after an operand is no binding name where its operator reading stands: `as` before a SPACED `.` or `/` is the cast
+    // after an operand is no binding name where its operator reading stands: `as` before a SPACED `.` or `/` is the operator
     // (genCastAsAt, s492-gen-expr r3) — `e.⏎type as .K` is the member `e.type` cast to `.K`, well-formed, so the member
     // reading stands there (`e.⏎const as = 1` — `as` a binding name — still gives way). Where it gives way:
     //   - with NO group open (the head outside the author's own brackets: a return / error type) — anywhere, and also a
@@ -12688,12 +12688,20 @@ ${
         return named && tp.toks[j].line > tokEndLine(tp.toks[j - 1]);
     }
 
-    // s492-gen-expr r3 (#2480 S239 re-review LOW F1-b) — the token `k` ahead is the CAST operator `as`, not the binding
+    // s492-gen-expr r3 (#2480 S239 re-review LOW F1-b) — the token `k` ahead is the OPERATOR `as`, not the binding
     // name `as`: the word `as` followed by a `.` or a `/` with whitespace, a line break or a comment between them (§14.12.6.2
     // "`as .V` versus `as.member` — adjacency decides" and "`as /re/` versus `as/2`", the §7.2.2 rule 4 precedent: a
     // SPACED `.` begins the cast's bare variant — a bare-variant `.V` token, or a `.` token (`as . K`) — and a spaced `/`
-    // a regular expression — a RegexLit, or the one-character `/` the lexer's unterminated-regex scan leaves at a line
-    // end (`as /⏎`), which isRegexLit does not count). A TOUCHING `.` / `/` reads the name: the lexer still emits `as` as
+    // begins a regular-expression literal — a RegexLit, or the one-character `/` the lexer's unterminated-regex scan
+    // leaves at a line end (`as /⏎`), which isRegexLit does not count). Only the `.` spelling is a CAST: §14.12.6.2
+    // says no more of the `/` than that it begins a regular-expression literal, so `as /re/` is the operator `as`
+    // with an operand that is no cast target — malformed, but no binding name either (s492-gen-head). A multi-character
+    // UNTERMINATED literal (`as / 2) {`, `as /= 2) {` — the lexer's scan runs to the line end) counts too, and it
+    // swallows the `)` / `{` written after it on its line, so the refusal's extent ends inside the body and the next
+    // declaration reads a stray `}` (E-PARSE-TRAILING; the markup's E-SCOPE-001 kept): malformed input's behaviour,
+    // pinned. Counting only a TERMINATED literal was measured and is worse (the refusal is cut at `e.`, the swallowed
+    // brackets are then read as code, and both the next declaration's error and the markup's E-SCOPE-001 are lost).
+    // A TOUCHING `.` / `/` reads the name: the lexer still emits `as` as
     // a Keyword token there (its dotLastKind only decides how the `.` / `/` after it is read), so `touching` decides it
     // here, as the rule does. The other contextual names (§18.5,
     // isContextualName) have no reading after an operand the member-name test meets: `of` follows a for-BINDER, never a
@@ -12749,7 +12757,14 @@ ${
     // A line that begins at toks[j] with no group open goes on with the head when the line before ends in a token
     // that wants more (`!`, `:`, `|`, `&`, `,`, `=`, `.`, `<`, `(`, a `->`) or the line begins with one that
     // continues a head (`{` — a body written on its own line —, `->`, `!`, `|`, `&`, `<`, `:`, `=`, `.`, `?`,
-    // `(`, `route`).
+    // `(`, `route`) — a line-leading `.` either as the `.` token or as the bare-variant token `.K` the lexer makes
+    // of a `.` in value position (s492-gen-head: §7.2.2 rule 4, "a line that starts with … `.` … continues the
+    // expression on the line above" — the lexer's spelling of the `.` does not change that; `-> e.⏎type as⏎.K`,
+    // `-> x as⏎.K` are one head, §14.12.6.2 reading `as⏎.K` as the cast). A line-leading REGULAR-EXPRESSION literal
+    // (`-> e.⏎type as⏎/re/`) is NOT a continuation here: rule 4's line starts are an operator, `.`, `?.`, `?` and `:`
+    // (and the RULED `!{`, `is given` / `is not`), and a regular expression is an operand — `as` followed by one has
+    // no SPEC cast reading (§14.12.6.2 only says a spaced `/` after `as` begins the literal), so the head is
+    // malformed and the stop stands (the file is refused either way).
     fn genHeadGoesOn(tp: TP, j: int) -> boolean {
         const p: PTok = tp.toks[j - 1];
         const x: PTok = tp.toks[j];
@@ -12760,6 +12775,7 @@ ${
         if (x.cls == TC.Punct) {
             for (const s of ["{", "-", "!", "|", "&", "<", ":", "=", ".", "?", "("]) { if (tk(x, s)) return true; }
         }
+        if (x.cls == TC.Variant) return true;
         return isWord(tpAtTok(tp, j), "route");
     }
 
