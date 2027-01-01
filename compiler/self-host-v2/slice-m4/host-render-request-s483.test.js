@@ -938,11 +938,11 @@ describe("s483 fix r4 — a frame is a yield, a skipped retry runs again later, 
     }
     const scope = fresh.root.child();
     const logged = [];
-    logged.at = [];                                  // performance.now() of each log (s492-stall-flakes2)
+    const loggedAt = [];                             // performance.now() of each log (s492-stall-flakes2)
     const savedErr = console.error;
-    console.error = (...a) => { logged.at.push(performance.now()); logged.push(a.join(" ")); };
+    console.error = (...a) => { loggedAt.push(performance.now()); logged.push(a.join(" ")); };
     try {
-      await fn(fresh, scope, logged);
+      await fn(fresh, scope, logged, loggedAt);
     } finally {
       console.error = savedErr;
       teardown();
@@ -970,8 +970,9 @@ describe("s483 fix r4 — a frame is a yield, a skipped retry runs again later, 
   //   - the skip came the bound or more after the watch began (the clock stopped it, not a count);
   //   - it came before the count ran out only if the watch was past TWICE the bound (the slow-lap rule).
   // The last one keeps the old pin's bite at normal speed (a runtime that skips re-run 2 or 3 early — e.g. the
-  // slow-lap rule at one bound — logs at ~40-60 ms, under twice the bound); under the quota it cannot be told from
-  // the runtime doing nothing wrong, and no time-free assertion could tell it.
+  // slow-lap rule at one bound — logs at ~40-60 ms, under twice the bound); under the quota a WALL-clock test cannot
+  // tell it from the runtime doing nothing wrong. The exact trip point is pinned, at any speed, under a FAKE clock
+  // by "the trip point of a slow chain, under a fake clock" (below).
   function stoppedInWatch({ first, shown, t0, logAt, bound }) {
     const reRuns = shown - first;
     expect(reRuns).toBeGreaterThanOrEqual(1);
@@ -994,7 +995,7 @@ describe("s483 fix r4 — a frame is a yield, a skipped retry runs again later, 
     }, () => {
       globalThis.MessageChannel = RealMC;
       globalThis.requestAnimationFrame = realRaf;
-    }, async (fresh, scope, logged) => {
+    }, async (fresh, scope, logged, loggedAt) => {
       globalThis.__scrml_render_stall_ms = 50;
       const x = fresh.cell(0);
       const seen = [];
@@ -1013,11 +1014,66 @@ describe("s483 fix r4 — a frame is a yield, a skipped retry runs again later, 
       expect(logged[0]).toContain(STALL_LOG + "50 ms");
       // s492-stall-flakes2: was `seen.at(-1)` 12 — a machine-speed pin; see stoppedInWatch
       expect(seen.slice(9)).toEqual(Array.from({ length: seen.length - 9 }, (_, k) => 9 + k));  // each write, in order
-      stoppedInWatch({ first: 9, shown: seen.at(-1), t0, logAt: logged.at[0], bound: 50 });
+      stoppedInWatch({ first: 9, shown: seen.at(-1), t0, logAt: loggedAt[0], bound: 50 });
       frame();                                       // a frame: the skipped run runs
       expect(seen.at(-1)).toBe(16);
     });
   });
+
+  // s492-stall-flakes2 r2 (#2488 review LOW-A) — the trip point of a slow chain in one watch, EXACT and
+  // speed-free: a fake `performance.now` (and `setTimeout`) installed before the runtime loads, as MED-2 does,
+  // so the clock moves only when the test moves it. No MessageChannel tick arrives and there are no frames, so
+  // one watch spans the chain. Against a 50 ms bound, by runtime.js's stallSkips / readStallClock:
+  //   laps 20 ms apart: the write of 1 (t=0) is the watch's first run; re-runs 1-3 at 20/40/60 ms are within the
+  //   count (at 60 the clock is past one bound, not two); re-run 4 at 80 ms is past the count and the bound:
+  //   skipped and logged. Shown: 4.
+  //   laps 35 ms apart: re-run 1 at 35 ms runs; re-run 2 at 70 ms is past one bound but not two — within the
+  //   count, it runs; at 105 ms the watch is past TWICE the bound (stallLong) and re-run 3, an effect's second
+  //   re-run or later, is skipped though the count has not run out. Shown: 3.
+  // A count of 1 (mutant mS1) shows 3 and 2; the slow-lap rule at ONE bound (mS2) shows 3 and 2.
+  for (const [lap, shownAtStop, logAt] of [[20, 4, 80], [35, 3, 105]]) {
+    test(`LOW-A: the trip point of a slow chain, under a fake clock — laps ${lap} ms apart against a 50 ms bound show ${shownAtStop}, logged at ${logAt} ms`, async () => {
+      const RealMC = globalThis.MessageChannel;
+      const realRaf = globalThis.requestAnimationFrame;
+      const realST = globalThis.setTimeout;
+      const realNow = performance.now;
+      let fakeNow = 1000;
+      const fq = [];
+      const advance = (ms) => {
+        fakeNow += ms;
+        for (;;) {
+          fq.sort((p, q) => p.at - q.at);
+          if (fq.length === 0 || fq[0].at > fakeNow) break;
+          fq.shift().f();
+        }
+      };
+      await freshRuntime("tripclock", () => {
+        performance.now = () => fakeNow;
+        globalThis.setTimeout = (f, ms = 0) => { fq.push({ at: fakeNow + ms, f }); return fq.length; };
+        globalThis.MessageChannel = deadMC;
+        globalThis.requestAnimationFrame = undefined;
+      }, () => {
+        performance.now = realNow;
+        globalThis.setTimeout = realST;
+        globalThis.MessageChannel = RealMC;
+        globalThis.requestAnimationFrame = realRaf;
+      }, async (fresh, scope, logged, loggedAt) => {
+        globalThis.__scrml_render_stall_ms = 50;
+        const x = fresh.cell(0);
+        const seen = [];
+        fresh.effect(scope, () => { seen.push(x.get()); });   // the mount's run: no flush, no watch
+        const t0 = fakeNow;
+        for (let i = 1; i <= 8; i++) { x.set(i); fakeNow += lap; }   // the clock alone moves: no timer is due
+        expect(seen).toEqual(Array.from({ length: shownAtStop + 1 }, (_, k) => k));
+        expect(logged.length).toBe(1);
+        expect(logged[0]).toContain(STALL_LOG + "50 ms");
+        expect(loggedAt[0] - t0).toBe(logAt);
+        advance(0);                                  // the fallback yield timer armed past the bound: the skipped run runs
+        expect(seen.at(-1)).toBe(8);
+        expect(logged.length).toBe(1);
+      });
+    });
+  }
 
   test("HIGH-1: a frame callback that finds a watch begun after it was asked asks again rather than ending that watch", async () => {
     const RealMC = globalThis.MessageChannel;
@@ -1058,7 +1114,7 @@ describe("s483 fix r4 — a frame is a yield, a skipped retry runs again later, 
       globalThis.requestAnimationFrame = undefined;   // no frames (a hidden tab): the tick alone
     }, () => {
       globalThis.requestAnimationFrame = realRaf;
-    }, async (fresh, scope, logged) => {
+    }, async (fresh, scope, logged, loggedAt) => {
       globalThis.__scrml_render_stall_ms = 50;
       const x = fresh.cell(0);
       let shown = -1;
@@ -1079,7 +1135,7 @@ describe("s483 fix r4 — a frame is a yield, a skipped retry runs again later, 
       // tripped (a finite slow chain: the ruled cost). s492-stall-flakes2: was `shown` 4 — a machine-speed
       // pin (2 under a 10% CPU quota); see stoppedInWatch
       expect(logged.length).toBe(1);
-      stoppedInWatch({ first: 1, shown, t0, logAt: logged.at[0], bound: 50 });
+      stoppedInWatch({ first: 1, shown, t0, logAt: loggedAt[0], bound: 50 });
       late = true;
       await macrotask(5);                            // the yield: the retry run shows 8; the late write's
       expect(x.peek()).toBe(100);                    // re-run in that watch is skipped as the retry's
@@ -1418,8 +1474,18 @@ const RT_SCEN = (body) => `import * as rt from "./rt.js";\nconst logged = [];\n`
 // asserts is past twice the bound, so the probe cannot pass by never being behind. Few, longer messages keep it
 // short under a CPU quota: the scheduler's hold on the process counts toward each spin, about 1 message per
 // 100 ms period at 10%, ~6 s where 2000 short ones took a minute.
-const STREAM_BUSY_MS = 40;
-const STREAM_N = Math.ceil(2.5 * runtimeConst("RENDER_STALL_MS") / STREAM_BUSY_MS);
+// s492-stall-flakes2 r2 (#2488 review LOW-B): one message per 40 ms slot let a frame in between EVERY message, so
+// no watch held more than one re-run and the re-run COUNT was never exercised — a runtime that skips every re-run
+// past STALL_MIN_RERUNS whatever the clock says (review mutant mH-no-clock) passed; the 2000-message probe caught
+// it. So each slot is a BURST: STREAM_BURST - 1 short messages (STREAM_SHORT_MS each, well inside one frame
+// interval, so one frame window holds the burst: more than STALL_MIN_RERUNS re-runs in one watch) and one long one
+// that spins the rest of the slot. The backlog (slots × STREAM_BUSY_MS) and the total spin are what they were.
+const STREAM_BUSY_MS = 40;                  // one slot: a burst's total wall-clock spin
+const STREAM_BURST = 6;                     // messages per slot (> STALL_MIN_RERUNS + 1: a first run + 4 re-runs)
+const STREAM_SHORT_MS = 1;                  // the spin of each short message in a burst
+const STREAM_SLOTS = Math.ceil(2.5 * runtimeConst("RENDER_STALL_MS") / STREAM_BUSY_MS);
+const STREAM_N = STREAM_SLOTS * STREAM_BURST;
+const STREAM_LONG_MS = STREAM_BUSY_MS - (STREAM_BURST - 1) * STREAM_SHORT_MS;
 const RT_PAGES = {
   // a worker streams messages faster than the page handles them: the page yields between every message but
   // falls behind by more than the bound — r3 took that for a stall
@@ -1428,10 +1494,15 @@ const RT_PAGES = {
   rt.effect(scope, () => { shown = x.get(); });
   await sleep(20);
   const N = ${STREAM_N}; let lag = 0;
+  // the most messages handled between two frames (the page's own frame loop, to report the burst shape)
+  let inFrame = 0, perFrame = 0, streaming = true;
+  const onFrame = () => { inFrame = 0; if (streaming) requestAnimationFrame(onFrame); };
+  requestAnimationFrame(onFrame);
   const w = new Worker("./stream-worker.js");
-  await new Promise((done) => { w.onmessage = (e) => { const [i, at] = e.data; lag = Math.max(lag, performance.timeOrigin + performance.now() - at); busy(${STREAM_BUSY_MS}); x.set(i); if (i === N) done(null); }; w.postMessage(N); });
+  await new Promise((done) => { w.onmessage = (e) => { const [i, at] = e.data; lag = Math.max(lag, performance.timeOrigin + performance.now() - at); busy(i % ${STREAM_BURST} === 0 ? ${STREAM_LONG_MS} : ${STREAM_SHORT_MS}); x.set(i); perFrame = Math.max(perFrame, ++inFrame); if (i === N) done(null); }; w.postMessage(N); });
+  streaming = false;
   const atEnd = shown; await sleep(300);
-  return { cell: x.peek(), atEnd, after: shown, n: N, lag };`),
+  return { cell: x.peek(), atEnd, after: shown, n: N, lag, perFrame };`),
   "stream-worker.js": `onmessage = (e) => { const n = e.data; for (let i = 1; i <= n; i++) postMessage([i, performance.timeOrigin + performance.now()]); };\n`,
   // a finite slow chain (8 × 200 ms, the ruled cost: it trips), and a write from a timer queued during it
   // — r3 dropped that write for good (the display stayed 8)
@@ -1830,6 +1901,9 @@ suite("s483 host-render-request — Chromium, the compiled probes", () => {
     expect(r.errors).toEqual([]);
     // s492-stall-flakes2: was 2000 short messages — a minute of work under a CPU quota; see STREAM_BUSY_MS
     expect(r.lag).toBeGreaterThanOrEqual(2 * RENDER_STALL_MS);   // the page really fell behind past the bound
+    // r2 (#2488 LOW-B): some frame window held more than a first run + STALL_MIN_RERUNS re-runs, so a runtime
+    // that skips past the count whatever the clock says cannot pass (measured: 18 at normal speed, 7 at 10% CPU)
+    expect(r.perFrame).toBeGreaterThan(STALL_MIN_RERUNS + 1);
     expect(r.cell).toBe(STREAM_N);
     expect(r.atEnd).toBe(STREAM_N);                  // r3: 1438–1915 of 2000, with a false log
     expect(r.after).toBe(STREAM_N);
