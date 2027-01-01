@@ -12481,7 +12481,8 @@ ${
             // it stands in value position, r7)
             const vk: boolean = genValueKwAt(tp, j, open);
             // s492-gen-expr — a member NAME (`e.⏎if`, `e?.⏎given`, `x.y.⏎const`) is never a stop (genMemberNameAt)
-            const mem: boolean = genMemberNameAt(tp, j);
+            // — unless it begins a declaration no member name could continue (genMemberDeclAt, s492-gen-expr r2)
+            const mem: boolean = genMemberNameAt(tp, j) && !genMemberDeclAt(tp, j, open);
             if (!mem && genFnAhead(at) && (open.length == 0 || bindNameTok(peekAt(at, 2))) && !vk) return stop;
             if (!mem && open.indexOf("{e") < 0) {
                 const ls: boolean = x.line > tokEndLine(tp.toks[j - 1]);
@@ -12654,6 +12655,33 @@ ${
         const p: PTok = tp.toks[j - 1];
         if (tk(p, "?.")) return true;
         return tk(p, ".") && !genSpreadEndsAt(tp, j - 1);
+    }
+
+    // s492-gen-expr r2 (#2480 S239 review LOW F1) — the member-name reading (genMemberNameAt) gives way when the word
+    // after the dot begins a DECLARATION OR STATEMENT that no member name could continue: a declaration / statement word
+    // (paramListEndsAt) followed by a BINDING NAME (`function next`, `const k`, `let x`, `type T`, `return y`) or a
+    // named function's head (`server function next`, namedFnAt). `e.function next` is never well-formed — a member then
+    // a bare name — so on that MALFORMED input (a head left dangling at `-> e.` / `= e.` / `-> e?.`) the later
+    // declaration is read, as base read it, and keeps its own diagnostics. Where it gives way:
+    //   - with NO group open (the head outside the author's own brackets: a return / error type) — anywhere, and also a
+    //     statement word followed by `(` (`-> e.⏎if (c) { … }`: a call `e.if(c)` is no type, and no value stands there),
+    //     and a NAMED generator's head (`-> e.⏎function* next() { … }` — the generator-head stop base took; in a group
+    //     `[0, e.⏎function * k]` is the member times `k`, pinned);
+    //   - inside a `(` / `[` / `<` / `{t` (a parameter list, a default's value) — only at a LINE START, the position the
+    //     in-group declaration stop itself takes (`a: int = e.⏎function next() { … }`); on the dot's own line the member
+    //     reading stands (`[0, e.function inner]`, `[0, a. function inner(x: int) …]` — #2465's pins); a `(` never gives
+    //     way there (`e.⏎if(c)` in a value is a method call);
+    //   - inside an expression `{e` nothing stops the scan but its `}` (pa-ruled S490-gen-refusal-extent-own-braces), so
+    //     this changes nothing there.
+    // Not: a word followed by anything else (`e.⏎if {`, `e.⏎if]`, `x.⏎const,`, `e.⏎function * k`) — those stay names.
+    fn genMemberDeclAt(tp: TP, j: int, open: string[]) -> boolean {
+        const at: TP = tpAtTok(tp, j);
+        if (open.length == 0 && genFnAhead(at) && bindNameTok(peekAt(at, 2))) return true;
+        if (!paramListEndsAt(at)) return false;
+        const n: PTok = peekAt(at, 1);
+        const named: boolean = bindNameTok(n) || namedFnAt(at);
+        if (open.length == 0) return named || (stmtKeywordAt(at) && tk(n, "("));
+        return named && tp.toks[j].line > tokEndLine(tp.toks[j - 1]);
     }
 
     // A `<` group (genFallbackEnd's kind `a`), and one on top of `open`. (A string literal is kept out of a `for`

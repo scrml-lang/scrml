@@ -1326,6 +1326,66 @@ describe("s492-gen-expr — a word right after a member `.` / `?.` is a member n
   });
 });
 
+// ---- s492-gen-expr r2 (#2480 S239 review LOW F1) — a member dot does not swallow a later DECLARATION -----------------
+describe("s492-gen-expr r2 — after a dangling member dot, a declaration word before a binding name still stops the fallback (genMemberDeclAt)", () => {
+  // genMemberNameAt made every word after a member `.` / `?.` a NAME, so on a MALFORMED head left dangling at the dot
+  // (`function* g() -> e.`) the next line's `function next() { … }` was swallowed into the refusal and its own
+  // diagnostics were lost (base kept them). `e.function next` is never well-formed (a member then a bare name), so the
+  // stop stands there: with no group open anywhere (and a statement word before `(`, and a named generator's head);
+  // inside the author's brackets only at a line start. The in-bracket member readings (#2465's pins) stay whole.
+  const OKE = "function okE() -> int { const bad: int = \"s\"; return 1; }";
+  const T031 = "E-TYPE-031@\"s\"";
+  const Q = "E-SCOPE-001@undeclaredQ";
+  const R = (decl) => P(`\${\n${decl}\n${OKE}\n}\n<p>\${undeclaredQ}</p>`);
+  const NX = "function next() -> int {\n  const q: int = \"nx\";\n  return 1;\n}";
+  const NXE = "E-TYPE-031@\"nx\"";
+  const first = (src) => { const e = errs(src).find((d) => d.code === UNS); return src.slice(e.span.start, e.span.end); };
+  // the refusal ends at the dangling dot, and the later declaration's error, the next one's and the markup's are kept
+  const cut = (head, rest, own) => {
+    const src = R(`${head}\n${rest}`);
+    expect(first(src)).toBe(head);
+    expect(shown(src).sort()).toEqual([UNS + "@" + head, Q, T031, own].sort());
+  };
+  test("no group open — `-> e.⏎function next`, `-> e?.⏎function next`, `-> e.⏎const k`, `-> e.⏎if (c)` (review k_ret_*)", () => {
+    cut("function* g() -> e.", NX, NXE);                                           // k_ret_dot_then_decl
+    cut("function* g() -> e?.", NX, NXE);                                          // k_ret_optdot_then_decl
+    cut("function* g() -> e.", "const k: int = \"kk\";", "E-TYPE-031@\"kk\"");      // k_ret_dot_then_const
+    cut("function* g() -> e.", "if (true) { const k: int = \"kk\"; }", "E-TYPE-031@\"kk\"");   // k_ret_dot_then_if
+  });
+  test("no group open — a later generator declaration keeps its own refusal (k_ret_dot_then_decl_body)", () => {
+    const h = "function* h() {\n  yield 1;\n}";
+    const src = R(`function* g() -> e.\n${NX}\n${h}`);
+    expect(shown(src).sort()).toEqual([UNS + "@function* g() -> e.", UNS + "@" + h, Q, T031, NXE].sort());
+  });
+  test("no group open — a NAMED generator's head after the dot (`-> e.⏎function* next()`) is the next declaration", () => {
+    const h = "function* next() {\n  yield 1;\n}";
+    const src = R(`function* g() -> e.\n${h}`);
+    expect(shown(src).sort()).toEqual([UNS + "@function* g() -> e.", UNS + "@" + h, Q, T031].sort());
+  });
+  test("in a default (a group open) — a LINE-START `function next` after the dot (k_default_dot_then_decl, k_expr_default_dot_then_decl)", () => {
+    // (the head is left unclosed: the parse cascade after it is the r8 LOW-1 leak, as on base — the file is refused)
+    for (const head of ["function* g(a: int = e.", "const g = function* (a: int = e."]) {
+      const src = R(`${head}\n${NX}`);
+      const gen = head.startsWith("const") ? head.slice("const g = ".length) : head;
+      expect(first(src)).toBe(gen);
+      expect(shown(src)).toContain(NXE);
+      expect(shown(src)).toContain(T031);
+    }
+  });
+  test("twins that stay member names: on the dot's line in a group, a line-start word before no binding name, `e.⏎function * k` in a group", () => {
+    const G = (d) => `function* g(xs: int[] = ${d}) {\n  yield 1;\n}`;
+    const whole = (decl) => expect(shown(R(decl)).sort()).toEqual([UNS + "@" + decl, Q, T031].sort());
+    whole(G("[0, e.function inner]"));                  // same line, in a group (kills "drop the line-start / no-group condition")
+    whole(G("[0, e.function next() -> int { return 1; }]"));
+    whole("function* g(xs: Fn[] = [0, a. function inner(x: int) -> int { return x; }]) {\n  yield 1;\n}");
+    whole(G("[0, e.\nif]"));                            // kills "drop the binding-name condition" (in a group)
+    whole(G("[0, e.\nif (c)]"));                        // a `(` gives way only with no group open: `e.if(c)` is a call
+    whole(G("[0, e.\nfunction * k]"));
+    whole("function* g(a: int) -> e.\nif {\n  yield 1;\n}");   // no group, `if {` (kills "drop the binding-name condition")
+    whole("function* g(a: x.\nconst, b: int = 1) {\n  yield 1;\n}");
+  });
+});
+
 // ---- s492-gen-expr (g-boot-gen-expression-not-refused-whole-s492) — a generator EXPRESSION is refused whole ----------
 describe("s492-gen-expr — a generator EXPRESSION (`function* (…) { … }`, `fn* …`) is refused once, by name, over its whole extent", () => {
   // §7.5: a function "declaration or expression — named or anonymous, … generator (`function*`)". Before, the
