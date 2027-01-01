@@ -395,7 +395,7 @@ export function findIsOperandExtent(text: string, a: CodeAtoms, isStart: number)
     if (c === "]") {
       const open = matchOpenLeft(text, a, pos, "[", "]");
       if (open === -1) return null;
-      if (text[skipTriviaLeft(text, a, open - 1)] === "." ) {
+      if (text[skipTriviaLeft(text, a, open - 1)] === ".") {
         // `o?.["k"]` — an OPTIONAL computed link. Its short-circuit cannot survive
         // being rewritten into a call, so the operand is left unruled.
         return null;
