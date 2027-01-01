@@ -134,3 +134,15 @@ export function enginesAfterExpansion(
   if (out.size > 0) for (const name of cellNamesDeclared(expandedNodes)) out.delete(name);
   return out;
 }
+
+const named = new WeakMap<object, Map<string, ImportedEngine>>();
+
+/** Record, for one compile, the engines of other files a file's cells name. Codegen's install step is the one writer. */
+export function recordEnginesNamedIn(fileAST: object, engines: Map<string, ImportedEngine>): void {
+  named.set(fileAST, engines);
+}
+
+/** Every engine of another file this file's cells name, by local name; derived engines included. */
+export function enginesNamedIn(fileAST: unknown): Map<string, ImportedEngine> {
+  return named.get(fileAST as object) ?? new Map();
+}

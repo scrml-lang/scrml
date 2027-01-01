@@ -10,7 +10,7 @@ import { dataAttrWriteGuard, guardedAttrWrite, quotedUrlAttrNeedsGuard, urlGuard
 import type { EncodingContext } from "./type-encoding.ts";
 import type { CompileContext } from "./context.ts";
 import { refinementOf, refinementAtPath, judgeBaseType, judgeTypeExpr, type Refinement } from "./emit-predicates.ts";
-import { collectCompoundLeafTargets, collectRequestIds } from "./reactive-deps.ts";
+import { collectCompoundLeafTargets, collectMapVarNames, collectOrderedMapVarNames, collectRequestIds, collectSetVarNames } from "./reactive-deps.ts";
 
 /** A loosely-typed AST node from the pipeline. */
 type ASTNode = Record<string, unknown>;
@@ -368,7 +368,22 @@ export interface LoweredDirective {
 
 export function lowerClassDirectiveCondition(
   attrValue: AttrValue,
-  ctx: { derivedNames?: Set<string>; synthCellKeys?: Set<string>; requestIds?: Set<string> },
+  // §59.6 / §59.12 (S494) — `mapVarNames` / `setVarNames` / `orderedMapVarNames`
+  // are the file's value-native MAP / SET cell names. Without them
+  // `emit-expr.ts mapIndexRootName` resolves to null and a
+  // `class:flag=(@m[k] is not)` directive emitted a RAW property read on the
+  // runtime map object (always `undefined`, so a PRESENT key read as absent and
+  // the class toggled the wrong way, exit 0, no diagnostic — gap
+  // g-impl1-map-bracket-read-raw-outside-functions-s491). Absent / empty → no
+  // map interception, the pre-S494 behaviour.
+  ctx: {
+    derivedNames?: Set<string>;
+    synthCellKeys?: Set<string>;
+    requestIds?: Set<string>;
+    mapVarNames?: Set<string> | null;
+    setVarNames?: Set<string> | null;
+    orderedMapVarNames?: Set<string> | null;
+  },
 ): LoweredDirective | null {
   if (!attrValue) return null;
   if (attrValue.kind === "variable-ref") {
@@ -410,6 +425,10 @@ export function lowerClassDirectiveCondition(
       derivedNames: ctx.derivedNames,
       synthCellKeys: ctx.synthCellKeys,
       requestIds: ctx.requestIds,
+      // §59.6 / §59.12 (S494) — see the `ctx` doc comment above.
+      ...(ctx.mapVarNames && ctx.mapVarNames.size > 0 ? { mapVarNames: ctx.mapVarNames } : {}),
+      ...(ctx.setVarNames && ctx.setVarNames.size > 0 ? { setVarNames: ctx.setVarNames } : {}),
+      ...(ctx.orderedMapVarNames && ctx.orderedMapVarNames.size > 0 ? { orderedMapVarNames: ctx.orderedMapVarNames } : {}),
     }) as string;
     return { jsExpr: rewrittenExpr, refs: exprRefs };
   }
@@ -780,6 +799,14 @@ export function emitBindings(ctx: CompileContext): string[] {
   // context constructor — a broader refactor than this fix, deferred rather than
   // destabilize the fix for a micro-optimization over a single cheap file walk.
   const requestIds: Set<string> = fileAST ? collectRequestIds(fileAST) : new Set<string>();
+  // §59.6 / §59.12 / §59.8 (S494) — the file's value-native MAP / SET / ordered-map
+  // cell names, so a `class:` directive predicate's `@m[k]` read (and a
+  // `@m.<method>` / `@s.add` call in it) lowers through the `_scrml_map_*`
+  // runtime instead of a raw property read on the map object. Same per-file
+  // collector convention as `requestIds` directly above.
+  const bindingsMapVarNames: Set<string> = fileAST ? collectMapVarNames(fileAST) : new Set<string>();
+  const bindingsSetVarNames: Set<string> = fileAST ? collectSetVarNames(fileAST) : new Set<string>();
+  const bindingsOrderedMapVarNames: Set<string> = fileAST ? collectOrderedMapVarNames(fileAST) : new Set<string>();
 
   // -------------------------------------------------------------------------
   // Step 2.5: Generate ref= attribute wiring (DOM element references)
@@ -940,6 +967,11 @@ export function emitBindings(ctx: CompileContext): string[] {
             derivedNames: ctx.derivedNames,
             synthCellKeys: ctx.synthCellKeys,
             requestIds,
+            // §59.6 / §59.12 (S494) — map / set cell names, so a bracket read in
+            // the directive's predicate lowers to `_scrml_map_get`.
+            mapVarNames: bindingsMapVarNames,
+            setVarNames: bindingsSetVarNames,
+            orderedMapVarNames: bindingsOrderedMapVarNames,
           });
           const rewrittenExpr = (_loweredDir ? _loweredDir.jsExpr : "") as string;
           const exprRefs = (_loweredDir ? _loweredDir.refs : []) as string[];

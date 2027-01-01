@@ -22,6 +22,9 @@
  */
 import { describe, test, expect, afterAll } from "bun:test";
 import { writeFileSync, mkdtempSync, rmSync, mkdirSync, symlinkSync } from "fs";
+// S494 — see helpers/fs-links.js. `dirLinks` get a win32 junction (no privilege), so the
+// symlinked-DIRECTORY alias case actually resolves on Windows instead of silently not linking.
+import { dirLink } from "../helpers/fs-links.js";
 import { join, dirname } from "path";
 import { tmpdir } from "os";
 import { Database } from "bun:sqlite";
@@ -515,14 +518,23 @@ ${extra}  <p>x</p>
 // enumerates forever): ONE tenant set for the compilation — the union over every file
 // compiled together, whatever database it names.
 describe("compilation scope — one tenant set over every file compiled together, any database", () => {
-  const compileFiles = (files, links = {}) => {
+  const compileFiles = (files, { dirLinks = {}, fileLinks = {} } = {}) => {
     const dir = mkdtempSync(join(tmpdir(), "tenant-schema-proj-"));
     _tmp.push(dir);
-    for (const [link, target] of Object.entries(links)) {
+    // A DIRECTORY alias: a junction on win32, so this resolves on every platform (S494).
+    for (const [link, target] of Object.entries(dirLinks)) {
       mkdirSync(dirname(join(dir, link)), { recursive: true });
-      // A platform without symlink rights (Windows CI) still runs the case: the charge
-      // does not depend on resolving the database at all.
-      try { symlinkSync(target, join(dir, link)); } catch { /* not resolvable here — fine */ }
+      dirLink(target, join(dir, link));
+    }
+    // A FILE alias has no junction equivalent and needs SeCreateSymbolicLinkPrivilege, so on an
+    // unelevated Windows clone it is simply not created. That is NOT a skip: the case still runs
+    // and still asserts, because the charge does not depend on resolving the database at all — the
+    // rule under test is "one tenant set over every file compiled together, WHATEVER database it
+    // names", so `./ops/app.db` is charged whether or not it aliases `./app.db`. The link makes the
+    // case a stronger instance where the OS allows it; the assertion is identical either way.
+    for (const [link, target] of Object.entries(fileLinks)) {
+      mkdirSync(dirname(join(dir, link)), { recursive: true });
+      try { symlinkSync(target, join(dir, link)); } catch { /* no file-symlink right here — see above */ }
     }
     const paths = Object.entries(files).map(([name, src]) => {
       const p = join(dir, name);
@@ -565,10 +577,10 @@ describe("compilation scope — one tenant set over every file compiled together
     both(compileFiles({ "app.scrml": app("./app.db"), "admin.scrml": admin("./app.db") }));
   });
   test("round 4 alias: a symlinked directory (`./lnk/app.db`, lnk -> .)", () => {
-    both(compileFiles({ "app.scrml": app("./app.db"), "admin.scrml": admin("./lnk/app.db") }, { lnk: "." }));
+    both(compileFiles({ "app.scrml": app("./app.db"), "admin.scrml": admin("./lnk/app.db") }, { dirLinks: { lnk: "." } }));
   });
   test("round 4 alias: a symlinked file (`ops/app.db -> ../app.db`)", () => {
-    both(compileFiles({ "app.scrml": app("./app.db"), "admin.scrml": admin("./ops/app.db") }, { "ops/app.db": "../app.db" }));
+    both(compileFiles({ "app.scrml": app("./app.db"), "admin.scrml": admin("./ops/app.db") }, { fileLinks: { "ops/app.db": "../app.db" } }));
   });
   test("round 4 alias: two project roots, both `./app.db` (the SCRML_DATA_DIR Docker/Fly shape)", () => {
     both(compileFiles({ "web/app.scrml": app("./app.db"), "worker/admin.scrml": admin("./app.db") }));

@@ -153,8 +153,12 @@ export function lowerEqualityLegacy(expr: string): string {
  * Parse `text` as a single expression (whole text consumed), else as a module
  * body (statements, top-level return/await allowed). Returns the root and the
  * offset that maps root positions back into `text`, or null.
+ *
+ * Exported for `map-bracket-read-lowering.ts` (§59.6), the sibling
+ * parse-don't-scan lowering that reads the SAME already-JS-shaped text this one
+ * does — one reader of "is this text a readable JS tree", not two.
  */
-function parseWhole(text: string): { root: AnyNode; offset: number; src: string } | null {
+export function parseWhole(text: string): { root: AnyNode; offset: number; src: string } | null {
   try {
     const node = acornParseExpressionAt(text, 0, ACORN_OPTS) as unknown as AnyNode;
     if (text.slice(node.end).trim() === "") return { root: node, offset: 0, src: text };
