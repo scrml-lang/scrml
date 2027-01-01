@@ -497,6 +497,28 @@ const MAP_AWARE_INDEX_READ =
   "((__scrml_recv, __scrml_key) => __scrml_recv && __scrml_recv.__scrml_map === true"
   + " ? _scrml_map_get(__scrml_recv, __scrml_key) : __scrml_recv[__scrml_key])";
 
+/**
+ * A map / set READ this text path does NOT lower: a method call or `.size` on a
+ * receiver that may be a value-native map, or an optional computed index.
+ *
+ * ⚑ Why a predicate's lowering is DECLINED for the whole text when one is present.
+ * Correcting an absence test changes which code RUNS beside it. In
+ * `@m["k"] is not && !@bans.has("u1")` the right-hand read never ran only because
+ * the test was wrongly false; with the test right it runs — and on this path
+ * `@bans.has(…)` is still a RAW `.has` on the runtime map's representation, which
+ * is not a function (measured on main: a `when` body's `if (!@bans.has("u1"))`
+ * emits `_scrml_cs_reactive_get("bans").has("u1")` and throws). Waking that is a
+ * page that used to answer wrongly and now dies.
+ *
+ * So where the text holds a read this path cannot make right, it is left EXACTLY
+ * as the base has it — wrong answer and all — and the wider raw-read root is a
+ * gap of its own (`g-impl1-map-method-read-raw-in-text-path-s494`), not something
+ * to half-fix here. The list is the §59.6 / §59.12 observation surface; a mutator
+ * is included because its result feeds a read.
+ */
+const UNLOWERED_MAP_READ_RE =
+  /\?\.\s*\[|\.\s*size(?![A-Za-z0-9_$])|\.\s*(?:get|getOr|has|insert|remove|update|insertAll|keys|values|entries|sorted|sortedBy|add|elements|union|intersect|difference)\s*\(/;
+
 /** The operator forms this path lowers, longest first so `not not` wins over `not`. */
 const IS_SUFFIXES: ReadonlyArray<{ words: string[]; absence: boolean }> = [
   { words: ["not", "not"], absence: false },
@@ -540,6 +562,13 @@ function skipTriviaRight(text: string, a: CodeAtoms, from: number): number {
   }
 }
 
+/** `text` with every non-code character blanked, so a pattern cannot match inside a literal. */
+function codeOnly(text: string, a: CodeAtoms): string {
+  let out = "";
+  for (let i = 0; i < text.length; i++) out += a.code[i] === 1 ? text[i] : " ";
+  return out;
+}
+
 /**
  * Lower every `<operand> is not` / `is not not` / `is some` / `is given` whose
  * operand the code-SEGMENT reader cannot see whole; leave every other site to it,
@@ -563,6 +592,7 @@ export function lowerIsOpsByOperandExtent(text: string): string {
   if (!/\bis\b/.test(text)) return text;
 
   const atoms = scanCodeAtoms(text);
+  if (UNLOWERED_MAP_READ_RE.test(text) && UNLOWERED_MAP_READ_RE.test(codeOnly(text, atoms))) return text;
   const edits: Edit[] = [];
 
   for (let i = 0; i + 1 < text.length; i++) {
