@@ -8782,10 +8782,15 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
       ["indirect eval", "(0, eval)(\"1\");"],
       ["eval by a built key", "_scrml_g[\"ev\" + \"al\"](\"1\");"],
       ["the Function constructor", "const F = t.constructor.constructor; F(\"1\")();"],
+      // no cell value involved: the inherited builtin alone (code from text) refuses
+      ["the Function constructor off a plain object", "const o = {}; const F = o.constructor.constructor; F(\"1\")();"],
+      ["a run-time key read and called", "const o = {}; const k = \"constructor\"; o[k][k](\"1\")();"],
+      ["a method of an inherited builtin", "const o = {}; o.constructor.assign(t, { x: 1 });"],
       ["class field", "class D { f = t; m() { this.f.x = 1; } } new D().m();"],
       ["static block", "class E { static s = t; static { E.s.x = 1; } }"],
       ["async", "async function a(v) { await 0; v.x = 1; } a(t);"],
       ["generator", "function* g() { const v = yield; v.x = 1; } const it = g(); it.next(); it.next(t);"],
+      ["a yielded value", "function* g() { yield t; } for (const v of g()) v.x = 1;"],
       ["a builtin with an explicit this", "[].push.call(t, 1);"],
       ["Function.prototype.call", "function w(v) { v.x = 1; } w.call(null, t);"],
       ["a worker message", "const wk = new Worker(\"w.js\"); wk.postMessage(t);"],
@@ -8805,6 +8810,8 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
       ["a timer with code text", "setTimeout(\"1\", 0);"],
     ];
     expect(SITE.map(([l, c]) => [l, at(c) !== null])).toEqual(SITE.map(([l]) => [l, true]));
+    // a cell value reaching the host's objects is named as the cause, where it happened
+    expect(at("const el = _scrml_g.document.createElement(\"p\"); el.v = t;")).toContain("reaches the host's objects");
     // a parse failure, and a host module (its own program), are read too
     expect([
       cr([{ label: "c", key: "clientJs", code: "(" }]) !== null,
@@ -8813,7 +8820,9 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
       // a server artifact is parsed (unparseable refuses) but runs in another process: its writes reach no client cell
       cr([{ label: "s", key: "serverJs", code: "(" }]) !== null,
       cr([{ label: "s", key: "serverJs", code: "const t = _scrml_reactive_get(\"xs\")[0]; t.x = 1;" }]) === null,
-    ]).toEqual([true, true, true, true, true]);
+      // every client-side key is read: a per-route chunk's payload, a worker bundle, a library
+      ...["chunks", "workerBundles", "libraryJs", "toolJs", "testJs", "machineTestJs"].map((key) => cr([{ label: key, key, code: "const t = _scrml_reactive_get(\"xs\")[0]; t.x = 1;" }]) !== null),
+    ]).toEqual([true, true, true, true, true, true, true, true, true, true, true]);
     // a `<program mcp>` program ships its handlers in per-route chunks (`payloadJs`): a write there is read too
     const mcp = run(IP(H.p1).replace("<program>", "<program mcp>"));
     expect([/<xs:/.test(mcp.output), reasons(mcp)]).toEqual([false, expect.stringContaining(JS)]);
