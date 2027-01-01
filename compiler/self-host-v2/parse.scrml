@@ -12691,9 +12691,11 @@ ${
     // s492-gen-expr r3 (#2480 S239 re-review LOW F1-b) — the token `k` ahead is the CAST operator `as`, not the binding
     // name `as`: the word `as` followed by a `.` or a `/` with whitespace, a line break or a comment between them (§14.12.6.2
     // "`as .V` versus `as.member` — adjacency decides" and "`as /re/` versus `as/2`", the §7.2.2 rule 4 precedent: a
-    // SPACED `.` begins the cast's bare variant — one `.` token or a bare-variant `.V` token — and a spaced `/` a regular
-    // expression — a RegexLit, or a lone `/` the lexer left unread). A TOUCHING `.` / `/` reads the name (the lexer's
-    // dotLastKind makes that `as` an Ident, and `touching` says so here too). The other contextual names (§18.5,
+    // SPACED `.` begins the cast's bare variant — a bare-variant `.V` token, or a `.` token (`as . K`) — and a spaced `/`
+    // a regular expression — a RegexLit, or the one-character `/` the lexer's unterminated-regex scan leaves at a line
+    // end (`as /⏎`), which isRegexLit does not count). A TOUCHING `.` / `/` reads the name: the lexer still emits `as` as
+    // a Keyword token there (its dotLastKind only decides how the `.` / `/` after it is read), so `touching` decides it
+    // here, as the rule does. The other contextual names (§18.5,
     // isContextualName) have no reading after an operand the member-name test meets: `of` follows a for-BINDER, never a
     // member (`for (const x of xs)`); `some` follows only the keyword `is`, which is no binding name; `match` opens a
     // match-expression in PREFIX position only (`return match .A { … }` is a statement, so it keeps giving way);

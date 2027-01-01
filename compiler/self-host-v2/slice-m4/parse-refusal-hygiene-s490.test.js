@@ -1418,6 +1418,9 @@ describe("s492-gen-expr r3 — a keyword-named member cast across a line break (
   test("the cast's other spellings (§14.12.6.2): `as` then a line break then `.`, a regular expression `as /re/`, a member named `function` cast", () => {
     whole(`function* g(k: K = e.\ntype as\n.K) ${B}`);
     whole(`function* g(k: K = e.\ntype as /re/) ${B}`);
+    whole(`function* g(k: K = e.\ntype as . K) ${B}`);          // a spaced `.` TOKEN (not a `.K` bare variant) after `as`
+    whole(`function* g(k: K = e.\ntype as /\n2) ${B}`);         // a spaced `/` at a line end: the one-character `/` token
+    whole(`function* g(k: K = e.\ntype as /* c */ .K) ${B}`);   // a comment between `as` and `.` is a separation too
     whole(`function* g(k: K = e.\nfunction as .K) ${B}`);      // namedFnAt's `function as` — the cast, not a head named `as`
     whole(`function* g() -> e.\nfunction as .K ${B}`);
   });
