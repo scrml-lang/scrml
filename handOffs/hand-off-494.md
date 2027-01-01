@@ -15,8 +15,20 @@
    Rebuild on current main and the PR's own run-time map wrapper should disappear; re-measure the two
    carried findings (the HIGH `const missing = @m["zz"] is not` → `if (missing && !@bans["u1"])`
    DENY→ALLOW, and the MED newly-refused `[xs[0], xs[1]] = [xs[1], xs[0]]` / `(o["a"]) = 3` /
-   `for (o["a"] of xs)`) against the new base before touching code — the HIGH's mechanism is the one
-   #2473 fixed, so it may already be gone. Do NOT assume it is: re-run the repro.
+   `for (o["a"] of xs)`) against the new base before touching code.
+   **⚡ RE-MEASURED 2027-01-01 on main `d2129c039` — the "it may already be gone" hypothesis is
+   FALSIFIED. #2437 is a REAL REBUILD, still needed.** Bite-test: #2437's own test file
+   (`compiler/tests/unit/is-not-literal-key-in-text-s491.test.js`) run against UNMODIFIED main, with
+   `rewrite.ts` untouched → **26 fail / 15 pass of 41**. The headline failure is the silent-wrong
+   itself: `if (@m["zz"] is not) @r = "T"; else @r = "F"` yields **"F"** where JS says "T" — a missing
+   key still read as PRESENT. #2473 fixed the bracket-native READ; #2437 is a different locus
+   (`codegen/rewrite.ts`, the `is not` segment lowering over literal-masked text), so the mask removal
+   did not reach it. The 15 that pass are what #2473 covered. Failing classes, for the rebuild brief:
+   `@m["gone"]`, `@m['gone']`, `@m[\`gone\`]`, `@m["p" + "q"]`, `@m["x is not"]` (a key CONTAINING the
+   operator), nested `o[o[o[o["gone"]]]]`, computed `o[o["n"] is not ? "gone" : "p"]`, call operands
+   `f("gone") is not` / `f("p") is given`, `g("z")["gone"]`, regex `/zz/.exec("a") is not`, whitespace
+   or a comment before `is`, the server pipeline, read-once (§42.2.4), and **300 seeded conditions
+   disagreeing with JavaScript**. Do not re-derive this: the profile is the brief.
 
 2. **bryan's MED on #2436 — ROUTED, waiting on him. Do not build it.** Traced locus
    `compiler/src/imported-engines.ts:134`:
