@@ -18,7 +18,7 @@
  */
 
 import { describe, test, expect } from "bun:test";
-import { mkdtempSync, writeFileSync } from "fs";
+import { mkdtempSync, writeFileSync, readFileSync, readdirSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
 import { compileScrml } from "../../src/api.js";
@@ -95,11 +95,26 @@ describe("§45.5 — real `is` predicates still work (no regression)", () => {
 
   test("an `is` LHS spanning a REGEX literal (`/a/.test(x) is not`) is not fragmented", () => {
     const { result } = compile(webFn(`       let x = "a"\n       @msg = String(/a/.test(x) is not)`));
-    // The `is` check itself is clean (the point of this test). The LOWERING of the
-    // regex LHS emits `(. test ( x ))` — the regex literal is lost — which never
-    // parsed; the §2.2.1 parse floor now refuses it in every compile, `write: false`
-    // included (S464 Q24 fix round 3; g-emitted-js-invalid-shapes-surfaced-by-floor-s464).
-    expect(eErrs(result)).toEqual(["E-CODEGEN-INVALID-LOGIC"]);
+    // UPDATED S494 (g-impl1-when-body-is-not-literal-key-null-only-s491). This used
+    // to expect E-CODEGEN-INVALID-LOGIC: the LOWERING of the regex LHS emitted
+    // `(. test ( x ))` — the regex literal LOST — which never parsed, so the §2.2.1
+    // parse floor refused it in every compile (S464 Q24 r3;
+    // g-emitted-js-invalid-shapes-surfaced-by-floor-s464). The operand-extent
+    // reading (`codegen/is-operand-extent.ts`) takes the regex literal as the chain's
+    // BASE, so the whole `/a/.test(x)` now reaches the lowering and the artifact is
+    // valid. Pinned BOTH ways below, so "no refusal" cannot pass on a lost receiver.
+    expect(eErrs(result)).toEqual([]);
+  });
+
+  test("…and that regex LHS is EMITTED, not swallowed (the refusal's actual cause)", () => {
+    const outDir = mkdtempSync(join(tmpdir(), "scrml-is-lit-out-"));
+    const { result } = compile(webFn(`       let x = "a"\n       @msg = String(/a/.test(x) is not)`), { write: true, outputDir: outDir });
+    expect(eErrs(result)).toEqual([]);
+    const js = readdirSync(outDir)
+      .filter((f) => f.endsWith(".client.js"))
+      .map((f) => readFileSync(join(outDir, f), "utf8"))
+      .join("\n");
+    expect(foldChunkNamespacing(js).replace(/\s+/g, "")).toContain("/a/.test(x)");
   });
 
   test("division is NOT mis-read as regex: `(x / y) is not` processes the `is`", () => {
