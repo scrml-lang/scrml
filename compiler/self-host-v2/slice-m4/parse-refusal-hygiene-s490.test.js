@@ -1097,8 +1097,8 @@ describe("r8 LOW-2 — pins for the r7 review's surviving operand-test mutants: 
   // `{`) right after that token. Each probe below is well-formed (§7.3.2 "Default values are arbitrary expressions";
   // §7.2.2 rule 2 lists each token as one that cannot end an expression) and reaches the fallback (its message carries
   // READ); the refusal runs through the generator's body and the next declaration's E-TYPE-031 and the markup's
-  // E-SCOPE-001 are kept. (O15, the spread `...` entry, is not pinned: a spread lexes as three Dots, so that entry
-  // never matches — see genWantsOperand's comment and gap g-boot-gen-fallback-spread-not-operand-s492.)
+  // E-SCOPE-001 are kept. (O15, the spread `...` entry, was not pinned here: a spread lexes as three Dots, so that
+  // entry never matched — gap g-boot-gen-fallback-spread-not-operand-s492, fixed by s492-gen-spread below.)
   const OKE = "function okE() -> int { const bad: int = \"s\"; return 1; }";
   const T031 = "E-TYPE-031@\"s\"";
   const Q = "E-SCOPE-001@undeclaredQ";
@@ -1210,5 +1210,67 @@ describe("r8 LOW-3 — markup text `}` in a generator body ends the refusal (gap
     const s = shown(B("function h(a: int) -> int {\n    const m = <p>}{</p>;\n    return a;\n}"));
     expect(s).toContain("E-CELL-ANGLE-READ@<p>");
     expect(s).toContain("E-PARSE-EXPR@<");
+  });
+});
+
+// ---- s492-gen-spread (gap g-boot-gen-fallback-spread-not-operand-s492) — a spread `...` wants an operand ----------
+describe("s492-gen-spread — a spread `...` (three touching Dots) puts the next word in value position for the fallback", () => {
+  // lex.scrml munchDot lexes a spread as THREE Dots (no ellipsis token), so genWantsOperand's old `...` entry never
+  // matched and a word after a spread stopped the fallback inside the author's array (the refusal cut at `[0, ...`,
+  // the rest of the head and body read as code, the markup's E-SCOPE-001 lost). genSpreadEndsAt reads a spread as
+  // isSpread does: three Dots, each touching the next. pa-ruled S490-gen-refusal-extent-own-braces: a refusal SHALL hide
+  // no diagnostic outside the author's own construct on well-formed input.
+  const OKE = "function okE() -> int { const bad: int = \"s\"; return 1; }";
+  const T031 = "E-TYPE-031@\"s\"";
+  const Q = "E-SCOPE-001@undeclaredQ";
+  const R = (decl) => P(`\${\n${decl}\n${OKE}\n}\n<p>\${undeclaredQ}</p>`);
+  const whole = (decl) => {
+    const src = R(decl);
+    expect(shown(src).sort()).toEqual([UNS + "@" + decl, Q, T031].sort());
+    expect(errs(src).find((d) => d.code === UNS).message).toContain(READ);
+  };
+  const first = (src) => { const e = errs(src)[0]; return src.slice(e.span.start, e.span.end); };
+  test("the gap's probe: a line-start `if` expression after a spread — one refusal through the body, every later error kept", () => {
+    whole("function* g(xs: int[] = [0, ...\nif (c) { as } else { bs }]) {\n  yield 1;\n}");
+  });
+  // (`match` passed on base too: the line-start stop exempts it, isMatchKw — kept as a guard.)
+  test("twins: `given`, a named `function`, `match` and a named `fn` after a spread", () => {
+    whole("function* g(xs: int[] = [0, ...\n    given x { 1 => 2, else => 3 }]) {\n  yield 1;\n}");
+    whole("function* g(xs: Fn[] = [0, ...\n    function inner(x: int) -> int { return x; }]) {\n  yield 1;\n}");
+    whole("function* g(xs: int[] = [0, ...\n    match x { _ :> ys }]) {\n  yield 1;\n}");
+    whole("function* g(xs: Fn[] = [0, ...\n    fn inner(x: int) -> int { return x; }]) {\n  yield 1;\n}");
+  });
+  test("a spread then a named `function` on the SAME line (the mid-line named-function stop) is the spread's operand", () => {
+    whole("function* g(xs: Fn[] = [0, ... function inner(x: int) -> int { return x; }]) {\n  yield 1;\n}");
+  });
+  // Not a spread — the stops stand (current behavior kept). Each cut is pinned exactly.
+  const cut = (head) => {
+    const src = R(`function* g(xs: int[] = [0, ${head}\nif (c) { as } else { bs }]) {\n  yield 1;\n}`);
+    expect(first(src)).toBe(`function* g(xs: int[] = [0, ${head}`);
+    expect(shown(src)).toContain(T031);
+  };
+  test("a lone `.` (member access `a.`) wants a NAME, not a value: a line-start `if` after it stops the fallback", () => {
+    cut("a.");
+    const src = R("function* g(xs: Fn[] = [0, a. function inner(x: int) -> int { return x; }]) {\n  yield 1;\n}");
+    expect(first(src)).toBe("function* g(xs: Fn[] = [0, a.");
+  });
+  test("two dots (`..`, one DotDot token — a range, §49.2.5, is no value) and `1..` are not a spread", () => {
+    cut("..");
+    cut("1..");
+  });
+  test("dots with a gap between them (`. . .`, `.. .`, `. ..`) are not a spread", () => {
+    cut(". . .");
+    cut(".. .");
+    cut(". ..");
+  });
+  test("a third dot after a GAP (`... .`: the last three are Dot, Dot, gap, Dot) is not a spread: both pairs must touch", () => {
+    cut("... .");
+  });
+  test("two touching Dots after an optional chain (`a?...` lexes `?.`, `.`, `.`) are not a spread: all three must be Dots", () => {
+    // (The mirror case — a gap before two touching Dots — has no lexing: munchDot makes a `.` a Dot only when it begins
+    // a `...` run or follows a `.`, so a Dot touching the Dot after it either begins a run (then the token after the pair
+    // is a Dot, not a word) or touches the token before it.)
+    cut("a?...");
+    cut("a?..");
   });
 });
