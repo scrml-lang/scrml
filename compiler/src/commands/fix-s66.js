@@ -7649,7 +7649,8 @@ export function cellReachSiteJs(js, hostFiles = [], exemptStubs = new Set()) {
   const work = [];
   const GLOBAL_ROOT = 0; // the first class made (GLOBAL) stays its class's root: union keeps the smaller index
   const cur = [0, 0]; // the artifact and offset being read (for the message when a cell value first reaches the host)
-  let hostCellAt = null;
+  let hostCellAt = null, rejectCellAt = null;
+  let REJECT = -1; // (set below: every thrown value / rejection reason)
   const selfRefs = (x) => {
     // a host / cell class holds and calls with itself
     if (ct[x] < 0) ct[x] = x; else work.push(x, ct[x]);
@@ -7671,6 +7672,7 @@ export function cellReachSiteJs(js, hostFiles = [], exemptStubs = new Set()) {
       if (res[y] >= 0) { if (res[x] < 0) res[x] = res[y]; else work.push(res[x], res[y]); }
       if ((host[x] || cell[x]) && !selfBefore) selfRefs(x);
       if (x === GLOBAL_ROOT && cell[x] && hostCellAt === null) hostCellAt = cur.slice();
+      if (rejectCellAt === null && cell[x] && REJECT >= 0 && find(REJECT) === x) rejectCellAt = cur.slice();
     }
   };
   const union = (a, b) => {
@@ -7691,12 +7693,13 @@ export function cellReachSiteJs(js, hostFiles = [], exemptStubs = new Set()) {
   const fresh = (n = 0) => mk(0, 0, n);
   const GLOBAL = hostNode(); // index 0: GLOBAL_ROOT
   const CELLS = mk(1, 0); selfRefs(CELLS); drain();
-  const REJECT = fresh(1); // every thrown value / rejection reason
+  REJECT = fresh(1); // every thrown value / rejection reason
   nfn[REJECT] = 1; // s492-fix-s66-grants-r13: a caught value may be one a builtin or the host threw or rejected with
-  // s492-fix-s66-grants-r13: and it may BE one the host holds — a host promise's rejection (`new Promise((res, rej) =>
-  // rej(h))`), an exception the host throws: a caught value is a host value (a cell value thrown, or written into one,
-  // reaches the host's objects and refuses), and every thrown program value is handed to the host
-  union(REJECT, GLOBAL);
+  // s492-fix-s66-grants-r13: and it may BE an object the host or a builtin holds — a host promise's rejection (`new
+  // Promise((res, rej) => rej(h))`), an exception the host throws, a generator's `throw(h)` — which the flow cannot name:
+  // a caught value holds itself (what is written into one is read back off it), and a cell value thrown, rejected or
+  // written into a caught value refuses (rejectCellAt, judged at the end, as a cell value reaching the host's objects is)
+  ct[REJECT] = REJECT;
   const MODULES = fresh(); // the program's own module registry / exports (a plain program object)
   const REG_EACH = fresh(1); // the runtime's `<each>` renderer registry: it calls what it holds with no argument
   lamOf(ctOf(REG_EACH));
@@ -8515,10 +8518,10 @@ export function cellReachSiteJs(js, hostFiles = [], exemptStubs = new Set()) {
       // s492-fix-s66-grants-r13: `then` is handed the engine's resolve / reject functions — BUILTINS (`nfn`), whose
       // call makes its argument the resolution (or a rejection); the thenable itself is `this`
       const L = lamOf(ct[r]);
-      const RF = fresh(); nfn[RF] = 1;
-      const LF = lamOf(RF);
-      for (let k = 0; k <= CR_POS; k++) { union(LF[k], r); union(LF[k], REJECT); }
-      for (let k = 0; k <= CR_POS; k++) union(L[k], RF);
+      const RS = fresh(), RJ = fresh(); nfn[RS] = 1; nfn[RJ] = 1;
+      const LS = lamOf(RS), LJ = lamOf(RJ);
+      for (let k = 0; k <= CR_POS; k++) { union(LS[k], r); union(LJ[k], REJECT); }
+      union(L[0], RS); union(L[1], RJ);
       union(L[CR_THIS], r);
     }
     if (genObjs.length && wideAll.length) {
@@ -8589,6 +8592,12 @@ export function cellReachSiteJs(js, hostFiles = [], exemptStubs = new Set()) {
     // mode 4 (s492-fix-s66-grants-r13): the class may be a function, a host / builtin value or an object of unknown
     // prototype — anything whose inherited `constructor` may be `Function`
     if (mode === 0 ? cell[k] : mode === 1 ? host[k] : mode === 3 ? ctor[k] : mode === 4 ? fnv[k] || host[k] || nfn[k] || ctor[k] || pu[k] : cell[k] && other >= 0 && host[find(other)]) refuse(pi, at, why);
+  }
+  // s492-fix-s66-grants-r13: a cell value thrown, rejected or written into a caught value (judged last: a site above, if
+  // any, names the cause first)
+  if (!hit && cell[find(REJECT)]) {
+    const [pi, at] = rejectCellAt ?? [0, 0];
+    return { label: progs[pi]?.label ?? "", at, why: "a value that may be a cell value is thrown, rejected, or written into a caught value here (a caught value may be an object the host or a builtin holds, which the tool cannot name)" };
   }
   if (!hit) return null;
   return { label: progs[hit.pi].label, at: hit.at, why: hit.why };

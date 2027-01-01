@@ -9078,7 +9078,11 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
       "M13 a primitive method's result aliases a symbol method's return": 'const h = {}; const sep = { [Symbol.split]: () => h }; const r = "x".split(sep); r.q = t; h.q.text = "z";',
       "M15 Function handed to a builtin": 'function w() {} const F = w.constructor; ["x"].forEach(F);',
       "M14 a runtime disposer": 'const d = _scrml_effect(function () {}); const o = { g() {}, d }; o.d(t);',
+      // an unhandled rejection hands its reason to the host (`unhandledrejection`): a cell value rejected is judged
+      "M23 a rejected cell value": 'const a = async () => { throw t; }; a.call(null);',
+      "M15 Function handed to a primitive's builtin": 'function w() {} const F = w.constructor; "x".replace("x", F);',
     });
+    expect(at('try { throw new Error("x"); } catch (e) { const m = e.message; }')).toBe(null);
     // the r12 review's LOW-1 pins: a constructor's replaced `prototype`; sloppy `f.caller` (the emitted client JS is a
     // classic script — no "use strict" — so `caller` is the calling function); a symbol-keyed class generator;
     // a rest pattern over a custom iterator; Object.prototype / String.prototype reached from a primitive
