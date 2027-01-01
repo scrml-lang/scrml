@@ -1,0 +1,5 @@
+<program>
+    import { Phase, appPhase } from './engines.scrml';
+    <h1>Loader</h1>
+    <p id="s">${@appPhase == .Idle ? "idle" : "busy"}</p>
+</program>

@@ -3,6 +3,7 @@
   "description": "§41.23 / §61.5 — the scrml-source twin of `endpoint-multikey-arm-response`. In a `protect=` file an `<endpoint>` arm answers 403 with a JSON-RPC-shaped body through `respond(403, [], { jsonrpc: \"2.0\", error: \"no\" })` (`scrml:reply`) instead of hand-building `Response.json(…)`. Compiles clean: the body is compiler-serialized, so no E-PROTECT-005; an arm takes any status.",
   "language-version": "1.0",
   "spec": "§41.23",
+  "provenance": "ruling:user-voice-scrml.md-S490-reply-form;lane:s490-spec-reply",
   "rationale": "§41.23 (S490, ruling:user-voice-scrml.md-S490-reply-form) A4: a reply is accepted \"as an `<endpoint>` arm's value … any status\" (PERMANENT); A5: \"A `respond`, `redirect` or `noContent` call does not trigger `E-PROTECT-005`: its body is compiler-serialized\". §61.5 (S490): an arm's value MAY be a reply. The original pins that the protect scan sees every multi-key arm; the twin pins the form that makes such an arm legal. `notCodePrefixes: [\"E-\"]` makes the clean claim non-vacuous.",
   "expect": {
     "codes": [],

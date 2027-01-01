@@ -1,0 +1,33 @@
+{
+  "id": "meta-lift-in-block-neg-s66",
+  "description": "§66.15 sibling of `meta/meta-lift-in-block-neg` (S492, lane s492-rulings-followup — the one sibling #2463 adds of the 9 cases in the ruling's 40 that #2453 had not siblinged; it is blocked on both implementations, as named below): the same contract, with the component written in the §66.15 form — a zero-attribute declaration (`<myComponent:struct/>` + `renders`) — and lifted as markup (`lift(<myComponent/>)`), since a §66 declaration is not a value. Added to the legacy contract: `notCodes` E-MARKUP-001 and E-STMT-NO-EFFECT — the declaration is read as a declaration, not an unknown element, and its `renders` clause is read as the declaration's markup, not a statement with no effect (#2463 review MED-1: without E-STMT-NO-EFFECT the case PASSED on impl#1 while impl#1 read no declaration at all). XFAIL on impl#1: it does not read the §66.15 form (`renders` is E-STMT-NO-EFFECT, the lifted element E-META-001 beside the E-META-006 the case asserts) — g-impl1-s66-component-decl-unimplemented-s490. UNSUPPORTED on the bootstrap: `lift(<x/>)` is refused as markup-as-a-value (and the statement form `lift <x/>;` as a markup lift target) before meta.scrml's E-META-006 check is reached — g-boot-meta-lift-markup-refused-before-e006-s492. Legacy description: §22.9 E-META-006 — `lift()` inside a `^{}` meta block. `lift` is a markup-context operation and meta is not markup context; a `^{}` block SHALL NOT contain `lift` calls (§22.9), so it fires E-META-006.",
+  "language-version": "1.0",
+  "spec": "§22.9",
+  "provenance": "ruling:user-voice-scrml.md-S490-component-migration-siblings;lane:s492-rulings-followup",
+  "rationale": "§22.9: a `^{}` block SHALL NOT contain `lift` calls (E-META-006). (§66.15 sibling — ruling:user-voice-scrml.md-S490-component-migration-siblings: the component is setup here, not the subject; §66.15.1: \"A declaration with typed attributes and a `renders` clause IS the component.\")",
+  "expect": {
+    "codes": [
+      "E-META-006"
+    ],
+    "notCodes": [
+      "E-MARKUP-001",
+      "E-STMT-NO-EFFECT"
+    ],
+    "severity": {
+      "E-META-006": "error"
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-s66-component-decl-unimplemented-s490",
+      "fails": {
+        "codes": [
+          "emitted:E-META-001=1",
+          "emitted:E-META-006=1",
+          "emitted:E-STMT-NO-EFFECT=1",
+          "forbidden:E-STMT-NO-EFFECT"
+        ]
+      }
+    }
+  }
+}

@@ -3,6 +3,7 @@
   "description": "§41.23 / §14.8.9 / §40.3 — the scrml-source twin of the nine `handle-*-response-e006` cases (`handle-alias-response-e006`, `handle-alias-response-json-e006`, `handle-bound-json-exit-e006`, `handle-computed-global-response-e006`, `handle-destructure-response-e006`, `handle-destructure-response-json-e006`, `handle-globalthis-response-e006`, `handle-globalthis-response-json-e006`, `handle-self-response-e006`). Each of those reaches the platform `Response` by another spelling and hand-serializes a protected row: E-PROTECT-006. In scrml source `handle()` answers with `respond(200, [], u)`: the row is the body the compiler serializes, so it is stripped at the `handle()` exit sink (I-PROTECT-STRIP-001) and nothing is an error.",
   "language-version": "1.0",
   "spec": "§41.23",
+  "provenance": "ruling:user-voice-scrml.md-S490-reply-form;lane:s490-spec-reply",
   "rationale": "§41.23 (S490, ruling:user-voice-scrml.md-S490-reply-form): a reply is accepted as a `handle()` return (A4, PERMANENT); \"the `body` is the compiler-emitted client-egress serializer — a row is stripped by origin (`I-PROTECT-STRIP-001`)\". There is one scrml spelling, so the nine spellings of the platform constructor collapse to one twin; the originals stay as the impl#1 floor pins (§14.8.9 Amendment S489: binding on an implementation that still compiles the construct).",
   "expect": {
     "codes": [

@@ -1,10 +1,10 @@
-import { redirect } from 'scrml:reply';
+import { redirect, Reply } from 'scrml:reply';
 <program db="app.db">
   <schema>
     ?{`CREATE TABLE drafts (id INTEGER PRIMARY KEY, title TEXT)`}
   </schema>
   <db src="app.db" tables="drafts">
-    function discard(id) {
+    function discard(id: int) -> Reply {
       ?{`DELETE FROM drafts WHERE id = ${id}`}.run() !{ _ :> not };
       return redirect("/home");
     }

@@ -3,7 +3,7 @@
   "description": "Two top-level `handle(request, resolve)` definitions in one file. Per §40 at most one middleware handler exists per file, so E-MW-005 fires (§34: Error) on the second.",
   "language-version": "1.0",
   "spec": "§40",
-  "rationale": "§40 / §39.3.2 — `handle(request, resolve)` is the ONE middleware escape hatch per file: it receives the raw request and bypasses route inference. Two definitions give the pipeline no basis to choose, and picking by source order would make which middleware runs a function of declaration position rather than of anything the author stated.",
+  "rationale": "§40 / §39.3.2 — `handle(request, resolve)` is the ONE middleware escape hatch per file: it receives the raw request and bypasses route inference. Two definitions give the pipeline no basis to choose, and picking by source order would make which middleware runs a function of declaration position rather than of anything the author stated. The `handle()` parameters carry the §40.3.2 annotations (ruling:user-voice-scrml.md-S490-handle-params-annotated; S492 r2, #2463 review LOW-3) so no E-PARAM-TYPE-REQUIRED rides along on the bootstrap; impl#1 does not accept the annotated signature (E-TYPE-UNKNOWN-NAME, g-impl1-handle-param-annotation-types-s490).",
   "expect": {
     "codes": [
       "E-MW-005"

@@ -1,10 +1,10 @@
 {
   "id": "reply-add-headers-owned",
-  "description": "§41.23 (S490) — `addHeaders(response, …)` in `handle()` with a literal `Set-Cookie` for the compiler's CSRF cookie `scrml_csrf` is E-REPLY-HEADER-OWNED: `addHeaders`'s headers are judged exactly as a reply's.",
+  "description": "§41.23 (S490) — `addHeaders(response, …)` in `handle()` with a literal `Set-Cookie` for the compiler's CSRF cookie `scrml_csrf` is E-REPLY-HEADER-OWNED: `addHeaders`'s headers are judged exactly as a reply's. XFAIL on impl#1 for two reasons, both pinned by its signature: it does not build `scrml:reply` (E-IMPORT-006, so no E-REPLY-HEADER-OWNED) — g-impl1-reply-refusal-s490, the gap named (one gap per implementation) — and it rejects the annotated `handle()` signature (E-TYPE-UNKNOWN-NAME) — g-impl1-handle-param-annotation-types-s490.",
   "language-version": "1.0",
   "spec": "§41.23",
   "provenance": "ruling:user-voice-scrml.md-S490-reply-add-headers;ruling:user-voice-scrml.md-S490-reply-form;lane:s490-spec-reply-rulings",
-  "rationale": "§41.23 `addHeaders` (S490, ruling:user-voice-scrml.md-S490-reply-add-headers — \"`addHeaders(response, headers: Header[]) -> Reply`, append-only, §41.23 owned + CR/LF rules\"): \"`headers` is judged exactly as a reply's (A6 above): a literal owned header is `E-REPLY-HEADER-OWNED`\"; A6: the compiler owns \"a `Set-Cookie` whose cookie name is one the compiler mints — the CSRF cookie `scrml_csrf`\".",
+  "rationale": "§41.23 `addHeaders` (S490, ruling:user-voice-scrml.md-S490-reply-add-headers — \"`addHeaders(response, headers: Header[]) -> Reply`, append-only, §41.23 owned + CR/LF rules\"): \"`headers` is judged exactly as a reply's (A6 above): a literal owned header is `E-REPLY-HEADER-OWNED`\"; A6: the compiler owns \"a `Set-Cookie` whose cookie name is one the compiler mints — the CSRF cookie `scrml_csrf`\". The `handle()` parameters carry the §40.3.2 annotations (ruling:user-voice-scrml.md-S490-handle-params-annotated; S492 r2, #2463 review LOW-3) so no E-PARAM-TYPE-REQUIRED rides along on the bootstrap; impl#1 does not accept the annotated signature (E-TYPE-UNKNOWN-NAME, g-impl1-handle-param-annotation-types-s490).",
   "expect": {
     "codes": [
       "E-REPLY-HEADER-OWNED"
@@ -23,6 +23,7 @@
         "codes": [
           "codeCounts:code 'E-REPLY-HEADER-OWNED' fired 0 time(s), expected exactly 1",
           "emitted:E-IMPORT-006=1",
+          "emitted:E-TYPE-UNKNOWN-NAME=1",
           "missing:E-REPLY-HEADER-OWNED",
           "severity:code 'E-REPLY-HEADER-OWNED' did not fire (expected severity error)"
         ]

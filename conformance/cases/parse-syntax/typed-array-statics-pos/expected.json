@@ -10,6 +10,9 @@
     "notCodes": [
       "E-NEW-NOT-IN-SCRML",
       "E-SCOPE-001"
+    ],
+    "notCodePrefixes": [
+      "E-"
     ]
   },
   "xfail": {
@@ -18,7 +21,8 @@
       "fails": {
         "codes": [
           "emitted:E-SCOPE-001=2",
-          "forbidden:E-SCOPE-001"
+          "forbidden:E-SCOPE-001",
+          "prefix:E-SCOPE-001 (matches forbidden E-*)"
         ]
       }
     }

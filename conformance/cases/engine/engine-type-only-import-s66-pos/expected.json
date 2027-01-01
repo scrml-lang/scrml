@@ -1,0 +1,34 @@
+{
+  "id": "engine-type-only-import-s66-pos",
+  "description": "§21.8 (S491) in the §66 dialect — the twin of `engine/engine-type-only-import-pos` (legacy, NOT-TWINNED on the bootstrap) that the bootstrap can grade. `engines.scrml` exports a `single` engine (`export <appPhase:Phase=.Idle single>` with its state-children) and its type; this file imports ONLY the type (`import { Phase }`) and reads `@appPhase`: importing an engine's type does not bring the engine, so the read names no cell in scope — E-STATE-UNDECLARED. `notCodes` E-IMPORT-001 / E-IMPORT-004: the module itself is read and the type import resolves, so the error is the missing NAME, not an unreadable module (without them impl#1, which reads neither file's §66 declaration, passed vacuously). It grades the bullet's READ half; the mount half (`<appPhase/>`) has no §66 form yet (an imported `single` engine has no `renders`; ⚑ O51) — gap g-boot-engine-type-only-import-mount-s492.",
+  "language-version": "1.0",
+  "spec": "§21.8",
+  "provenance": "ruling:user-voice-scrml.md-S491-engine-type-only-import;lane:s492-rulings-followup",
+  "rationale": "§21.8 (S491): \"An import of only the engine's `for=` type brings the type and nothing else: … a read or write of `@engineVarName` names no cell in scope.\" §6.1.1: a read of a name with no cell, declaration or handle in scope is E-STATE-UNDECLARED.",
+  "expect": {
+    "codes": [
+      "E-STATE-UNDECLARED"
+    ],
+    "notCodes": [
+      "E-IMPORT-001",
+      "E-IMPORT-004"
+    ],
+    "severity": {
+      "E-STATE-UNDECLARED": "error"
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-s66-decl-rulings-s488",
+      "fails": {
+        "codes": [
+          "emitted:E-ATTR-001=3",
+          "emitted:E-COMPONENT-035=2",
+          "emitted:E-IMPORT-001=1",
+          "emitted:E-STATE-UNDECLARED=2",
+          "forbidden:E-IMPORT-001"
+        ]
+      }
+    }
+  }
+}

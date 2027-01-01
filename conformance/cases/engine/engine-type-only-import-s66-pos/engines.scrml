@@ -1,0 +1,11 @@
+${
+    export type Phase:enum = { Idle, Loading }
+}
+export <appPhase:Phase=.Idle single>
+    <Idle rule=.Loading>
+        <button id="load" onclick={ @appPhase = .Loading; }>Load</button>
+    </>
+    <Loading rule=.Idle>
+        <p id="busy">Loading</p>
+    </>
+</>
