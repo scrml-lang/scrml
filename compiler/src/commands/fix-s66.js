@@ -7450,7 +7450,13 @@ export function inPlaceMutationSite(src, exempt) {
  * function the reader does not model (it may write what it is handed: `Object.assign(t, …)`, `Reflect.set(t, …)`,
  * `new Proxy(t, …)`); a runtime function the reader does not model at all (it may write a cell's value itself). A call of
  * PROGRAM code is not itself a site: the callee's body is in the program read, and its own sites are judged with what the
- * call hands it (below).
+ * call hands it (below). s492-fix-s66-grants-r12 (#2447 r11 review HIGH-1): a call counts as one of program code ONLY
+ * when its callee is PROVABLY a program function the flow created and nothing else may be in its class — a builtin read
+ * off any receiver as a value (`[].push`, `w.call`, `{}.__defineGetter__`, `"".concat`), a host value, an inherited
+ * builtin or a value nothing program-made reached makes it a call that may run a BUILTIN: it is widened (callee,
+ * receiver, arguments, what they hold and the result become one class) and is a site when that class may reach a cell
+ * value — a method call, a plain call, a tagged template (a member tag's `this` is its receiver) and a `new` alike. This
+ * callee-provenance rule lists no builtin names; see the fixed point at the end for where a builtin can come from.
  *
  * WHICH VALUES MAY REACH A CELL VALUE — a whole-program, flow-insensitive value-flow analysis over the acorn trees
  * (Steensgaard-style unification; linear up to the inverse Ackermann factor). Every value a program holds belongs to a
