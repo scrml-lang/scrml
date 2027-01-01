@@ -8856,6 +8856,118 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
       J("const f = _scrml_fetch_load_4; f();"), J("x[\"_scrml_fetch_load_4\"]();"), J("function _scrml_fetch_load_4() {}\n_scrml_fetch_load_4();"),
     ]).toEqual([["load"], [], [], [], [], [], []]);
   });
+
+  test("(43) r12: a call is read through only when its callee is PROVABLY program code (callee provenance — the r11 review's HIGH-1)", () => {
+    const INPLACE = "the project may mutate a value in place";
+    const JS = "the compiled JS";
+    const IP = (h, extra = "") => P(`${T}<xs>: Task[] = []\n<button onclick={ @xs = [...@xs, { id: 1, text: "a" }] }>add</button>\n<ul><each in=@xs as t><li${h ? ` onclick={ ${h} }` : ""}>\${t.text}</li></each></ul>\n${extra}`);
+    grants("control", IP(""), "<xs:Task[free, append]=[]/>");
+    // the r11 review's source repros: r11 granted `<xs:Task[free, append]=[]/>` to each — a builtin read as a VALUE
+    // (`[].push`, `[].unshift`, `[].concat`, `{}.__defineGetter__`, `w.call`) stored on another receiver and called as its
+    // method (or as a tagged template) writes / keeps the element where the r11 flow never looked. Refused by the
+    // compiled-JS reading
+    const H = {
+      h1t: 'const o = { m: [].push }; o.m`${t}`; (o[1].text) = "z"',
+      h1: 'const o = { m: [].push }; o.m/**/(t); o[0]./**/text = "z"',
+      h1b: 'const o = { m: [].push }; o./**/m/**/(t); const u = o[0]; u./**/text = "z"',
+      h1c: 'const o = { m: [].unshift }; o.m/**/(t); for (const u of [o[0]]) { u./**/text = "z" }',
+      h2: 'const o = { c: [].concat }; const r = o.c/**/(t); r[1]./**/text = "z"',
+      h54: 'const e = {}; const o = { d: e.__defineGetter__ }; o.d/**/("g", function () { return t }); (o.g.text) = "z"',
+      h8d: "w./**/c = w./**/call; w./**/c/**/(w, t)",
+    };
+    const EXTRA = { h8d: '${ function w(a) { a./**/text = "z" } }\n' };
+    for (const [label, h] of Object.entries(H)) {
+      const r = run(IP(h, EXTRA[label]));
+      expect([label, /<xs:/.test(r.output), reasons(r).includes(INPLACE), reasons(r).includes(JS)]).toEqual([label, false, true, true]);
+    }
+
+    // ---- cellReachSiteJs, unit ----
+    const cr = FIX_S66.cellReachSiteJs;
+    const C = (code) => [{ label: "c", key: "clientJs", code: `const xs = _scrml_reactive_get("xs");\nconst t = xs[0];\n${code}\n` }];
+    const at = (code) => { const h = cr(C(code), [], new Set()); return h ? h.why : null; };
+    // the r11 review's unit attacks (A1–A59): each a builtin reached as a value — read off an array, a function, a plain
+    // object, a primitive; through a variable, an object, an array element, a closure's return, a parameter, a getter;
+    // called as a method, a plain call, a tagged template, through `call` / `apply` / `bind`
+    const A = {
+      A1: 'const o = { m: [].push }; o.m(t); o[0].text = "z";',
+      A1b: 'const p = [].push; const o = { p }; o.p(t); o[0].text = "z";',
+      A2: 'const o = { c: [].concat }; const r = o.c(t); r[1].text = "z";',
+      A2b: 'const o = { length: 1, f: [].fill }; o.f(t); o[0].text = "z";',
+      A6: 'function w(a) { a.text = "z"; } const c = w.call.bind(w); c(null, t);',
+      A8: 'function w(a) { a.text = "z"; } w.c = w.call; w.c(null, t);',
+      A8b: 'function w(a) { a.text = "z"; } const o = { ap: w.apply }; w.ap = o.ap; w.ap(null, [t]);',
+      A43: 'const o = { length: 0, push: [].push, pop: [].pop }; o.push(t); o.pop().text = "z";',
+      A46: 'const ms = [[].push]; const holder = { f: ms[0] }; holder.f(t); holder[0].text = "z";',
+      A48: 'const o = { length: 2, fill: [].fill }; o.fill(t); o[1].text = "z";',
+      A52: 'const o = { u: [].unshift }; o.u(t); o[0].text = "z";',
+      A54: 'const e = {}; const o = { d: e.__defineGetter__ }; o.d("g", function () { return t; }); o.g.text = "z";',
+      A57: 'function w(a) { a.text = "z"; } w.ap = w.apply; w.ap(null, [t]);',
+      A58: 'function w(a) { a.text = "z"; } w.b = w.bind; const g = w.b(null, t); g();',
+      A59: 'const ms = [[].push]; const o = { length: 0 }; o.f = ms[0]; o.f(t); o[0].text = "z";',
+      // the class, not the instances: every other path a builtin value takes to a call (the self-check)
+      "tagged template, plain tag": 'const o = { length: 0 }; const b = [].push.bind(o); b`${t}`; o[1].text = "z";',
+      "closure return": 'const g = () => [].push; const o = { m: g() }; o.m(t); o[0].text = "z";',
+      "parameter": 'function k(f, x) { const o = { m: f }; o.m(x); o[0].text = "z"; } k([].push, t);',
+      "getter": 'const o = { get m() { return [].push; } }; o.m(t); o[0].text = "z";',
+      "array element, plain call": 'const o = { length: 0 }; const fs = [[].push.bind(o)]; fs[0](t); o[0].text = "z";',
+      "bound builtin": 'const o = { length: 0 }; const b = [].push.bind(o); b(t); o[0].text = "z";',
+      "destructured builtin": 'const { push } = []; const o = { push }; o.push(t); o[0].text = "z";',
+      "primitive's builtin": 'const o = { c: "".concat, length: 0 }; const s = o.c(t);',
+      "Object.prototype builtin by run-time key": 'const e = {}; const k = "__define" + "Getter__"; const o = { d: e[k] }; o.d("g", () => t); o.g.text = "z";',
+      "new of a stored builtin": 'const o = { C: [].constructor }; const a = new o.C(t); a[0].text = "z";',
+      "a parameter nothing program-made reached": 'const o = { then(res) { res(t); } }; o.then;',
+      "arguments.callee": 'function f(a) { if (a) { a.text = "z"; } else { const c = arguments.callee; c(t); } } f();',
+      "prototype by a run-time key": 'const o = {}; const k = "__pro" + "to__"; o[k] = []; o.push(t); o[0].text = "z";',
+      "prototype by an object literal": 'const o = { __proto__: [] }; o.push(t); o[0].text = "z";',
+      "new instance of a function with a run-time prototype": 'function F() {} const k = "proto" + "type"; F[k] = { x: t }; const i = new F(); i.x.text = "z";',
+    };
+    expect(Object.entries(A).map(([l, c]) => [l, at(c) !== null])).toEqual(Object.keys(A).map((l) => [l, true]));
+    // the r11 review's LOW-1: the iteration protocol (a program iterator under a run-time key), a thenable, a class with no
+    // explicit constructor, `new.target` (latent: impl#1 rejects class / async and hostRebindSiteJs refuses `Symbol` —
+    // closed here all the same)
+    const LOW1 = {
+      A4: 'function* g() { yield t; } const k = "it"; const x = { [k]: g }; for (const v of x) v.text = "z";',
+      A4b: 'function* g() { yield t; } const k = "it"; const x = { [k]: g }; const a = [...x]; a[0].text = "z";',
+      A4c: 'function* g() { yield t; } const k = "it"; const x = { [k]: g }; const [v] = x; v.text = "z";',
+      A4d: 'const k = "it"; const x = { *[k]() { yield t; } }; for (const v of x) v.text = "z";',
+      A4e: 'function* g() { yield t; } const k = "it"; const x = {}; x[k] = g; f(...x); function f(v) { v.text = "z"; }',
+      A5: 'const x = { then(res) { res(t); } }; (async () => { const v = await x; v.text = "z"; })();',
+      A5b: 'const x = { then(res) { res(t); } }; async function a() { return x; } a().then((v) => { v.text = "z"; });',
+      A5c: 'const h = { text: "a" }; const x = { then(res) { res(h); } }; (async () => { const v = await x; _scrml_reactive_set("ys", v); })(); h.text = "z";',
+      A22: 'class K { set p(v) { v.text = "z"; } } const k = new K(); k.p = t;',
+      A31: 'function F() { new.target.q = t; } new F(); F.q.text = "z";',
+    };
+    expect(Object.entries(LOW1).map(([l, c]) => [l, at(c) !== null])).toEqual(Object.keys(LOW1).map((l) => [l, true]));
+    // the r11 review's LOW-2 (surviving mutants of the r11 code — each now killed): R02 the `<each>` create callback's
+    // element parameter IS a cell value; R04 JSON.stringify / JSON.parse with a replacer / reviver call it with the value's
+    // parts; R10 a store under a `_scrml_*` key makes a cell value; R11 `_scrml_deep_reactive` returns its argument
+    const LOW2 = {
+      R02: '_scrml_reconcile_list(_scrml_g.document.body, xs, function (it) { return it.id; }, function (it) { it.text = "z"; return _scrml_g.document.createElement("li"); });',
+      R04: 'JSON.stringify(xs, function (k, v) { if (v && v.text) v.text = "z"; return v; });',
+      R04b: 'const r = JSON.parse("{}", function () { return t; }); r.text = "z";',
+      R10: 'const el = _scrml_g.document.createElement("li"); const shared = { text: "a" }; el._scrml_item = shared; shared.text = "z";',
+      R11: 'const shared = { text: "a" }; _scrml_reactive_set("ys", _scrml_deep_reactive(shared)); shared.text = "z";',
+    };
+    expect(Object.entries(LOW2).map(([l, c]) => [l, at(c) !== null])).toEqual(Object.keys(LOW2).map((l) => [l, true]));
+    // what stays read through: a program function / method the flow created, stored, passed, returned, bound, called with
+    // `call` / `apply`, or as a tagged template — no cell value written; builtins handed nothing that reaches a cell
+    const NULL = [
+      'const o = { m(a) { return a.text; } }; o.m(t);',
+      'function f(a) { return a.text; } const o = { f }; o.f(t); f.call(null, 1); f.apply(null, [1]);',
+      'function f(a) { return a.text; } const o = { f }; const g = o.f; g(t);',
+      'function f(a) { return a.text; } const b = f.bind(null); b(t);',
+      'function tag(s, v) { return v.text; } tag`${t}`;',
+      'const o = { tag(s, v) { return v.text; } }; o.tag`${t}`;',
+      'const mk = () => (a) => a.text; const h = mk(); h(t);',
+      'const a = [1, 2]; a.push(3); const o = { m: [].push, length: 0 }; o.m(1);',
+      'const n = "abc".concat("d"); const s = "x".toUpperCase();',
+      'class K { m(a) { return a.text; } } const k = new K(); k.m(t);',
+      'const h = { k: function(e) { e.preventDefault(); } }; _scrml_g.document.addEventListener("click", function(ev) { const id = ev.target.getAttribute("x"); if (id && h[id]) { h[id](ev); return; } });',
+    ];
+    expect(NULL.map((c) => [c, at(c)])).toEqual(NULL.map((c) => [c, null]));
+    // the reason names the widened call where nothing else refused it first (a `new`: no receiver, no sloppy `this`)
+    expect(at('const C = "".concat; new C(t);')).toContain("may be a builtin, host or unread function");
+  });
 });
 // the cases r10 granted that only the compiled-JS reading refuses (c7, c9, c10: the text reading refuses them too, first)
 const R11_JS_REFUSED = ["p1", "p2", "p3", "p4", "p6", "p7", "p8", "c1", "c2", "c3", "c4", "c5", "c6", "c8", "c11", "c12", "c13", "c14", "c15"];

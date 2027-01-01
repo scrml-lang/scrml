@@ -8192,16 +8192,16 @@ export function cellReachSiteJs(js, hostFiles = [], exemptStubs = new Set()) {
             return r;
           }
           // a program class / function (or a host one held in a value): the instance is `this` and may be the result
-          // s492-fix-s66-grants-r12: the instance's prototype is the constructor's `prototype` property (`pu`; what the
-          // constructor holds joins what the instance holds)
+          // s492-fix-s66-grants-r12: the instance's prototype is the constructor's `prototype` property — what the
+          // constructor holds joins what the instance holds, and a constructor whose prototype may be any value (`pu`: a
+          // `prototype` / run-time-keyed store into it) makes instances whose prototype may be any value (the fixed point)
           const inst = mk();
-          pu[inst] = 1;
           if (cv >= 0) union(ctOf(inst), ctOf(cv));
           const r = callThrough(cv, args, inst);
           site(e, cv, "a `new` of a value that may be an inherited builtin (a constructor — `Function`: code from text)", 3);
           args.forEach((a, i) => site(e.arguments[i], a.v, "a value that may be a cell value handed to a constructor that may be host code", 2, cv));
           const made = union(inst, r);
-          if (cv >= 0) invokes.push({ pi, at: e.start, kind: "new", o: -1, key: undefined, cv, args, r: made, discarded });
+          if (cv >= 0) invokes.push({ pi, at: e.start, kind: "new", o: -1, key: undefined, cv, args, r: made, discarded, inst });
           return made;
         }
         case "YieldExpression": { const v = ev(e.argument); const f = fnStack[fnStack.length - 1]; const y = e.delegate ? union(v, iterOf(v)) : v; return f ? union(f.R, y) : y; }
@@ -8392,6 +8392,7 @@ export function cellReachSiteJs(js, hostFiles = [], exemptStubs = new Set()) {
     }
     for (const e of invokes) {
       if (!(e.done & 1) && mayRunBuiltin(e)) { e.done |= 1; moved = true; widen(e); }
+      if (e.kind === "new" && !(e.done & 16) && pu[find(e.cv)]) { e.done |= 16; moved = true; pu[find(e.inst)] = 1; }
       if (e.kind !== "method") continue;
       const { o, key, args, r, discarded } = e;
       if (!(e.done & 2) && fnv[find(o)] && (key === null || key === "call" || key === "apply" || key === "bind")) {
