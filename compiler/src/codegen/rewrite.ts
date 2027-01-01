@@ -17,6 +17,7 @@ import { rewriteCodeSegments, regexAllowedAfter, classifyBraceGroup, replaceInCo
 import { lowerEqualityOps } from "./string-equality-lowering.ts";
 import { lowerMapCellBracketReads } from "./map-bracket-read-lowering.ts";
 import { lowerIsPlaceholders, lowerPresenceCheck, lowerAbsenceCheck, isTrivialOperandText, lowerVariantTagRead, lowerVariantCheck, IS_OP_IIFE_LOCAL } from "./is-predicate-lowering.ts";
+import { lowerIsOpsByOperandExtent } from "./is-operand-extent.ts";
 // §14.8.9 protected-column egress redaction — resolve the protected OUTPUT
 // columns a lowered `?{}` SELECT carries and wrap its result rows in the
 // `_scrml_protect_tag(...)` descriptor at query-lowering time (server only).
@@ -1469,7 +1470,32 @@ export function rewriteNotKeyword(expr: string, errors?: any[]): string {
   // would also corrupt under the prior text-only pass — harmless at runtime
   // but cosmetically wrong in emitted output. The splitter is now the shared
   // rewriteCodeSegments helper (S125) — see its comment for the residual fix.
-  return rewriteCodeSegments(lowerParenthesizedStringIsOps(expr), (seg) => _rewriteNotSegment(seg, errors));
+  //
+  // S494 (g-impl1-when-body-is-not-literal-key-null-only-s491) — but a segment is
+  // exactly what an operand like `@m["k"]` does NOT fit in: the string key ends
+  // one, so the pass below saw `@m[` · `"k"` · `] is not`, matched nothing, and
+  // the orphaned `not` fell through to the bare-`not`-to-`null` rule — `=== null`,
+  // which reads a MISSING key (`undefined`) as PRESENT, against §42.8. So every
+  // site the segment reader is BLIND to is lowered first, from the operand's real
+  // extent (is-operand-extent.ts); every site it reads is left to it, byte for
+  // byte.
+  // Order: the operand-extent pass FIRST, then the grouped-string pass. That pass
+  // reads a quote-then-`)`-then-`is` run without asking whether the `(` is a CALL
+  // paren, so `f("x") is not` reached it as a grouped `("x")` and emitted
+  // `f("x" === null || …)` — the argument became the test and the call vanished.
+  // With the extent pass ahead of it every call-tail operand is already lowered,
+  // and the only text it still sees is the grouped string literal it was written
+  // for (`("L") is some`), which the extent pass declines on purpose.
+  const extentLowered = lowerIsOpsByOperandExtent(expr);
+  const lowered = lowerParenthesizedStringIsOps(extentLowered);
+  const grouped = expr;
+  if (lowered !== grouped && errors) {
+    // That lowering writes `null` / `undefined` of its own. E-SYNTAX-010 and
+    // E-TYPE-042 judge what the AUTHOR wrote, so they read the text BEFORE it.
+    rewriteCodeSegments(grouped, (seg) => { _reportNotSegmentDiagnostics(seg, errors); return seg; });
+    return rewriteCodeSegments(lowered, (seg) => _rewriteNotSegment(seg));
+  }
+  return rewriteCodeSegments(lowered, (seg) => _rewriteNotSegment(seg, errors));
 }
 
 /**
@@ -1698,31 +1724,37 @@ function _rewriteParenthesizedIsOp(segment: string): string {
   return segment;
 }
 
-function _rewriteNotSegment(segment: string, errors?: any[]): string {
+/**
+ * The two diagnostics `_rewriteNotSegment` reports, split out so they can be read
+ * from the AUTHOR's text (S494): the operand-extent lowering that now runs first
+ * writes `null` / `undefined` of its own, and neither scan may read those as
+ * source. Same code segment fence, same order, same messages.
+ */
+function _reportNotSegmentDiagnostics(segment: string, errors: any[]): void {
   // E-TYPE-042: detect `== not` / `!= not` / `=== not` / `!== not` patterns (§42)
-  if (errors) {
-    const eqNotRe = /(?:===?|!==?)\s*not(?![A-Za-z0-9_$])/g;
-    let eqNotMatch;
-    while ((eqNotMatch = eqNotRe.exec(segment)) !== null) {
-      const op = eqNotMatch[0].trim().replace(/\s*not$/, "");
-      const hint = op.startsWith("!") ? "!(x is not)" : "x is not";
-      errors.push({
-        code: "E-TYPE-042",
-        message: `E-TYPE-042: \`${op} not\` is not a valid absence check. Use \`${hint}\` instead — scrml uses \`is not\` for absence checks (§42).`,
-      });
-    }
+  const eqNotRe = /(?:===?|!==?)\s*not(?![A-Za-z0-9_$])/g;
+  let eqNotMatch;
+  while ((eqNotMatch = eqNotRe.exec(segment)) !== null) {
+    const op = eqNotMatch[0].trim().replace(/\s*not$/, "");
+    const hint = op.startsWith("!") ? "!(x is not)" : "x is not";
+    errors.push({
+      code: "E-TYPE-042",
+      message: `E-TYPE-042: \`${op} not\` is not a valid absence check. Use \`${hint}\` instead — scrml uses \`is not\` for absence checks (§42).`,
+    });
   }
   // E-SYNTAX-010: detect `null` or `undefined` as standalone identifiers (§42)
-  if (errors) {
-    const nullRe = /(?<![A-Za-z0-9_$.])(null|undefined)(?![A-Za-z0-9_$])/g;
-    let nullMatch;
-    while ((nullMatch = nullRe.exec(segment)) !== null) {
-      errors.push({
-        code: "E-SYNTAX-010",
-        message: `E-SYNTAX-010: \`${nullMatch[1]}\` is not a valid scrml value. Use \`not\` instead — scrml uses \`not\` as the unified absence value (§42).`,
-      });
-    }
+  const nullRe = /(?<![A-Za-z0-9_$.])(null|undefined)(?![A-Za-z0-9_$])/g;
+  let nullMatch;
+  while ((nullMatch = nullRe.exec(segment)) !== null) {
+    errors.push({
+      code: "E-SYNTAX-010",
+      message: `E-SYNTAX-010: \`${nullMatch[1]}\` is not a valid scrml value. Use \`not\` instead — scrml uses \`not\` as the unified absence value (§42).`,
+    });
   }
+}
+
+function _rewriteNotSegment(segment: string, errors?: any[]): string {
+  if (errors) _reportNotSegmentDiagnostics(segment, errors);
   // §42.2.4 Phase A — parenthesized-form: (expr) is not / is some / is not not.
   // Must run BEFORE identifier-only patterns — those patterns start with an
   // identifier character class and will never match a leading `)`.
