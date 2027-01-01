@@ -705,10 +705,13 @@ describe("s483 fix r3 — the stall bound: runtime `^{}` blocks, the re-run coun
       // the log runs the block once in its task (a restart with a fresh bound runs it more than
       // STALL_MIN_RERUNS times in one task, on any machine), the laps are a bound apart (a timer never fires
       // early; a slow machine only widens the gap), and the stall is not logged again.
-      const settled = runs;
+      // s492-stall-flakes2 (#2482 review NIT): the retry laps are counted from the first run after the log — the
+      // runs a bound or more after it — not from `runs` when the 20 ms wait returned: under a CPU quota a retry
+      // lap can already have run by then, so that count depended on where the wait fell
+      const retryLaps = () => afterLog.filter((t) => t - afterLog[0] >= 50 - 2).length;
       const waitFrom = performance.now();
-      while (runs < settled + 2 && performance.now() - waitFrom < 10000) await macrotask(5);
-      expect(runs).toBeGreaterThanOrEqual(settled + 2);   // the designed retry laps ran (a write is never lost)
+      while (retryLaps() < 2 && performance.now() - waitFrom < 10000) await macrotask(5);
+      expect(retryLaps()).toBeGreaterThanOrEqual(2);      // the designed retry laps ran (a write is never lost)
       expect(tasks.max()).toBe(1);
       for (let i = 1; i < afterLog.length; i++) expect(afterLog[i] - afterLog[i - 1]).toBeGreaterThanOrEqual(50 - 2);
       expect(logged.length).toBe(1);
@@ -935,8 +938,9 @@ describe("s483 fix r4 — a frame is a yield, a skipped retry runs again later, 
     }
     const scope = fresh.root.child();
     const logged = [];
+    logged.at = [];                                  // performance.now() of each log (s492-stall-flakes2)
     const savedErr = console.error;
-    console.error = (...a) => logged.push(a.join(" "));
+    console.error = (...a) => { logged.at.push(performance.now()); logged.push(a.join(" ")); };
     try {
       await fn(fresh, scope, logged);
     } finally {
@@ -949,6 +953,32 @@ describe("s483 fix r4 — a frame is a yield, a skipped retry runs again later, 
   }
   // a MessageChannel that never delivers, and a `requestAnimationFrame` whose frames the test fires
   const deadMC = class { constructor() { this.port1 = { onmessage: null }; this.port2 = { postMessage() {} }; } };
+
+  // s492-stall-flakes2 — WHERE A SLOW CHAIN IN ONE WATCH IS STOPPED, asserted speed-free (ruling:user-voice-scrml.md-
+  // S483-render-bound-time: "stop re-running render effects once the page has gone ~1 s without yielding … Cost
+  // accepted: the trip point depends on timing"). These tests used to pin the value shown at the stop (12 = the
+  // first run + 3 re-runs; 4 likewise): every write is `busy(20)` apart against a 50 ms bound, so at normal speed
+  // the re-run count (STALL_MIN_RERUNS) runs out at about 80 ms and the clock, past the bound, skips re-run 4. Under
+  // `systemd-run -p CPUQuota=10%` the busy spin eats the period's quota and the scheduler holds the process ~90 ms
+  // (a wall-clock spin then returns at once), so two writes are already past TWICE the bound — and runtime.js's
+  // r4 slow-lap rule (`stallLong`: past 2 × the bound the count stops applying from an effect's second re-run in
+  // the watch) skips re-run 2: 10 shown, not 12 (base and head, every run). That is the runtime as designed, on a
+  // slow machine. So assert what runtime.js's stallSkips allows, on any machine, against the time the stall was
+  // LOGGED (the log is written as the first skip is decided, and the watch began at or after `t0`):
+  //   - the first re-run in a watch always ran (the skip needs an effect's second re-run at the least);
+  //   - at most STALL_MIN_RERUNS re-runs ran (writes a busy spin apart are past the bound by then, at any speed);
+  //   - the skip came the bound or more after the watch began (the clock stopped it, not a count);
+  //   - it came before the count ran out only if the watch was past TWICE the bound (the slow-lap rule).
+  // The last one keeps the old pin's bite at normal speed (a runtime that skips re-run 2 or 3 early — e.g. the
+  // slow-lap rule at one bound — logs at ~40-60 ms, under twice the bound); under the quota it cannot be told from
+  // the runtime doing nothing wrong, and no time-free assertion could tell it.
+  function stoppedInWatch({ first, shown, t0, logAt, bound }) {
+    const reRuns = shown - first;
+    expect(reRuns).toBeGreaterThanOrEqual(1);
+    expect(reRuns).toBeLessThanOrEqual(STALL_MIN_RERUNS);
+    expect(logAt - t0).toBeGreaterThanOrEqual(bound);
+    if (reRuns < STALL_MIN_RERUNS) expect(logAt - t0).toBeGreaterThanOrEqual(2 * bound);
+  }
 
   test("HIGH-1 (#2123 r3 review, probe stream): a rendering opportunity ends the watch — writes from tasks the runtime's own tick is queued behind are not taken for a stall", async () => {
     // The tick is a message queued behind every waiting task; a page with a backlog of tasks yields
@@ -976,10 +1006,14 @@ describe("s483 fix r4 — a frame is a yield, a skipped retry runs again later, 
       expect(logged).toEqual([]);
       expect(frames.length).toBeLessThanOrEqual(1);  // one frame callback pending at a time
       // with NO frame (a microtask-only loop never reaches one) the same writes are still bounded
-      for (let i = 9; i <= 16; i++) { busy(20); x.set(i); }
-      expect(seen.at(-1)).toBe(12);                  // its first run + 3 re-runs, then skipped
+      // (the last frame ended the last watch: the write of 9 begins a new one, at or after t0)
+      let t0 = 0;
+      for (let i = 9; i <= 16; i++) { busy(20); if (i === 9) t0 = performance.now(); x.set(i); }
       expect(logged.length).toBe(1);
       expect(logged[0]).toContain(STALL_LOG + "50 ms");
+      // s492-stall-flakes2: was `seen.at(-1)` 12 — a machine-speed pin; see stoppedInWatch
+      expect(seen.slice(9)).toEqual(Array.from({ length: seen.length - 9 }, (_, k) => 9 + k));  // each write, in order
+      stoppedInWatch({ first: 9, shown: seen.at(-1), t0, logAt: logged.at[0], bound: 50 });
       frame();                                       // a frame: the skipped run runs
       expect(seen.at(-1)).toBe(16);
     });
@@ -1030,24 +1064,38 @@ describe("s483 fix r4 — a frame is a yield, a skipped retry runs again later, 
       let shown = -1;
       let runs = 0;
       let late = false;
+      let lateAt = 0;                                // when the late write was made (s492-stall-flakes2)
+      let shownAt = 0;                               // when the last run ran
       fresh.effect(scope, () => {
         runs++;
         shown = x.get();
+        shownAt = performance.now();
         // the late write: it lands in the retry's own watch, after the retry run
-        if (late) { late = false; queueMicrotask(() => x.set(100)); }
+        if (late) { late = false; queueMicrotask(() => { lateAt = performance.now(); x.set(100); }); }
       });
-      await macrotask();
-      for (let i = 1; i <= 8; i++) { await Promise.resolve(); busy(20); x.set(i); }
-      expect(shown).toBe(4);                         // tripped (a finite slow chain: the ruled cost)
+      await yieldPage();                             // s492-stall-flakes2: the watch begins at the write of 1
+      let t0 = 0;
+      for (let i = 1; i <= 8; i++) { await Promise.resolve(); busy(20); if (i === 1) t0 = performance.now(); x.set(i); }
+      // tripped (a finite slow chain: the ruled cost). s492-stall-flakes2: was `shown` 4 — a machine-speed
+      // pin (2 under a 10% CPU quota); see stoppedInWatch
       expect(logged.length).toBe(1);
+      stoppedInWatch({ first: 1, shown, t0, logAt: logged.at[0], bound: 50 });
       late = true;
       await macrotask(5);                            // the yield: the retry run shows 8; the late write's
       expect(x.peek()).toBe(100);                    // re-run in that watch is skipped as the retry's
       expect(shown).toBe(8);
-      await macrotask(150);                          // about the bound later: run once more
+      // about the bound later: run once more. s492-stall-flakes2: was a fixed `macrotask(150)` (three bounds)
+      // then `shown` 100 — a wait for the runtime's timer, timed by the test. Wait for the run itself, however
+      // long the machine takes, and assert WHEN it came: the delayed retry (stallRetryLater) is armed at the
+      // skip, after `lateAt`, for the bound, and a timer never fires early (2 ms for clock granularity) — so a
+      // retry sooner than the bound (at half of it, say) fails here; the old fixed wait passed it
+      const waitFrom = performance.now();
+      while (shown !== 100 && performance.now() - waitFrom < 10000) await macrotask(5);
       expect(shown).toBe(100);                       // r3: 8 for good
+      expect(shownAt - lateAt).toBeGreaterThanOrEqual(50 - 2);
       expect(logged.length).toBe(1);                 // not logged again
       const settled = runs;
+      // (speed-free: any further retry would be armed, for one bound, before this three-bound timer)
       await macrotask(150);
       expect(runs).toBe(settled);                    // nothing more to show: no further runs
     });
@@ -1359,18 +1407,32 @@ const RT_SCEN = (body) => `import * as rt from "./rt.js";\nconst logged = [];\n`
   `const busy = (ms) => { const t = performance.now(); while (performance.now() - t < ms) {} };\n` +
   `const sleep = (ms) => new Promise((r) => setTimeout(r, ms));\nconst scope = rt.root.child();\n` +
   `const res = await (async () => {\n${body}\n})();\nwindow.__res = { ...res, logs: logged.length };\n`;
+// s492-stall-flakes2 — the stream probe, sized by TIME, not a count. It was 2000 messages streamed 2 per ms and
+// handled with `busy(3)` each: ~6 s of CPU at normal speed, so under `systemd-run -p CPUQuota=10%` (the browser is
+// in the same cgroup) about a minute — past rtPage's 40 s wait on every run, with the runtime doing nothing wrong.
+// What the probe needs is a page that yields between every message and is still behind by more than the bound
+// (the runtime's MessageChannel tick is queued behind that backlog — r3 took it for a stall). So the worker posts
+// the whole stream at once, and the page spends STREAM_BUSY_MS of WALL clock on each message — a wall-clock
+// spin, so the backlog is at least (STREAM_N - 1) × STREAM_BUSY_MS, 2.5 bounds, on any machine (a slow one only
+// lengthens it); every message stamps its post time and the page reports the largest lag it saw, which the test
+// asserts is past twice the bound, so the probe cannot pass by never being behind. Few, longer messages keep it
+// short under a CPU quota: the scheduler's hold on the process counts toward each spin, about 1 message per
+// 100 ms period at 10%, ~6 s where 2000 short ones took a minute.
+const STREAM_BUSY_MS = 40;
+const STREAM_N = Math.ceil(2.5 * runtimeConst("RENDER_STALL_MS") / STREAM_BUSY_MS);
 const RT_PAGES = {
-  // a worker streams 2000 messages faster than the page handles them (3 ms each): the page yields
-  // between every message but falls behind by more than a second — r3 took that for a stall
+  // a worker streams messages faster than the page handles them: the page yields between every message but
+  // falls behind by more than the bound — r3 took that for a stall
   "stream.html": `<script type="module" src="./stream.js"></script>`,
   "stream.js": RT_SCEN(`const x = rt.cell(0); let shown = -1;
   rt.effect(scope, () => { shown = x.get(); });
   await sleep(20);
+  const N = ${STREAM_N}; let lag = 0;
   const w = new Worker("./stream-worker.js");
-  await new Promise((done) => { w.onmessage = (e) => { busy(3); x.set(e.data); if (e.data === 2000) done(null); }; w.postMessage(2000); });
+  await new Promise((done) => { w.onmessage = (e) => { const [i, at] = e.data; lag = Math.max(lag, performance.timeOrigin + performance.now() - at); busy(${STREAM_BUSY_MS}); x.set(i); if (i === N) done(null); }; w.postMessage(N); });
   const atEnd = shown; await sleep(300);
-  return { cell: x.peek(), atEnd, after: shown };`),
-  "stream-worker.js": `onmessage = (e) => { const n = e.data; let i = 0; const go = () => { for (let k = 0; k < 2 && i < n; k++) postMessage(++i); if (i < n) setTimeout(go, 1); }; go(); };\n`,
+  return { cell: x.peek(), atEnd, after: shown, n: N, lag };`),
+  "stream-worker.js": `onmessage = (e) => { const n = e.data; for (let i = 1; i <= n; i++) postMessage([i, performance.timeOrigin + performance.now()]); };\n`,
   // a finite slow chain (8 × 200 ms, the ruled cost: it trips), and a write from a timer queued during it
   // — r3 dropped that write for good (the display stayed 8)
   "taskwrite.html": `<script type="module" src="./taskwrite.js"></script>`,
@@ -1670,7 +1732,7 @@ suite("s483 host-render-request — Chromium, the compiled probes", () => {
 
   test("probe P6 (compiled, no host code — a request ring through `if=` arm remounts the analyzer does not refuse): bounded, the page loads and stays responsive, one log per stall", async () => {
     // on base the page never finished loading (gap g-boot-request-ring-if-arm-s483)
-    const { before, stallSpan, atLoad, clicks, errors, late } = await clickProbe("p6", { loadLog: true, lapWatch: 2 * RENDER_STALL_MS });
+    const { before, stallSpan, atLoad, clicks, errors, late } = await clickProbe("p6", { loadLog: true, lapWatch: 5 * RENDER_STALL_MS });
     expect(atLoad.length).toBe(1);                  // the load's one log first (s492 r3)
     expect(atLoad[0]).toContain(STALL);
     stoppedByClock({ before, stallSpan });          // s492: was `before > 100` alone — see LOAD_WATCH
@@ -1691,9 +1753,16 @@ suite("s483 host-render-request — Chromium, the compiled probes", () => {
     // 4 + sinceClick / bound laps (slack for the click's watch and a retry pending from the load). A click that
     // buys the ring a fresh bound laps thousands of times (and logs); a click whose write is lost shows the
     // load's #o (2 × before > 200).
+    // s492-stall-flakes2 (#2482 review LOW): that ceiling admitted about twice the designed rate over a 2-bound
+    // watch (a retry at HALF the bound, mutant r1, showed 7 there under a 10% CPU quota). Tightened from the
+    // probe's arithmetic and measured data: every arm mount moves #o to the next odd number (the click's write
+    // zeroes both; mount k shows 2k - 1), and the mounts after the click are the click's own, at most one retry
+    // pending from the load, and one per bound after (a timer never fires early) — so #o <= 2 × (2 + sinceClick /
+    // bound) - 1. Measured at 10%, "odd" left mounted: 11 at 5 s (6 mounts), 2 runs of 3; r1: 21. The watch is
+    // now 5 bounds, so the 2 × rate a half-bound retry makes stands clear of the slack (ceiling 14 at 5 s).
     expect(errors).toEqual([]);
     expect(late).not.toBeNull();                     // the click was dispatched within 8 s
-    expect(late.o).toBeLessThanOrEqual(2 * (4 + late.sinceClick / RENDER_STALL_MS));
+    expect(late.o).toBeLessThanOrEqual(2 * (2 + late.sinceClick / RENDER_STALL_MS));
   }, 60000);
 
   test("probe M1 (review r2 HIGH-1, compiled, no host code — a `^{}` block and a `<request>` in a ring through `meta.set`): the page loads and stays responsive, the stall logged once", async () => {
@@ -1759,9 +1828,11 @@ suite("s483 host-render-request — Chromium, the compiled probes", () => {
   test("r4 HIGH-1 (#2123 r3 review, probe stream): a message stream the page falls behind on — yielding between every message — is not a stall: every value shown, no log", async () => {
     const r = await rtPage("stream");
     expect(r.errors).toEqual([]);
-    expect(r.cell).toBe(2000);
-    expect(r.atEnd).toBe(2000);                      // r3: 1438–1915, with a false log
-    expect(r.after).toBe(2000);
+    // s492-stall-flakes2: was 2000 short messages — a minute of work under a CPU quota; see STREAM_BUSY_MS
+    expect(r.lag).toBeGreaterThanOrEqual(2 * RENDER_STALL_MS);   // the page really fell behind past the bound
+    expect(r.cell).toBe(STREAM_N);
+    expect(r.atEnd).toBe(STREAM_N);                  // r3: 1438–1915 of 2000, with a false log
+    expect(r.after).toBe(STREAM_N);
     expect(r.logs).toBe(0);
   }, 60000);
 
