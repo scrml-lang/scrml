@@ -1423,7 +1423,7 @@ afterAll(async () => {
   if (cdir) rmSync(cdir, { recursive: true, force: true });
 });
 
-// s492-test-budgets — A LOAD-TIME LOOP WAS STOPPED BY THE CLOCK, asserted speed-free (ruling:user-voice-scrml.md-
+// s492-test-budgets — A LOAD-TIME LOOP WAS STOPPED BY THE CLOCK, asserted as time, with a machine-speed backstop (ruling:user-voice-scrml.md-
 // S483-render-bound-time: "stop re-running render effects once the page has gone ~1 s without yielding … Cost
 // accepted: the trip point depends on timing"). These probes used to pin `before > 100`: how many laps fit in the
 // 1000 ms bound, i.e. the machine's speed (the r1 lap cap stopped them at exactly 100). The ruled property is
@@ -1454,31 +1454,50 @@ const LOAD_WATCH = () => {
   const beat = () => { beats.push(performance.now()); setTimeout(beat, 10); };
   setTimeout(beat, 10);
 };
-// the heartbeat gap spanning the first `[scrml]` log (ms), or null when there was no log or no beat after it
+// around the first `[scrml]` log (ms): `span`, the heartbeat gap spanning it, and `fwd`, from the log to the
+// first heartbeat after it (the part of that gap the loop ran AFTER its log); both null when there was no log
+// or no beat after it
 const spanOfLog = async (page) => page.evaluate(() => {
   const at = window.__scrmlLogAt[0];
-  if (at === undefined) return null;
+  if (at === undefined) return { span: null, fwd: null };
   const beats = window.__beats;
   let prev = beats[0];
   for (const b of beats) {
     if (b <= at) { prev = b; continue; }
-    return b - prev;
+    return { span: b - prev, fwd: b - at };
   }
-  return null;
+  return { span: null, fwd: null };
 });
-// THE SPAN'S LIMIT, and why `before > 100` stays beside it (s492 r2). The span can only tell a count stop from a
-// clock stop when the freeze is longer than whatever else ran in the same no-timer stretch. The page's own script
+// THE SPAN'S LIMIT, and why `before > 100` stays beside it (s492 r2, r3). The span can only tell a count stop from
+// a clock stop when the freeze is longer than whatever else ran in the same no-timer stretch. The page's own script
 // evaluation runs there too (the loop starts at mount), so when the CPU is throttled hard enough that evaluation
-// alone takes about the bound, a count stop passes it: measured under `systemd-run -p CPUQuota=10%`, a runtime
-// that stops on the re-run count alone (`pastStallBound` always true) gave R10 a span of 999 ms, and one capped at
-// 50 laps 800 ms (the others 200-600 ms; at normal speed every count stop spans 18-30 ms, the clock stop
-// 1020-1033 ms, and 1200-2300 ms at 10%). So the lap count stays as a backstop: a count stop ends at about 50
-// laps, while the clock stop has never come near 100 (>= 3,493 laps at CPUQuota=10%, ~300,000 at normal speed).
-// It is a machine-speed pin, kept because it never flaked (#2464 review; this lane's 10% runs) — a machine that
-// fits under 100 laps in a second fails it with the runtime doing nothing wrong.
-const stoppedByClock = ({ before, stallSpan }) => {
+// alone takes about the bound, a count stop passes it. Worst for R10, whose anchor (the per-flush cap's message,
+// logged in lap 1) sits inside that evaluation stretch: under `systemd-run -p CPUQuota=10%`, count-stop runtimes
+// gave R10 spans of 700-2300 ms (#2464 r2 re-review: a runtime stopping on the re-run count alone — it stops at
+// 4-6 laps — 1021 ms, one capped at 50 laps 1200 ms, one at 150 laps 2299 ms; this lane's r3 runs: 1201, 800,
+// 908 ms and, capped at 1000 laps, 702 ms), so there the span alone passes them. At normal speed every count stop
+// spans 18-33 ms and the clock stop 1019-1031 ms (1300-2400 ms at 10%).
+// R10 therefore also measures FORWARD from its log (`stallFwd`: the log to the first heartbeat after it), which
+// leaves out the evaluation before the log; after a lap-1 log the clock stop still has most of the bound to run.
+// Measured (r3): the clock stop 1004-1006 ms at normal speed and 1304-1596 ms at CPUQuota=10% (3 runs each); the
+// count stops 4-13 ms at normal speed; at 10%, the re-run count alone and the 50- and 150-lap caps 4-301 ms (2 runs
+// each), so R10 now fails them under throttle too. Asserted at 3/4 of the bound (the log comes a little after the
+// watch began, so the forward part is the bound less that lead). THE LIMIT THAT REMAINS: a 1000-lap cap, at 10%,
+// takes longer than the bound to run its laps (forward 201 ms in one run, 1399 ms in the next, and that run passed
+// R10 whole) — at that speed a lap cap that large is not a count stop any time measure can tell from the clock,
+// and `before > 100` cannot catch it either; only normal-speed runs catch it (forward 13 ms). The other probes
+// log AT the stop (the stall bound's own message), so their forward part is ~0 and they keep the span alone.
+// The lap count stays as a backstop for the span's limit on those probes: it catches a count stop under 100 laps
+// (the re-run count alone stops at 4-6; a cap of 150 or 1000 laps passes it, and the span alone passes those at
+// 10%, so on X2 / P6 / M1 / M1c such a cap is caught at normal speed only), while the clock stop has never come
+// near 100 (>= 3,493 laps at CPUQuota=10%, ~300,000 at normal speed). It is a machine-speed pin (about 35x margin
+// at 10%), kept because it never flaked (#2464 review; this lane's 10% runs) — a machine that fits under 100 laps
+// in a second fails it with the runtime doing nothing wrong.
+const stoppedByClock = ({ before, stallSpan, stallFwd }, { forward = false } = {}) => {
   expect(before).toBeGreaterThanOrEqual(STALL_MIN_RERUNS);   // it lapped
   expect(stallSpan).toBeGreaterThanOrEqual(RENDER_STALL_MS); // and the page froze the bound around its log
+  // a lap-1 log (R10): the freeze ran on for most of the bound AFTER it (above)
+  if (forward) expect(stallFwd).toBeGreaterThanOrEqual(RENDER_STALL_MS * 3 / 4);
   expect(before).toBeGreaterThan(100);                       // backstop for the span's limit (above)
 };
 
@@ -1497,7 +1516,7 @@ async function clickProbe(name, { expectLog = true, loadLog = false } = {}) {
   await page.waitForSelector("#c", { timeout: 10000 });
   for (let i = 0; i < 30 && (i < 3 || (loadLog && errors.length === 0)); i++) await new Promise((r) => setTimeout(r, 100));
   const before = Number(await page.evaluate(() => document.querySelector("#c").textContent));
-  const stallSpan = await spanOfLog(page);
+  const { span: stallSpan, fwd: stallFwd } = await spanOfLog(page);
   const atLoad = errors.splice(0);
   page.click("#b").catch(() => {});
   const t = await Promise.race([
@@ -1511,7 +1530,7 @@ async function clickProbe(name, { expectLog = true, loadLog = false } = {}) {
   // console messages arrive over CDP after the page answers; a loop the click started reports once
   for (let i = 0; i < 30 && (i < 3 || (expectLog && errors.length === 0)); i++) await new Promise((r) => setTimeout(r, 100));
   page.close().catch(() => {});
-  return { before, stallSpan, atLoad, clicks: typeof t === "number" ? t - before : t, errors, o };
+  return { before, stallSpan, stallFwd, atLoad, clicks: typeof t === "number" ? t - before : t, errors, o };
 }
 
 suite("s483 host-render-request — Chromium, the compiled probes", () => {
@@ -1526,7 +1545,7 @@ suite("s483 host-render-request — Chromium, the compiled probes", () => {
   }, 60000);
 
   test("probe R10 (p-R10_req_settle, compiled — the loop laps through a `<request>`'s settle): the page stays responsive, the loop reported once", async () => {
-    const { before, stallSpan, atLoad, clicks, errors } = await clickProbe("r10", { loadLog: true });
+    const { before, stallSpan, stallFwd, atLoad, clicks, errors } = await clickProbe("r10", { loadLog: true });
     // The request's MOUNT settle re-runs the interpolation with the handler bound: a loop already, at
     // load. Each lap's flush meets the per-flush cap (the handler's read subscribes the interpolation to
     // `@n`), logged once; the request carries the loop into its settle's flush, lap after lap, until the
@@ -1535,9 +1554,11 @@ suite("s483 host-render-request — Chromium, the compiled probes", () => {
     // every lap; under the r1 lap cap it stopped at 100 laps (before = 100). How many laps fit in the
     // bound depends on the machine (the ruling accepts a timing-dependent trip point), so the stop is
     // asserted as time (stoppedByClock), the lap count kept only as its backstop.
-    stoppedByClock({ before, stallSpan });          // s492: was `before > 100` alone — see LOAD_WATCH
+    // the load's one log first (s492 r3): the clock assertions below read the time around it
     expect(atLoad.length).toBe(1);
     expect(atLoad[0]).toContain("[scrml] render effect exceeded 100 runs in one update");
+    // s492: was `before > 100` alone — see LOAD_WATCH; forward from the lap-1 log (r3) — see THE SPAN'S LIMIT
+    stoppedByClock({ before, stallSpan, stallFwd }, { forward: true });
     expect(typeof clicks).toBe("number");
     // s483 r5 (#2123 r4 review HIGH-1): the click runs the stopped loop's render again, and the loop it
     // restarts is still a stopped loop — stopped at its next re-run, lapping about once per bound, not
@@ -1550,9 +1571,9 @@ suite("s483 host-render-request — Chromium, the compiled probes", () => {
   test("probe X2 (p-X2_glue_microtask, compiled — the glue writes from its own microtask): the page loads and stays responsive, the stall logged once", async () => {
     // on base and under the r1 lap cap the page never finished loading
     const { before, stallSpan, atLoad, clicks, errors } = await clickProbe("x2", { loadLog: true });
-    stoppedByClock({ before, stallSpan });          // s492: was `before > 100` alone — see LOAD_WATCH
-    expect(atLoad.length).toBe(1);
+    expect(atLoad.length).toBe(1);                  // the load's one log first (s492 r3)
     expect(atLoad[0]).toContain(STALL);
+    stoppedByClock({ before, stallSpan });          // s492: was `before > 100` alone — see LOAD_WATCH
     expect(typeof clicks).toBe("number");
     // s483 r5 (#2123 r4 review HIGH-1): the click runs the stopped loop's render again, and the loop it
     // restarts is still a stopped loop — stopped at its next re-run, lapping about once per bound, not
@@ -1576,9 +1597,9 @@ suite("s483 host-render-request — Chromium, the compiled probes", () => {
 
   test("s483 q15b r1 — the same use-site X2 loop over a binding declared `fn` (a false claim, the backstop case): the page loads and stays responsive, the stall logged once", async () => {
     const { before, stallSpan, atLoad, clicks, errors } = await clickProbe("x2use", { loadLog: true });
-    stoppedByClock({ before, stallSpan });          // s492: was `before > 100` alone — see LOAD_WATCH
-    expect(atLoad.length).toBe(1);
+    expect(atLoad.length).toBe(1);                  // the load's one log first (s492 r3)
     expect(atLoad[0]).toContain(STALL);
+    stoppedByClock({ before, stallSpan });          // s492: was `before > 100` alone — see LOAD_WATCH
     expect(typeof clicks).toBe("number");
     expect(errors).toEqual([]);
   }, 60000);
@@ -1601,9 +1622,9 @@ suite("s483 host-render-request — Chromium, the compiled probes", () => {
 
   test("s483 q15b r3 — the same A1 X2 loop over a binding declared `fn` (a false claim, the backstop case): the page loads and stays responsive, the stall logged once", async () => {
     const { before, stallSpan, atLoad, clicks, errors } = await clickProbe("x2a1", { loadLog: true });
-    stoppedByClock({ before, stallSpan });          // s492: was `before > 100` alone — see LOAD_WATCH
-    expect(atLoad.length).toBe(1);
+    expect(atLoad.length).toBe(1);                  // the load's one log first (s492 r3)
     expect(atLoad[0]).toContain(STALL);
+    stoppedByClock({ before, stallSpan });          // s492: was `before > 100` alone — see LOAD_WATCH
     expect(typeof clicks).toBe("number");
     expect(errors).toEqual([]);
   }, 60000);
@@ -1620,9 +1641,9 @@ suite("s483 host-render-request — Chromium, the compiled probes", () => {
   test("probe P6 (compiled, no host code — a request ring through `if=` arm remounts the analyzer does not refuse): bounded, the page loads and stays responsive, one log per stall", async () => {
     // on base the page never finished loading (gap g-boot-request-ring-if-arm-s483)
     const { before, stallSpan, atLoad, clicks, errors, o } = await clickProbe("p6", { loadLog: true });
-    stoppedByClock({ before, stallSpan });          // s492: was `before > 100` alone — see LOAD_WATCH
-    expect(atLoad.length).toBe(1);
+    expect(atLoad.length).toBe(1);                  // the load's one log first (s492 r3)
     expect(atLoad[0]).toContain(STALL);
+    stoppedByClock({ before, stallSpan });          // s492: was `before > 100` alone — see LOAD_WATCH
     expect(typeof clicks).toBe("number");
     // The click sets both cells to 0, so the `if=` test is true. Where the stall left the "odd" arm
     // mounted, the test turning true remounts "even" and the ring runs again — until the next stall,
@@ -1641,9 +1662,9 @@ suite("s483 host-render-request — Chromium, the compiled probes", () => {
     // on base and r2 the page never finished loading: the block was outside the stall bound
     // (pa-ruled:S483-render-bound-covers-markup-meta — a runtime `^{}` block in markup is rendering work)
     const { before, stallSpan, atLoad, clicks, errors } = await clickProbe("m1", { loadLog: true });
-    stoppedByClock({ before, stallSpan });          // s492: was `before > 100` alone — see LOAD_WATCH
-    expect(atLoad.length).toBe(1);
+    expect(atLoad.length).toBe(1);                  // the load's one log first (s492 r3)
     expect(atLoad[0]).toContain(STALL);
+    stoppedByClock({ before, stallSpan });          // s492: was `before > 100` alone — see LOAD_WATCH
     expect(typeof clicks).toBe("number");
     // s483 r5 (#2123 r4 review HIGH-1): the click runs the stopped loop's render again, and the loop it
     // restarts is still a stopped loop — stopped at its next re-run, lapping about once per bound, not
@@ -1653,9 +1674,9 @@ suite("s483 host-render-request — Chromium, the compiled probes", () => {
 
   test("probe M1c (the same ring, no render effect reading `@r`): the page loads and stays responsive, the stall logged once", async () => {
     const { before, stallSpan, atLoad, clicks, errors } = await clickProbe("m1c", { loadLog: true });
-    stoppedByClock({ before, stallSpan });          // s492: was `before > 100` alone — see LOAD_WATCH
-    expect(atLoad.length).toBe(1);
+    expect(atLoad.length).toBe(1);                  // the load's one log first (s492 r3)
     expect(atLoad[0]).toContain(STALL);
+    stoppedByClock({ before, stallSpan });          // s492: was `before > 100` alone — see LOAD_WATCH
     expect(typeof clicks).toBe("number");
     // s483 r5 (#2123 r4 review HIGH-1): the click runs the stopped loop's render again, and the loop it
     // restarts is still a stopped loop — stopped at its next re-run, lapping about once per bound, not
