@@ -7558,6 +7558,9 @@ const CR_RUNTIME = new Map(Object.entries({
 /** Runtime identifiers read as VALUES (not called): `h` the global object, `n` a primitive flag, `e` the `<each>` renderer registry, `m` the module registry. */
 const CR_RUNTIME_VALUES = new Map(Object.entries({ _scrml_g: "h", _scrml_chunk_loading: "n", _scrml_each_renderers: "e", _scrml_modules: "m", _scrml_lift_target: "h" }));
 const CR_SCRML_KEY = /^_+scrml/i;
+/** A host's functions that run code from text (a string argument): read off a host object other than as the callee of a
+ * call with a function literal first (a timer's), each refuses. */
+const CR_CODE_KEYS = new Set(["eval", "Function", "execScript", "setTimeout", "setInterval", "setImmediate"]);
 /** Keys whose value is an inherited builtin on every object: its constructor (through which `Function` is reached) and its prototype. */
 const CR_INHERITED_KEYS = new Set(["constructor", "__proto__", "prototype"]);
 /** The error tags impl#1's fetch-stub template writes on a rejection (`_scrml_server_attempt` reads each only as a primitive). */
@@ -7831,6 +7834,7 @@ export function cellReachSiteJs(js, hostFiles = [], exemptStubs = new Set()) {
     const memberRead = (m, discarded) => {
       const o = memberObject(m);
       if (scrmlKey(m)) return CELLS;
+      if (CR_CODE_KEYS.has(keyOf(m))) site(m, o, `the host's \`${keyOf(m)}\` read as a value (it runs code from text)`, 1);
       const v = ctOf(o);
       if (!discarded && v >= 0 && (keyOf(m) === null || CR_INHERITED_KEYS.has(keyOf(m)))) { const c = mk(); ctor[c] = 1; return union(v, c); }
       return v;
@@ -8001,6 +8005,9 @@ export function cellReachSiteJs(js, hostFiles = [], exemptStubs = new Set()) {
         const o = memberObject(c);
         const args = argValues(n.arguments);
         const key = keyOf(c);
+        // a host's code-from-text function called as a method (`window.window.eval(s)`, `frame.setTimeout(s)`)
+        const fnFirst = n.arguments[0] && (n.arguments[0].type === "FunctionExpression" || n.arguments[0].type === "ArrowFunctionExpression");
+        if (CR_CODE_KEYS.has(key) && !(TIMER_CALLEES.has(key) && fnFirst)) site(c, o, `the host's \`${key}\` called with code text`, 1);
         // a promise's own methods, on a receiver that IS a promise this expression just made
         if (!c.computed && (key === "then" || key === "catch" || key === "finally") && definitePromise(c.object)) {
           const q = fresh(1);
@@ -8110,6 +8117,8 @@ export function cellReachSiteJs(js, hostFiles = [], exemptStubs = new Set()) {
         case "NewExpression": {
           const hp = hostPath(e.callee);
           if (hp === "Function") { refuse(pi, e.start, "`new Function(…)` (code from text)"); return GLOBAL; }
+          const ncal = unwrap(e.callee);
+          if (ncal.type === "MemberExpression" && keyOf(ncal) === "Function") site(ncal, memberObject(ncal), "the host's `Function` constructed (code from text)", 1);
           const cv = ev(e.callee);
           const args = argValues(e.arguments);
           if (hp !== null) {

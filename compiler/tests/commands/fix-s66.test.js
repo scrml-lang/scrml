@@ -8753,6 +8753,7 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
       "const h = { k: function(e) { e.preventDefault(); } }; _scrml_g.document.addEventListener(\"click\", function(ev) { const id = ev.target.getAttribute(\"x\"); if (id && h[id]) { h[id](ev); return; } });",
       "(async () => { const r = 1; return r; })().catch((e) => { e.tag = 1; });",
       "_scrml_reactive_set(\"ys\", [1, 2]);",
+      "_scrml_g.setTimeout(() => { console.log(1); }, 0); _scrml_g.window.setTimeout(function () {}, 0);",
     ];
     expect(NULL.map((c) => [c, at(c)])).toEqual(NULL.map((c) => [c, null]));
     const SITE = [
@@ -8808,6 +8809,11 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
       ["forEach through call", "const h = [t]; Array.prototype.forEach.call(h, (x) => { x.y = 1; });"],
       ["a __proto__ write", "t.__proto__.x = 1;"],
       ["a timer with code text", "setTimeout(\"1\", 0);"],
+      // a host's code-from-text function reached through a window path, a frame, or read as a value
+      ["eval through window.window", "_scrml_g.window.eval(\"1\");"],
+      ["eval read as a value", "const e = _scrml_g.eval; e(\"1\");"],
+      ["a frame's timer with code text", "_scrml_g.frames[0].setTimeout(\"1\");"],
+      ["new window.Function", "new _scrml_g.window.Function(\"1\")();"],
     ];
     expect(SITE.map(([l, c]) => [l, at(c) !== null])).toEqual(SITE.map(([l]) => [l, true]));
     // a cell value reaching the host's objects is named as the cause, where it happened
