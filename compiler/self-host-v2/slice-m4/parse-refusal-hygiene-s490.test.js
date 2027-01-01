@@ -1507,6 +1507,12 @@ describe("s492-gen-head — a line-leading bare variant `.K` or regular expressi
     whole(`function* g() -> x as\n/re/ ${B}`);
     whole(`function* g() -> e.type as /re/ ${B}`);   // the same-line comparator
   });
+  test("not only after `as`: a regular-expression line goes on after any token the lexer opens a regex after (`*`, `?`, `is`)", () => {
+    // the lexer emits a RegexLit only where regexAllowedAfter wants an operand, so the arm needs no previous-token test
+    whole(`function* g() -> x *\n/re/ ${B}`);
+    whole(`function* g() -> x ?\n/re/ ${B}`);
+    whole(`function* g() -> x is\n/re/ ${B}`);
+  });
   test("F2 — a `.K` line goes on after a PUNCTUATION token the previous-token list lacks (`>` closing a type argument, `+`, `?`)", () => {
     whole(`function* g() -> Tape<int>\n.K ${B}`);
     whole(`function* g() -> x +\n.K ${B}`);
