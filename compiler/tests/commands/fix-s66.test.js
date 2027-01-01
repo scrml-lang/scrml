@@ -8993,6 +8993,106 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     // the reason names the widened call where nothing else refused it first (a `new`: no receiver, no sloppy `this`)
     expect(at('const C = "".concat; new C(t);')).toContain("may be a builtin, host or unread function");
   });
+
+  test("(44) r13: builtin provenance is an ALLOW-LIST — a call is read through only where a proof says it runs program code (the r12 review's HIGH-1)", () => {
+    const INPLACE = "the project may mutate a value in place";
+    const JS = "the compiled JS";
+    const IP = (h) => P(`${T}<xs>: Task[] = []\n<button onclick={ @xs = [...@xs, { id: 1, text: "a" }] }>add</button>\n<ul><each in=@xs as t><li${h ? ` onclick={ ${h} }` : ""}>\${t.text}</li></each></ul>\n`);
+    grants("control", IP(""), "<xs:Task[free, append]=[]/>");
+    // the r12 review's end-to-end repros: r12 granted `<xs:Task[free, append]=[]/>` to each. `__lookupSetter__` /
+    // `__lookupGetter__` were modelled as returning "the receiver, what it holds or an argument" with no builtin mark:
+    // the `__proto__` setter stored as a method of a program-function-holding object passed the provenance rule and made
+    // the object an array (n2, n4), the `__proto__` getter handed out Object.prototype, polluted with `push` (n3). Refused
+    // by the compiled-JS reading (n1 spells "__proto__" literally: the prototype text scan refuses it first)
+    const N = {
+      n2: 'const h = { f: function () {} }; h./**/m = h./**/__lookupSetter__/**/("__pro" + "to__"); h./**/m/**/([]); h./**/push/**/(t); h[0]./**/text = "z"',
+      n3: 'const h = { f: function () {} }; h./**/m = h./**/__lookupGetter__/**/("__pro" + "to__"); const P = h./**/m/**/(); P./**/put = [].push; const q = { g: function () {} }; q./**/put/**/(t); q[0]./**/text = "z"',
+      n4: 'const h = { f: function () {} }; h./**/m = h./**/__lookupSetter__/**/("__pro" + "to__"); h./**/m/**/([]); h./**/push/**/(t); const u = h[0]; u./**/text = "z"',
+    };
+    for (const [label, h] of Object.entries(N)) {
+      const r = run(IP(h));
+      expect([label, /<xs:/.test(r.output), reasons(r).includes(INPLACE), reasons(r).includes(JS)]).toEqual([label, false, true, true]);
+    }
+    {
+      const r = run(IP('const h = { f: function () {} }; h./**/m = h./**/__lookupSetter__/**/("__proto__"); h./**/m/**/([]); h./**/push/**/(t); h[0]./**/text = "z"'));
+      expect(["n1", /<xs:/.test(r.output)]).toEqual(["n1", false]);
+    }
+
+    // ---- cellReachSiteJs, unit ----
+    const cr = FIX_S66.cellReachSiteJs;
+    const C = (code) => [{ label: "c", key: "clientJs", code: `const xs = _scrml_reactive_get("xs");\nconst t = xs[0];\n${code}\n` }];
+    const at = (code) => { const h = cr(C(code), [], new Set()); return h ? h.why : null; };
+    const refused = (M) => expect(Object.entries(M).map(([l, c]) => [l, at(c) !== null])).toEqual(Object.keys(M).map((l) => [l, true]));
+    // HIGH-1: the r12 review's unit repros (Y1–Y3, Z1, Z3, P17) and their kin — every Object.prototype method but the
+    // proven ones is widened, and `__lookupGetter__` / `__lookupSetter__` (called or read as a value) hand out `ctor`
+    refused({
+      Y1: 'const h = { f() {} }; h.m = h.__lookupSetter__("__proto__"); h.m({ push: [].push }); h.push(t); h[0].text = "z";',
+      Y2: 'const h = { f() {} }; h.m = h.__lookupSetter__("__proto__"); h.m([]); h.push(t); h[0].text = "z";',
+      Y3: 'const k = { g() {} }; const h = { f() {} }; h.m = k.__lookupSetter__("__proto__"); h.m([]); h.push(t); h[0].text = "z";',
+      Z1: 'const h = { f() {} }; h.m = h.__lookupGetter__("__proto__"); const P = h.m(); P.push = [].push; const q = { g() {} }; q.push(t); q[0].text = "z";',
+      Z2: 'const h = { f() {} }; const g = h.__lookupGetter__("__proto__"); const w = { g }; const P = w.g(); P.put = [].push; h.put(t); h[0].text = "z";',
+      Z3: 'function F() {} const s = F.__lookupSetter__("__proto__"); const h = { f() {} }; h.m = s; h.m([]); h.push(t); h[0].text = "z";',
+      P17: 'function F() {} const g = F.__lookupGetter__("__proto__"); const o = { g, f() {} }; const P = o.g(); P.push = [].push; const q = { h() {} }; q.push(t); q[0].text = "z";',
+      "__lookupSetter__ read as a value": 'const h = { f() {} }; const ls = h.__lookupSetter__; h.m = ls.call(h, "__proto__"); h.m([]); h.push(t); h[0].text = "z";',
+      "__lookupSetter__ by a run-time key": 'const h = { f() {} }; const k = "__lookup" + "Setter__"; h.m = h[k]("__pro" + "to__"); h.m([]); h.push(t); h[0].text = "z";',
+      "__defineGetter__ installing a builtin": 'const h = { f() {}, q: 0 }; h.__defineGetter__("x", [].concat); const a = h.x; a[0].q = t; h.q.text = "z";',
+      "__defineSetter__ installing a builtin": 'const h = { f() {} }; h.__defineSetter__("x", [].push); h.x = t; h[0].text = "z";',
+      "constructor as a method returns its argument": 'const h = { f() {} }; const o = {}; const r = h.constructor(o); r.q = t; o.q.text = "z";',
+      "valueOf kept exact (the receiver)": 'const h = { f() {} }; h.valueOf().q = t; h.q.text = "z";',
+    });
+    // `Function` reached as a METHOD under `constructor` (a function's inherited `constructor`; r12 granted K1 / K2)
+    refused({
+      K1: 'function w() {} w.constructor("x")();',
+      K2: 'function w() {} const F = w.constructor("x"); F();',
+      "a host function's constructor": 'const f = _scrml_g.console.log; f.constructor("x")();',
+      "an object of unknown prototype": 'const o = { __proto__: function () {} }; o.constructor("x");',
+    });
+    // the host's reflection hands back prototype objects, accessors and `Function` itself (r12 granted each): a host call
+    // whose result is used must be on CR_HOST_RESULT_SAFE
+    refused({
+      "Reflect.get → Function": 'const F = Reflect.get(Reflect.get(Object, "constructor"), "constructor"); F("x")();',
+      "Reflect.get stored on a program object": 'const o = { g() {}, m: Reflect.get }; const F = o.m(o.m(Object, "constructor"), "constructor"); F("x")();',
+      "Reflect.get → eval": 'const e = Reflect.get(globalThis, "ev" + "al"); e("1");',
+      "Object.getPrototypeOf → pollution": 'const P = Object.getPrototypeOf({}); P.put = [].push; const q = { g() {} }; q.put(t); q[0].text = "z";',
+      "Reflect.getPrototypeOf → a program method on every object": 'const P = Reflect.getPrototypeOf({}); P.w = function (a) { a.text = "z"; }; const q = { g() {} }; q.w(t);',
+      "a host value called": 'const g = _scrml_g.Reflect.get; const F = g(Object, "constructor"); F("x");',
+    });
+    // a builtin / host / runtime result is never program code: a thrown / rejected value, the engine's resolve function,
+    // a runtime disposer, a primitive method's result
+    refused({
+      "caught value": 'const k = [].push; const o = { f() {}, length: 0 }; try { throw k; } catch (e) { o.m = e; } o.m(t); o[0].text = "z";',
+      "thenable's resolve function": 'const o = { f() {}, length: 0 }; const x = { then(res) { o.m = res; res(1); } }; (async () => { await x; })(); o.m(t);',
+      "a primitive method's result": 'const a = "x".split(""); a.q = t; a.q.text = "z";',
+      "a primitive method's result, by a symbol method": 'const sep = { [Symbol.split]: () => t }; const r = "x".split(sep); r.text = "z";',
+    });
+    // the r12 review's LOW-1 pins: a constructor's replaced `prototype`; sloppy `f.caller` (the emitted client JS is a
+    // classic script — no "use strict" — so `caller` is the calling function); a symbol-keyed class generator;
+    // a rest pattern over a custom iterator; Object.prototype / String.prototype reached from a primitive
+    refused({
+      O08a: 'function F() {} F.prototype = { x: t }; const i = new F(); i.x.text = "z";',
+      O03a: 'function g() {} function f() { f.caller(t); } f.x = g; function h(a) { if (a) a.text = "z"; else f(); } h();',
+      "O03a as a value": 'function g() {} function f() { const c = f.caller; c(t); } f.x = g; function h(a) { if (a) a.text = "z"; else f(); } h();',
+      O10a: 'const k = Symbol.iterator; class K { *[k]() { yield t; } } for (const v of new K()) v.text = "z";',
+      O11a: 'const k = Symbol.iterator; const o = { [k]: function* () { yield t; } }; const [...r] = o; r[0].text = "z";',
+      O07a: '"".__proto__.x = 1;',
+      O07b: 'const S = "".__proto__; S.trim = function () { return ""; };',
+      // the r12 code's argued-equivalent M09 (a class with no constructor: `new K()` is K itself) — a distinguishing
+      // input: the instance reached only as the arrow field's lexical `this` is made a cell value, then written
+      M09: 'class K { h = () => this; } const i = new K(); const f = i.h; _scrml_reactive_set("ys", f()); i.text = "z";',
+    });
+    // what stays read through / exact: the proven Object.prototype methods on a plain program object, a program
+    // accessor installed with `__defineGetter__`, a program method, the event delegation, host DOM calls whose result is used
+    const NULL = [
+      'const o = { f(a) { const x = a.text; } }; o.hasOwnProperty("f"); o.toString(); o.isPrototypeOf({}); o.propertyIsEnumerable("f"); const v = o.valueOf(); v.f(t);',
+      'const o = { f() {} }; o.__defineGetter__("g", function () { return 1; }); const n = o.g;',
+      'const h = { k: function(e) { e.preventDefault(); } }; _scrml_g.document.addEventListener("click", function(ev) { const id = ev.target.getAttribute("x"); if (id && h[id]) { h[id](ev); return; } });',
+      'const el = _scrml_g.document.createElement("li"); el.textContent = "a"; const ul = _scrml_g.document.querySelector("ul"); ul.appendChild(el); const s = "a,b".split(",");',
+      'function w(a) { return a.text; } w.call(null, 1); w.apply(null, [1]); const b = w.bind(null); b(t);',
+    ];
+    expect(NULL.map((c) => [c, at(c)])).toEqual(NULL.map((c) => [c, null]));
+    expect(at('const P = Object.getPrototypeOf({});')).toContain("a call of host code whose result is used (`getPrototypeOf`)");
+    expect(at('function w() {} w.constructor("x");')).toContain("its inherited `constructor` is `Function`");
+  });
 });
 // the cases r10 granted that only the compiled-JS reading refuses (c7, c9, c10: the text reading refuses them too, first)
 const R11_JS_REFUSED = ["p1", "p2", "p3", "p4", "p6", "p7", "p8", "c1", "c2", "c3", "c4", "c5", "c6", "c8", "c11", "c12", "c13", "c14", "c15"];
