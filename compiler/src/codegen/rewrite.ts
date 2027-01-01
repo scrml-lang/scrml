@@ -1486,13 +1486,11 @@ export function rewriteNotKeyword(expr: string, errors?: any[]): string {
   // With the extent pass ahead of it every call-tail operand is already lowered,
   // and the only text it still sees is the grouped string literal it was written
   // for (`("L") is some`), which the extent pass declines on purpose.
-  const extentLowered = lowerIsOpsByOperandExtent(expr);
-  const lowered = lowerParenthesizedStringIsOps(extentLowered);
-  const grouped = expr;
-  if (lowered !== grouped && errors) {
-    // That lowering writes `null` / `undefined` of its own. E-SYNTAX-010 and
-    // E-TYPE-042 judge what the AUTHOR wrote, so they read the text BEFORE it.
-    rewriteCodeSegments(grouped, (seg) => { _reportNotSegmentDiagnostics(seg, errors); return seg; });
+  const lowered = lowerParenthesizedStringIsOps(lowerIsOpsByOperandExtent(expr));
+  if (lowered !== expr && errors) {
+    // Those two lowerings write `null` / `undefined` of their own. E-SYNTAX-010 and
+    // E-TYPE-042 judge what the AUTHOR wrote, so they read the text BEFORE them.
+    rewriteCodeSegments(expr, (seg) => { _reportNotSegmentDiagnostics(seg, errors); return seg; });
     return rewriteCodeSegments(lowered, (seg) => _rewriteNotSegment(seg));
   }
   return rewriteCodeSegments(lowered, (seg) => _rewriteNotSegment(seg, errors));
