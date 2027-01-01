@@ -12757,14 +12757,19 @@ ${
     // A line that begins at toks[j] with no group open goes on with the head when the line before ends in a token
     // that wants more (`!`, `:`, `|`, `&`, `,`, `=`, `.`, `<`, `(`, a `->`) or the line begins with one that
     // continues a head (`{` — a body written on its own line —, `->`, `!`, `|`, `&`, `<`, `:`, `=`, `.`, `?`,
-    // `(`, `route`) — a line-leading `.` either as the `.` token or as the bare-variant token `.K` the lexer makes
-    // of a `.` in value position (s492-gen-head: §7.2.2 rule 4, "a line that starts with … `.` … continues the
-    // expression on the line above" — the lexer's spelling of the `.` does not change that; `-> e.⏎type as⏎.K`,
-    // `-> x as⏎.K` are one head, §14.12.6.2 reading `as⏎.K` as the cast). A line-leading REGULAR-EXPRESSION literal
-    // (`-> e.⏎type as⏎/re/`) is NOT a continuation here: rule 4's line starts are an operator, `.`, `?.`, `?` and `:`
-    // (and the RULED `!{`, `is given` / `is not`), and a regular expression is an operand — `as` followed by one has
-    // no SPEC cast reading (§14.12.6.2 only says a spaced `/` after `as` begins the literal), so the head is
-    // malformed and the stop stands (the file is refused either way).
+    // `(`, `route`), or with a bare-variant token `.K` or a regular-expression literal (s492-gen-head). §7.2.2 rule 4:
+    // "a line break SHALL NOT end, continue or separate a statement … it is whitespace to the grammar" — a line
+    // start reads as it would on the line above. Its "a line that starts with an operator, `.`, `?.`, `?` or `:`
+    // continues the expression on the line above" is what follows from that, not a limit on it: its Hazard names
+    // `/` as a joining line start, and its last sentence (with §14.12.6.2) has a `/` after `as` separated by
+    // whitespace, a LINE BREAK or a comment begin a regular expression, as a separated `.` begins the cast's bare
+    // variant. So `-> e.⏎type as⏎.K`, `-> x as⏎.K`, `-> e.⏎type as⏎/re/`, `-> x as⏎/re/` are each one head, the
+    // same as written on one line (a `/re/` after `as` is no cast target — malformed, refused as one head). Both
+    // tokens are safe to take on sight: the lexer emits a bare variant `.K` or a RegexLit only where its
+    // regexAllowedAfter says the token before it cannot end a value (lex.scrml, `.SawBareVariant` /
+    // `.SawRegexSlash`) — an operand is wanted, so the head cannot have ended at the line break; after a complete
+    // head (`-> x⏎/re/`) the lexer reads the `/` as division instead, never a RegexLit. (Rule 4's binary operators
+    // as line starts — `+`, `*`, `%`, `/` after a name — are not all here: g-boot-gen-head-line-binary-op-s492.)
     fn genHeadGoesOn(tp: TP, j: int) -> boolean {
         const p: PTok = tp.toks[j - 1];
         const x: PTok = tp.toks[j];
@@ -12775,7 +12780,7 @@ ${
         if (x.cls == TC.Punct) {
             for (const s of ["{", "-", "!", "|", "&", "<", ":", "=", ".", "?", "("]) { if (tk(x, s)) return true; }
         }
-        if (x.cls == TC.Variant) return true;
+        if (x.cls == TC.Variant || isRegexLit(x)) return true;
         return isWord(tpAtTok(tp, j), "route");
     }
 

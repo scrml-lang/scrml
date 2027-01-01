@@ -1472,13 +1472,16 @@ describe("s492-gen-expr r3 — pins for the r2 re-review's surviving mutants", (
   });
 });
 
-// ---- s492-gen-head (#2480 r3 review follow-ups) — a line-leading bare variant continues a generator head -----------------
-describe("s492-gen-head — a line-leading bare variant `.K` continues a generator head with no group open (§7.2.2 rule 4)", () => {
+// ---- s492-gen-head (#2480 r3 review follow-ups) — a line-leading bare variant / regex continues a generator head ----------
+describe("s492-gen-head — a line-leading bare variant `.K` or regular expression continues a generator head with no group open (§7.2.2 rule 4)", () => {
   // genHeadGoesOn's line-start continuations held the `.` token but not the bare-variant token `.K` — the lexer's spelling
-  // of a `.` in value position (after `as`, `is`, `=`, …). §7.2.2 rule 4: "a line that starts with an operator, `.`, `?.`,
-  // `?` or `:` continues the expression on the line above". So a no-group head `-> e.⏎type as⏎.K` (the cast §14.12.6.2
-  // reads across a line break) was cut at `as`: its body read as code, the `yield` refused again, the markup's E-SCOPE-001
-  // lost. pa-ruled S490-gen-refusal-extent-own-braces.
+  // of a `.` in value position (after `as`, `is`, `=`, …) — nor a RegexLit. §7.2.2 rule 4: "a line break SHALL NOT end,
+  // continue or separate a statement … it is whitespace to the grammar"; its "a line that starts with an operator, `.`,
+  // `?.`, `?` or `:` continues the expression on the line above" follows from that and is no limit (its Hazard names `/`
+  // as a joining line start; its last sentence, with §14.12.6.2, has a `/` after `as` separated by a line break begin a
+  // regular expression). So a no-group head `-> e.⏎type as⏎.K` / `-> e.⏎type as⏎/re/` was cut at `as`: its body read as
+  // code, the `yield` refused again, the markup's E-SCOPE-001 lost. Both tokens come from the lexer only where an operand
+  // is wanted (regexAllowedAfter), so the head cannot have ended there. pa-ruled S490-gen-refusal-extent-own-braces.
   const OKE = "function okE() -> int { const bad: int = \"s\"; return 1; }";
   const T031 = "E-TYPE-031@\"s\"";
   const Q = "E-SCOPE-001@undeclaredQ";
@@ -1496,10 +1499,18 @@ describe("s492-gen-head — a line-leading bare variant `.K` continues a generat
     whole(`function* g() -> e.\ntype is\n.K ${B}`);
     whole(`function* g() -> x\n.K ${B}`);          // `.K` after a name is the `.` token then a name (unchanged)
   });
-  test("a line-leading REGULAR EXPRESSION is no continuation (rule 4 lists no operand; `as /re/` is no cast): the head is cut at `as`", () => {
-    // current behavior, pinned: malformed input (the file is refused either way)
-    const src = R(`function* g() -> e.\ntype as\n/re/ ${B}`);
-    expect(shown(src).sort()).toEqual([UNS + "@function* g() -> e.\ntype as", UNS + "@/re/", UNS + "@yield", T031].sort());
+  test("a line-leading REGULAR EXPRESSION continues the head too (a newline is whitespace): `as⏎/re/` reads as `as /re/` does — one refusal", () => {
+    // `as /re/` is no cast target — malformed — but the same-line form and the in-group form (Q5 below) are one refusal,
+    // and a line break SHALL NOT separate them
+    whole(`function* g() -> e.\ntype as\n/re/ ${B}`);
+    whole(`function* g() -> e.type as\n/re/ ${B}`);
+    whole(`function* g() -> x as\n/re/ ${B}`);
+    whole(`function* g() -> e.type as /re/ ${B}`);   // the same-line comparator
+  });
+  test("F2 — a `.K` line goes on after a PUNCTUATION token the previous-token list lacks (`>` closing a type argument, `+`, `?`)", () => {
+    whole(`function* g() -> Tape<int>\n.K ${B}`);
+    whole(`function* g() -> x +\n.K ${B}`);
+    whole(`function* g() -> x ?\n.K ${B}`);
   });
 });
 
