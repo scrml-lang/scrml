@@ -8378,7 +8378,11 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     const NAMES = ["// load() in process", "/* load */", "const s = \"load\";", "const t = `load ${1}`;", "const o = { load: 1 };", "o.load(); o?.load;", "class K { load() {} }", "load: for (;;) break load;"];
     const CODE = ["async function load() {}", "const b = await load();", "const o = { load };", "o[load];", "import { load } from \"./m.js\";","const { load: x } = o; x(load);"];
     expect(NAMES.map((x) => [x, [...sf([cli(""), srv(x)], S1)]])).toEqual(NAMES.map((x) => [x, ["load"]]));
-    expect(NAMES.map((x) => [x, [...sf([cli(x), srv("")], S1)]])).toEqual(NAMES.map((x) => [x, ["load"]]));
+    // r11 (the r10 review's MED-1: `window./**/load(t)` compiles to `window.load(t)`, a host call the source text reads as
+    // a call of `load`): a CLIENT artifact spelling `load` as a property key / member / method / label name now refuses
+    // `load`; a comment, a string or a template chunk still does not
+    const CLIENT_SPELLS = new Set(["const o = { load: 1 };", "o.load(); o?.load;", "class K { load() {} }", "load: for (;;) break load;"]);
+    expect(NAMES.map((x) => [x, [...sf([cli(x), srv("")], S1)]])).toEqual(NAMES.map((x) => [x, CLIENT_SPELLS.has(x) ? [] : ["load"]]));
     expect(CODE.map((x) => [x, [...sf([cli(""), srv(x)], S1)]])).toEqual(CODE.map((x) => [x, []]));
     expect(CODE.map((x) => [x, [...sf([cli(x), srv("")], S1)]])).toEqual(CODE.map((x) => [x, []]));
     // f1 (a server body calls `load()` in process): impl#1's peer `async function load(` and the call are identifiers —
@@ -8688,5 +8692,136 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     // (fail closed — and with no spelled source text, impl#1 emits none)
     const éStub = [{ label: "c", key: "clientJs", code: STUB("éload") + "_scrml_fetch_éload_4();\n" }, two[1]];
     expect([...sf(éStub, [{ text: "function éload() { return 1 }\n<b onclick={ @xs = éload() }/>", closure: true }])]).toEqual([]);
+    // r11 (the r10 review's LOW-2): O3 — a spelling in a text that is NOT of the closure (a host module, a file scanned
+    // beside it) also admits no name (the gate reads every text, closure or not)
+    const S2 = S1 + "\n<b onclick={ @ys = load() }/>"; // two calls: `two`'s two stub references balance
+    expect([[...sf(two, [{ text: S2, closure: true }, { text: "export const é = 1;", closure: false }])], [...sf(two, [{ text: S2, closure: true }, { text: "export const e = 1;", closure: false }])]])
+      .toEqual([[], ["load"]]);
+    // O7 — ZWJ / ZWNJ are identifier parts: the gate's class lists them, and the engine's own \p{ID_Continue} holds them
+    // too (Unicode 15.1), so dropping them from the class is equivalent HERE; this pins the premise and the spellings
+    expect([/\p{ID_Continue}/u.test("‍"), /\p{ID_Continue}/u.test("‌"), us("x‍y"), us("x‌y")]).toEqual([true, true, "x‍y", "x‌y"]);
+  });
+
+  test("(42) r11: in-place writes and server calls are read from impl#1's COMPILED JS (cellReachSiteJs)", () => {
+    const INPLACE = "the project may mutate a value in place";
+    const JS = "the compiled JS";
+    const IP = (h) => P(`${T}<xs>: Task[] = []\n<button onclick={ @xs = [...@xs, { id: 1, text: "a" }] }>add</button>\n<ul><each in=@xs as t><li${h ? ` onclick={ ${h} }` : ""}>\${t.text}</li></each></ul>`);
+    grants("control", IP(""), "<xs:Task[free, append]=[]/>");
+    // the r10 review's HIGH-1 (p1–p8) and HIGH-2 (c1–c15): r10 granted `<xs:Task[free, append]=[]/>` to each — a write the
+    // source text scans misread. Acorn reads the compiled handler (parentheses and comments gone): each is an
+    // AssignmentExpression / UpdateExpression / delete / for-of target / method call on an element — refused BY THE
+    // COMPILED-JS READING (the reason names it)
+    const H = {
+      p1: '(t.text) = "z"', p2: "(t.id)++", p3: "++(t.id)", p4: '(t.text) += "z"', p5: 'for ((t.text) of ["z"]) {}', p6: '((t).text) = "z"',
+      p7: '(t.text) ??= "z"', p8: "--(t.id)",
+      c1: 't./**/text = "z"', c2: 't.text/**/= "z"', c3: 't/**/.text = "z"', c4: 't.text /* x */ += "z"', c5: "t./* x */id++",
+      c6: "++/**/t.id", c7: 'const o = { a: "z" }; ({ a: t.text } = o)', c8: '[t./**/text] = ["z"]', c9: 't.tags./**/push("x")',
+      c10: 'Object./**/assign(t, { text: "z" })', c11: 'for (t./**/text of ["z"]) {}', c12: 'let u = t; u./**/text = "z"',
+      c13: 't.text//c\n= "z"', c14: 't/**/["text"] = "z"', c15: 't.text /* a */ /* b */ = "z"',
+    };
+    // (p5 is refused before the in-place reading: `for ((t.text) of …)` reads as a §49 loop head)
+    for (const [label, h] of Object.entries(H)) refused(label, IP(h), label === "p5" ? "§49 loop head" : INPLACE);
+    for (const label of R11_JS_REFUSED) {
+      const r = run(IP(H[label]));
+      expect([label, reasons(r)]).toEqual([label, expect.stringContaining(JS)]);
+    }
+    // the plain twins keep their outcome (refused — by the text reading, which still refuses first)
+    for (const [label, h] of [["c9t", 't.tags.push("x")'], ["c14t", 't["text"] = "z"'], ["sv1t", "window.load(t)"]]) refused(label, IP(h), INPLACE);
+    // MED-1 (sv1c / svy): `window./**/load(t)` compiles to `window.load(t)` — a host call handed an element; r10 read it as a
+    // call of the server function `load`, balanced d1's doubled stub, and wrote `<xs:Task[replace]>`
+    const LOAD = "${ function load() { return ?{`SELECT id, text FROM t`}.all() !{ _ :> [] }; } }";
+    const SV = (li, extra = "", head = "") => `<program db="sqlite:./app.db">\n${head}${T}<xs>: Task[] = []\n${LOAD}\n<button onclick={ @xs = load() !{ .Transport(_) :> return }; }>go</button>\n<ul><each in=@xs as t><li${li ? ` onclick={ ${li} }` : ""}>\${t.text}</li></each></ul>\n${extra}</program>\n`;
+    refused("sv1c", SV("window./**/load(t)", "<ys>: Task[] = load()\n"), "written sequence");
+    const svy = run(SV('H./**/load(t, { text: "z" })', "<ys>: Task[] = load()\n", '${ import { H } from "./h.js" }\n'), { auxSources: { "h.js": 'export const H = { ["lo" + "ad"]: (t, v) => v };\n' } });
+    expect([/<xs:/.test(svy.output), reasons(svy)]).toEqual([false, expect.stringContaining("written sequence")]);
+    // the headline (the ruled exemption) still holds: `@xs = load()` into a struct tape an `<each>` reads → `replace`
+    grants("headline", SV(""), "<xs:Task[replace]=[]/>");
+    // r11 grants ⊆ r10 grants: the text reading still ADDS refusals — a possible call in markup prose (no JS at all) refuses
+    // though the compiled JS has no site
+    const prose = run(IP("") + "<p>see a.push(1)</p>\n");
+    expect([/<xs:/.test(prose.output), reasons(prose).includes(INPLACE), reasons(prose).includes(JS)]).toEqual([false, true, false]);
+
+    // ---- cellReachSiteJs, unit: JS shaped like impl#1's (cell values come from the runtime) ----
+    const cr = FIX_S66.cellReachSiteJs;
+    const C = (code) => [{ label: "c", key: "clientJs", code: `const xs = _scrml_reactive_get("xs");\nconst t = xs[0];\n${code}\n` }];
+    const at = (code, stubs) => { const h = cr(C(code), [], stubs); return h ? h.why : null; };
+    const NULL = [
+      "const n = t.text.length; console.log(t.text);",
+      "const el = _scrml_g.document.createElement(\"li\"); el.textContent = _scrml_g.String(t.text); el.setAttribute(\"class\", \"x\");",
+      "function f(a) { return a.length; } f(t.text);",
+      "const o = { a: 1 }; o.a = 2; o.b = [1]; o.b.push(2);",
+      "const h = { k: function(e) { e.preventDefault(); } }; _scrml_g.document.addEventListener(\"click\", function(ev) { const id = ev.target.getAttribute(\"x\"); if (id && h[id]) { h[id](ev); return; } });",
+      "(async () => { const r = 1; return r; })().catch((e) => { e.tag = 1; });",
+      "_scrml_reactive_set(\"ys\", [1, 2]);",
+    ];
+    expect(NULL.map((c) => [c, at(c)])).toEqual(NULL.map((c) => [c, null]));
+    const SITE = [
+      ["member write", 't.text = "z";'],
+      ["compound", "t.n += 1;"],
+      ["logical", "t.n ??= 1;"],
+      ["update", "t.n++;"],
+      ["delete", "delete t.n;"],
+      ["destructuring target", "[t.a] = [1];"],
+      ["for-of target", "for (t.a of [1]) {}"],
+      ["method call", "t.tags.push(1);"],
+      ["optional method call", "t?.tags?.push?.(1);"],
+      ["alias through a call", "function f(a) { a.x = 1; } f(t);"],
+      ["alias through a closure", "let a; function s(v) { a = v; } s(t); a.x = 1;"],
+      ["alias through a sequence callee", "function f(a) { a.x = 1; } (0, f)(t);"],
+      ["alias through an object", "const o = { v: t }; o.v.x = 1;"],
+      ["getter", "const o = { get g() { return t; } }; o.g.x = 1;"],
+      ["this of a method", "const o = { v: t, m() { this.v.x = 1; } }; o.m();"],
+      ["Proxy", "new Proxy(t, {});"],
+      ["Reflect.set", "Reflect.set(t, \"x\", 1);"],
+      ["Object.assign", "Object.assign(t, { x: 1 });"],
+      ["spread into a callee", "function m(...a) { a[0].x = 1; } m(...[t]);"],
+      ["arguments", "function g() { arguments[0].x = 1; } g(t);"],
+      ["default parameter", "function d(a = t) { a.x = 1; } d();"],
+      ["tagged template", "function tag(s, v) { v.x = 1; } tag`${t}`;"],
+      ["with", "with (t) { x = 1; }"],
+      ["indirect eval", "(0, eval)(\"1\");"],
+      ["eval by a built key", "_scrml_g[\"ev\" + \"al\"](\"1\");"],
+      ["the Function constructor", "const F = t.constructor.constructor; F(\"1\")();"],
+      ["class field", "class D { f = t; m() { this.f.x = 1; } } new D().m();"],
+      ["static block", "class E { static s = t; static { E.s.x = 1; } }"],
+      ["async", "async function a(v) { await 0; v.x = 1; } a(t);"],
+      ["generator", "function* g() { const v = yield; v.x = 1; } const it = g(); it.next(); it.next(t);"],
+      ["a builtin with an explicit this", "[].push.call(t, 1);"],
+      ["Function.prototype.call", "function w(v) { v.x = 1; } w.call(null, t);"],
+      ["a worker message", "const wk = new Worker(\"w.js\"); wk.postMessage(t);"],
+      ["a value handed to the DOM", "const el = _scrml_g.document.createElement(\"p\"); el.v = t; el.v.x = 1;"],
+      ["an unmodelled runtime function", "_scrml_mystery(t);"],
+      ["an unmodelled runtime value", "const s = _scrml_state;"],
+      ["a module import", "import { q } from \"./q.js\";"],
+      ["a written value's other holder", "const a = { x: 1 }; _scrml_reactive_set(\"ys\", a); a.x = 2;"],
+    ];
+    expect(SITE.map(([l, c]) => [l, at(c) !== null])).toEqual(SITE.map(([l]) => [l, true]));
+    // a parse failure, and a host module (its own program), are read too
+    expect([cr([{ label: "c", key: "clientJs", code: "(" }]) !== null, cr([], [{ label: "h.js", code: "export function f(v) { v.x = 1 }" }]) === null]).toEqual([true, true]);
+    // the server-call exemption: a DIRECT call of an admitted stub is fresh; any other reference is a value flow — its
+    // result (here a host response) written into a cell reaches the host
+    const STUB = "async function _scrml_fetch_load_4() { const r = await _scrml_g.fetch(\"/x\"); return r.json(); }\n";
+    const W = (call) => `${STUB}(async () => { const v = await ${call}; _scrml_reactive_set("ys", v); })();`;
+    const ex = new Set(["_scrml_fetch_load_4"]);
+    expect([
+      at(W("_scrml_fetch_load_4()"), ex),
+      at(W("_scrml_fetch_load_4()"), new Set()) !== null,
+      at(W("(0, _scrml_fetch_load_4)()"), ex) !== null,
+      at(W("_scrml_fetch_load_4?.()"), ex) !== null,
+      at(W("_scrml_fetch_load_4.call(null)"), ex) !== null,
+      at(`function s(_scrml_fetch_load_4) { return _scrml_fetch_load_4(); }\n${W("s(_scrml_g.fetch)")}`, ex) !== null,
+    ]).toEqual([null, true, true, true, true, true]);
+    // serverFreshCallees (j6): every client occurrence of the stub is its one declaration or a direct, non-optional call
+    const sf = FIX_S66.serverFreshCallees;
+    const R = "/_scrml/__ri_route_load_1";
+    const DECL = `async function _scrml_fetch_load_4() {\n  const _scrml_resp = await _scrml_fetch_with_csrf_retry("${R}", "POST", "{}");\n  return _scrml_resp;\n}\n`;
+    const SRC = [{ text: "function load() { return 1 }\n<b onclick={ @xs = load() }/>", closure: true }];
+    const J = (use) => [...sf([{ label: "c", key: "clientJs", code: `(function() {\n${DECL}${use}\n})();` }, { label: "s", key: "serverJs", code: `export const r = { path: "${R}" };` }], SRC)];
+    expect([
+      J("_scrml_fetch_load_4();"), J("(0, _scrml_fetch_load_4)();"), J("_scrml_fetch_load_4?.();"), J("_scrml_fetch_load_4.call(null);"),
+      J("const f = _scrml_fetch_load_4; f();"), J("x[\"_scrml_fetch_load_4\"]();"), J("function _scrml_fetch_load_4() {}\n_scrml_fetch_load_4();"),
+    ]).toEqual([["load"], [], [], [], [], [], []]);
   });
 });
+// the cases r10 granted that only the compiled-JS reading refuses (c7, c9, c10: the text reading refuses them too, first)
+const R11_JS_REFUSED = ["p1", "p2", "p3", "p4", "p6", "p7", "p8", "c1", "c2", "c3", "c4", "c5", "c6", "c8", "c11", "c12", "c13", "c14", "c15"];
