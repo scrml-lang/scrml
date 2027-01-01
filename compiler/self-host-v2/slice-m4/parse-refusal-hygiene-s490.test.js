@@ -1243,34 +1243,324 @@ describe("s492-gen-spread — a spread `...` (three touching Dots) puts the next
   test("a spread then a named `function` on the SAME line (the mid-line named-function stop) is the spread's operand", () => {
     whole("function* g(xs: Fn[] = [0, ... function inner(x: int) -> int { return x; }]) {\n  yield 1;\n}");
   });
-  // Not a spread — the stops stand (current behavior kept). Each cut is pinned exactly.
+  // Not a spread. s492-gen-expr changed what follows a lone `.`: a word right after a member `.` / `?.` is a member NAME
+  // (genMemberNameAt) and no stop fires there — so the forms below that END in a member Dot are now ONE refusal (`mem`),
+  // and only a range token before the word still stops the fallback (`cut`). A spread misread as one of them (a mutant
+  // of genSpreadEndsAt) is told apart by a word that begins NO expression (`const`): after a spread it is a declaration
+  // word and stops the fallback (genValueKwAt exempts only expression-starting words), after a member dot it is a name.
   const cut = (head) => {
     const src = R(`function* g(xs: int[] = [0, ${head}\nif (c) { as } else { bs }]) {\n  yield 1;\n}`);
     expect(first(src)).toBe(`function* g(xs: int[] = [0, ${head}`);
     expect(shown(src)).toContain(T031);
   };
-  test("a lone `.` (member access `a.`) wants a NAME, not a value: a line-start `if` after it stops the fallback", () => {
-    cut("a.");
-    const src = R("function* g(xs: Fn[] = [0, a. function inner(x: int) -> int { return x; }]) {\n  yield 1;\n}");
-    expect(first(src)).toBe("function* g(xs: Fn[] = [0, a.");
+  const mem = (head, word) => whole(`function* g(xs: int[] = [0, ${head}\n${word}]) {\n  yield 1;\n}`);
+  test("a lone `.` (member access `a.`) wants a NAME: a line-start `if` / `const` after it is the member's name (s492-gen-expr)", () => {
+    mem("a.", "if");
+    mem("a.", "const");     // kills "a spread accepts one Dot"
+    whole("function* g(xs: Fn[] = [0, a. function inner(x: int) -> int { return x; }]) {\n  yield 1;\n}");
   });
-  test("two dots (`..`, one DotDot token — a range, §49.2.5, is no value) and `1..` are not a spread", () => {
+  test("two dots (`..`, one DotDot token — a range, §49.2.5, is no value) and `1..` are not a spread: the stops stand", () => {
     cut("..");
     cut("1..");
-  });
-  test("dots with a gap between them (`. . .`, `.. .`, `. ..`) are not a spread", () => {
-    cut(". . .");
-    cut(".. .");
     cut(". ..");
   });
+  test("dots with a gap between them (`. . .`, `.. .`) are not a spread: the word after the last Dot is a member name", () => {
+    mem(". . .", "if");
+    mem(". . .", "const");  // kills "drop adjacency"
+    mem(".. .", "const");
+  });
   test("a third dot after a GAP (`... .`: the last three are Dot, Dot, gap, Dot) is not a spread: both pairs must touch", () => {
-    cut("... .");
+    mem("... .", "if");
+    mem("... .", "const");  // kills "drop the second adjacency"
   });
   test("two touching Dots after an optional chain (`a?...` lexes `?.`, `.`, `.`) are not a spread: all three must be Dots", () => {
     // (The mirror case — a gap before two touching Dots — has no lexing: munchDot makes a `.` a Dot only when it begins
     // a `...` run or follows a `.`, so a Dot touching the Dot after it either begins a run (then the token after the pair
     // is a Dot, not a word) or touches the token before it.)
-    cut("a?...");
-    cut("a?..");
+    mem("a?...", "if");
+    mem("a?...", "const");  // kills "accept two Dots" and "accept `?.` as the spread's first Dot" (s492-gen-expr item 3)
+    mem("a?..", "const");
+  });
+  test("s492-gen-expr item 3 — `x.y.⏎word`: the middle token must be a Dot too (a member chain is no spread)", () => {
+    mem("x.y.", "const");   // kills "drop the middle-Dot check in genSpreadEndsAt"
+    mem("x.y.", "if");
+  });
+  test("a spread's operand that begins no expression (`...⏎const`) still stops the fallback: after a spread the word is a value, not a name", () => {
+    const src = R("function* g(xs: int[] = [0, ...\nconst]) {\n  yield 1;\n}");
+    expect(first(src)).toBe("function* g(xs: int[] = [0, ...");
+  });
+});
+
+// ---- s492-gen-expr (g-boot-gen-fallback-member-name-stops-s492) — a word after a member dot is a NAME -------------
+describe("s492-gen-expr — a word right after a member `.` / `?.` is a member name: no fallback stop fires there", () => {
+  // Keyword-named members are legal (g-boot-keyword-named-member-s481). Before, a line-start `if` / `given` / `function`
+  // after a line-ending `e.` stopped the generator fallback inside the author's default: the refusal was cut at `e.`,
+  // the rest read as code, its `yield` refused again and the markup's E-SCOPE-001 lost (the D28 `yield` row).
+  const OKE = "function okE() -> int { const bad: int = \"s\"; return 1; }";
+  const R = (decl) => P(`\${\n${decl}\n${OKE}\n}\n<p>\${undeclaredQ}</p>`);
+  const whole = (decl) => {
+    const src = R(decl);
+    expect(shown(src).sort()).toEqual([UNS + "@" + decl, "E-SCOPE-001@undeclaredQ", "E-TYPE-031@\"s\""].sort());
+  };
+  const G = (d) => `function* g(xs: int[] = ${d}) {\n  yield 1;\n}`;
+  test("`e.⏎if`, `e.⏎given`, `e.⏎function`, `e.⏎const`, `e.⏎return` inside the default's array (the line-start stop)", () => {
+    for (const w of ["if", "given", "function", "const", "return", "fn"]) whole(G(`[0, e.\n${w}]`));
+  });
+  test("after `?.` too (`e?.⏎if`, `e?.⏎const`)", () => {
+    whole(G("[0, e?.\nif]"));
+    whole(G("[0, e?.\nconst]"));
+  });
+  test("a member named `function` before a name on the same line (the mid-line named-function stop)", () => {
+    whole(G("[0, e.function inner]"));
+  });
+  test("a member named `function` / `fn` times a value (`e.function * k`, the generator-head stop), on the dot's line and the next", () => {
+    whole(G("[0, e.function * k]"));
+    whole(G("[0, e.\nfunction * k]"));
+    whole(G("[0, e.fn * k]"));
+  });
+  test("with no group open: a return type `-> e.⏎if` (the statement-word and line-start stops)", () => {
+    whole("function* g(a: int) -> e.\nif {\n  yield 1;\n}");
+  });
+  test("in the parameter list: a type `x.⏎const`", () => {
+    whole("function* g(a: x.\nconst, b: int = 1) {\n  yield 1;\n}");
+  });
+});
+
+// ---- s492-gen-expr r2 (#2480 S239 review LOW F1) — a member dot does not swallow a later DECLARATION -----------------
+describe("s492-gen-expr r2 — after a dangling member dot, a declaration word before a binding name still stops the fallback (genMemberDeclAt)", () => {
+  // genMemberNameAt made every word after a member `.` / `?.` a NAME, so on a MALFORMED head left dangling at the dot
+  // (`function* g() -> e.`) the next line's `function next() { … }` was swallowed into the refusal and its own
+  // diagnostics were lost (base kept them). `e.function next` is never well-formed (a member then a bare name), so the
+  // stop stands there: with no group open anywhere (and a statement word before `(`, and a named generator's head);
+  // inside the author's brackets only at a line start. The in-bracket member readings (#2465's pins) stay whole.
+  const OKE = "function okE() -> int { const bad: int = \"s\"; return 1; }";
+  const T031 = "E-TYPE-031@\"s\"";
+  const Q = "E-SCOPE-001@undeclaredQ";
+  const R = (decl) => P(`\${\n${decl}\n${OKE}\n}\n<p>\${undeclaredQ}</p>`);
+  const NX = "function next() -> int {\n  const q: int = \"nx\";\n  return 1;\n}";
+  const NXE = "E-TYPE-031@\"nx\"";
+  const first = (src) => { const e = errs(src).find((d) => d.code === UNS); return src.slice(e.span.start, e.span.end); };
+  // the refusal ends at the dangling dot, and the later declaration's error, the next one's and the markup's are kept
+  const cut = (head, rest, own) => {
+    const src = R(`${head}\n${rest}`);
+    expect(first(src)).toBe(head);
+    expect(shown(src).sort()).toEqual([UNS + "@" + head, Q, T031, own].sort());
+  };
+  test("no group open — `-> e.⏎function next`, `-> e?.⏎function next`, `-> e.⏎const k`, `-> e.⏎if (c)` (review k_ret_*)", () => {
+    cut("function* g() -> e.", NX, NXE);                                           // k_ret_dot_then_decl
+    cut("function* g() -> e?.", NX, NXE);                                          // k_ret_optdot_then_decl
+    cut("function* g() -> e.", "const k: int = \"kk\";", "E-TYPE-031@\"kk\"");      // k_ret_dot_then_const
+    cut("function* g() -> e.", "if (true) { const k: int = \"kk\"; }", "E-TYPE-031@\"kk\"");   // k_ret_dot_then_if
+    cut("function* g() -> e.", "let k: int = \"kk\";", "E-TYPE-031@\"kk\"");
+    cut("function* g() -> e.", NX.replace("function", "fn"), NXE);
+    cut("function* g() -> e.", "server " + NX, NXE);                              // `server` before `function` (namedFnAt)
+  });
+  test("no group open — a later generator declaration keeps its own refusal (k_ret_dot_then_decl_body)", () => {
+    const h = "function* h() {\n  yield 1;\n}";
+    const src = R(`function* g() -> e.\n${NX}\n${h}`);
+    expect(shown(src).sort()).toEqual([UNS + "@function* g() -> e.", UNS + "@" + h, Q, T031, NXE].sort());
+  });
+  test("no group open — a NAMED generator's head after the dot (`-> e.⏎function* next()`) is the next declaration", () => {
+    const h = "function* next() {\n  yield 1;\n}";
+    const src = R(`function* g() -> e.\n${h}`);
+    expect(shown(src).sort()).toEqual([UNS + "@function* g() -> e.", UNS + "@" + h, Q, T031].sort());
+  });
+  test("in a default (a group open) — a LINE-START `function next` after the dot (k_default_dot_then_decl, k_expr_default_dot_then_decl)", () => {
+    // (the head is left unclosed: the parse cascade after it is the r8 LOW-1 leak, as on base — the file is refused)
+    for (const head of ["function* g(a: int = e.", "const g = function* (a: int = e."]) {
+      const src = R(`${head}\n${NX}`);
+      const gen = head.startsWith("const") ? head.slice("const g = ".length) : head;
+      expect(first(src)).toBe(gen);
+      expect(shown(src)).toContain(NXE);
+      expect(shown(src)).toContain(T031);
+    }
+  });
+  test("twins that stay member names: on the dot's line in a group, a line-start word before no binding name, `e.⏎function * k` in a group", () => {
+    const G = (d) => `function* g(xs: int[] = ${d}) {\n  yield 1;\n}`;
+    const whole = (decl) => expect(shown(R(decl)).sort()).toEqual([UNS + "@" + decl, Q, T031].sort());
+    whole(G("[0, e.function inner]"));                  // same line, in a group (kills "drop the line-start / no-group condition")
+    whole(G("[0, e.function next() -> int { return 1; }]"));
+    whole("function* g(xs: Fn[] = [0, a. function inner(x: int) -> int { return x; }]) {\n  yield 1;\n}");
+    whole(G("[0, e.\nif]"));                            // kills "drop the binding-name condition" (in a group)
+    whole(G("[0, e.\nif (c)]"));                        // a `(` gives way only with no group open: `e.if(c)` is a call
+    whole(G("[0, e.\nfunction * k]"));
+    whole("function* g(a: int) -> e.\nif {\n  yield 1;\n}");   // no group, `if {` (kills "drop the binding-name condition")
+    whole("function* g(a: x.\nconst, b: int = 1) {\n  yield 1;\n}");
+  });
+});
+
+// ---- s492-gen-expr r3 (#2480 S239 re-review LOW F1-b) — `as` before a spaced `.` / `/` is the CAST, not a binding name ----
+describe("s492-gen-expr r3 — a keyword-named member cast across a line break (`e.⏎type as .K`) stays whole; `as` as a binding name still gives way", () => {
+  // genMemberDeclAt (r2) read the contextual name `as` as the BINDING NAME after a declaration word, so the well-formed
+  // cast `e.⏎type as .K` (the member `e.type`, §7.2; cast to the bare variant `.K`, §14.12.6.2) was cut at `e.` in a
+  // default: its body was read as code, the `yield` refused again and the markup's E-SCOPE-001 lost (r1 kept it whole;
+  // base cut it too). §14.12.6.2 "adjacency decides": `as` before a SPACED `.` / `/` is the cast (genCastAsAt); touching,
+  // or before anything else (`as =`, `as:`, `as(`), it is the name — and `e.const as = 1` is malformed, so that still cuts.
+  const OKE = "function okE() -> int { const bad: int = \"s\"; return 1; }";
+  const T031 = "E-TYPE-031@\"s\"";
+  const Q = "E-SCOPE-001@undeclaredQ";
+  const R = (decl) => P(`\${\n${decl}\n${OKE}\n}\n<p>\${undeclaredQ}</p>`);
+  const B = "{\n  yield 1;\n}";
+  const whole = (decl) => expect(shown(R(decl)).sort()).toEqual([UNS + "@" + decl, Q, T031].sort());
+  const first = (src) => { const e = errs(src).find((d) => d.code === UNS); return src.slice(e.span.start, e.span.end); };
+  test("the review's f_*_as cases: `type` / `const` / `if` / `return` / `let` as the member, in a default and an array element", () => {
+    for (const w of ["type", "const", "if", "return", "let"]) whole(`function* g(k: K = e.\n${w} as .K) ${B}`);   // f_def_*_as
+    whole(`function* g(xs: K[] = [e.\ntype as .K]) ${B}`);                                                       // f_arr_type_as
+    whole(`function* g(k: K = e.type as .K) ${B}`);                                                              // f_sameline_type_as
+    whole(`function* g(k: K = e\n.type as .K) ${B}`);                                                            // f_def_type_as_nl2
+    whole(`function* g() -> e.\ntype as .K ${B}`);                                                                // f_noGroup_type_as
+  });
+  test("a generator EXPRESSION's default (f_expr_def_type_as): the expression is refused whole and the next line's error is kept", () => {
+    const gen = `function* (k: K = e.\ntype as .K) ${B}`;
+    const src = R(`const g = ${gen};\nconst zz: int = undeclaredZ;`);
+    expect(shown(src).sort()).toEqual([UNS + "@" + gen, "E-SCOPE-001@undeclaredZ", Q, T031].sort());
+  });
+  test("the cast's other spellings (§14.12.6.2): `as` then a line break then `.`, a regular expression `as /re/`, a member named `function` cast", () => {
+    whole(`function* g(k: K = e.\ntype as\n.K) ${B}`);
+    whole(`function* g(k: K = e.\ntype as /re/) ${B}`);
+    whole(`function* g(k: K = e.\ntype as . K) ${B}`);          // a spaced `.` TOKEN (not a `.K` bare variant) after `as`
+    whole(`function* g(k: K = e.\ntype as /\n2) ${B}`);         // a spaced `/` at a line end: the one-character `/` token
+    whole(`function* g(k: K = e.\ntype as /* c */ .K) ${B}`);   // a comment between `as` and `.` is a separation too
+    whole(`function* g(k: K = e.\nfunction as .K) ${B}`);      // namedFnAt's `function as` — the cast, not a head named `as`
+    whole(`function* g() -> e.\nfunction as .K ${B}`);
+  });
+  test("malformed twins still cut: `as` a BINDING name — touching `as.x`, `as =`, `as:`, `as(`", () => {
+    const head = "function* g(k: K = e.";
+    for (const rest of ["type as.x) " + B, "const as = 1) " + B]) {
+      const src = R(`${head}\n${rest}`);
+      expect(first(src)).toBe(head);
+      expect(shown(src)).toContain(T031);
+    }
+    const cut = (rest, own) => {
+      const src = R(`function* g() -> e.\n${rest}`);
+      expect(shown(src).sort()).toEqual([UNS + "@function* g() -> e.", Q, T031, own].sort());
+    };
+    cut("const as: int = \"kk\";", "E-TYPE-031@\"kk\"");
+    cut("function as() -> int {\n  const q: int = \"nx\";\n  return 1;\n}", "E-TYPE-031@\"nx\"");
+  });
+});
+
+// ---- s492-gen-expr r3 — pins for the r2 re-review's surviving mutants (O1–O4, O6) --------------------------------------
+describe("s492-gen-expr r3 — pins for the r2 re-review's surviving mutants", () => {
+  const OKE = "function okE() -> int { const bad: int = \"s\"; return 1; }";
+  const T031 = "E-TYPE-031@\"s\"";
+  const Q = "E-SCOPE-001@undeclaredQ";
+  const R = (decl) => P(`\${\n${decl}\n${OKE}\n}\n<p>\${undeclaredQ}</p>`);
+  const B = "{\n  yield 1;\n}";
+  const whole = (decl) => expect(shown(R(decl)).sort()).toEqual([UNS + "@" + decl, Q, T031].sort());
+  test("O1 — a CONTEXTUAL binding name (`from`, `match`, `as` — Keyword tokens) after the declaration word gives way like an identifier", () => {
+    for (const rest of ["const from: int = \"kk\";", "let match: int = \"kk\";", "const as: int = \"kk\";"]) {
+      const src = R(`function* g() -> e.\n${rest}`);
+      expect(shown(src).sort()).toEqual([UNS + "@function* g() -> e.", Q, T031, "E-TYPE-031@\"kk\""].sort());
+    }
+  });
+  test("O2 — with no group open, only a STATEMENT word before `(` gives way: `fn (a)`, `type (a)` stay the member's", () => {
+    whole(`function* g() -> e.\nfn (a) ${B}`);
+    whole(`function* g() -> e.\ntype (a) ${B}`);
+  });
+  test("O3 — with no group open, an ANONYMOUS `function* (` after the dot is no generator head: it stays the member's", () => {
+    whole(`function* g() -> e.\nfunction* () ${B}`);
+    whole(`function* g() -> e.\nfunction* (a: int) ${B}`);
+  });
+  test("O4 — the line start is measured from the DOT: a leading-dot `e⏎.function next` / `e⏎.const k` in a group stays the member's", () => {
+    whole(`function* g(xs: int[] = [0, e\n.function next]) ${B}`);
+    whole(`function* g(a: int = e\n.const k) ${B}`);
+  });
+  test("O6 — `recoveredCall` is only a call of a REFUSED callee: an untyped constant holding an ordinary call keeps its report", () => {
+    const d = errs(P("${\nfunction f() { return 1; }\nconst r = f();\n}\n<p>x</p>"));
+    expect(d.some((x) => x.code === UNS && x.message.includes("the type of the file-scope constant `r` is not known"))).toBe(true);
+  });
+});
+
+// ---- s492-gen-expr (g-boot-gen-expression-not-refused-whole-s492) — a generator EXPRESSION is refused whole ----------
+describe("s492-gen-expr — a generator EXPRESSION (`function* (…) { … }`, `fn* …`) is refused once, by name, over its whole extent", () => {
+  // §7.5: a function "declaration or expression — named or anonymous, … generator (`function*`)". Before, the
+  // expression reader read `function* (…) { … }` as the name `function` times a group: with a `yield` in the body, the
+  // named-refusal table's `yield` row fired (refusals.scrml) and dropped every cascade-code error file-wide — the
+  // markup's E-SCOPE-001 below was LOST; with no `yield`, a cascade blaming `function` and a `)`. Now the expression
+  // gets the declaration's extent (genFnEndAt — the function-head reader, then the body's brace match) and a Recovered
+  // value. pa-ruled S490-gen-refusal-extent-own-braces: a refusal SHALL hide no diagnostic outside the author's own
+  // construct on well-formed input.
+  const OKE = "function okE() -> int { const bad: int = \"s\"; return 1; }";
+  const T031 = "E-TYPE-031@\"s\"";
+  const Q = "E-SCOPE-001@undeclaredQ";
+  const EXPR = /so the whole function expression is refused and its body is not read$/;
+  const RUN = "function run(x: int) -> int { return x; }\n";
+  const R = (decl) => P(`\${\n${decl}\n${OKE}\n}\n<p>\${undeclaredQ}</p>`);
+  // `decl` holds the generator expression `gen`; the refusal is over `gen` exactly, proven (no note), and every later
+  // diagnostic (`extra`, the next declaration's E-TYPE-031, the markup's E-SCOPE-001) is kept
+  const ge = (decl, gen, extra = []) => {
+    const src = R(decl);
+    expect(shown(src).sort()).toEqual([UNS + "@" + gen, Q, T031, ...extra].sort());
+    expect(errs(src).find((d) => d.code === UNS).message).toMatch(EXPR);
+  };
+  const Y = "function* () {\n  yield 1;\n}";
+  const YN = "function* inner() {\n  yield 1;\n}";
+  const ONE = "function* () { yield 1; }";
+  test("a `const` / `let` / typed `const` initialiser", () => {
+    ge(`const g = ${Y};`, Y);
+    ge(`let g = ${Y};`, Y);
+    ge(`const g: int = ${Y};`, Y);
+    ge(`const g = ${YN};`, YN);   // (base: E-STMT-MISSING-SEMICOLON beside the `yield` row)
+  });
+  test("a call argument — anonymous, named, and not the first", () => {
+    ge(`${RUN}const n: int = run(${Y});`, Y);
+    ge(`${RUN}const n: int = run(${YN});`, YN);
+    ge(`function run2(a: int, x: int) -> int { return x; }\nconst n: int = run2(1, ${Y});`, Y);
+  });
+  test("an array element and an object field", () => {
+    ge(`const a: int[] = [${Y}];`, Y);
+    ge(`type O:struct = { run: int }\nconst o: O = { run: ${ONE} };`, ONE);
+  });
+  test("a `return` operand and either ternary arm", () => {
+    ge(`function mk() -> int {\n  return ${Y};\n}`, Y);
+    // (base, first arm: no refusal at all — E-PARSE-EXPR, E-PARSE-EXPECTED ×4, E-PARSE-TRAILING, E-SCOPE-001 `function`)
+    ge(`const c: bool = true;\nconst g: int = c ? ${ONE} : 2;`, ONE);
+    ge(`const c: bool = true;\nconst g: int = c ? 2 : ${ONE};`, ONE);
+  });
+  test("`fn*`, anonymous and named", () => {
+    ge("const g = fn* () {\n  yield 1;\n};", "fn* () {\n  yield 1;\n}");
+    ge("const g = fn* inner() {\n  yield 1;\n};", "fn* inner() {\n  yield 1;\n}");
+  });
+  test("a body with NO `yield` is refused by name too (base: E-PARSE-EXPR at `)`, E-SCOPE-001 `function`)", () => {
+    const n = "function* () {\n  return 1;\n}";
+    ge(`const g = ${n};`, n);
+    ge(`${RUN}const n: int = run(${n});`, n);
+    ge("const g = fn* () {\n  return 1;\n};", "fn* () {\n  return 1;\n}");
+  });
+  test("an error INSIDE the body is the refused construct's own (not read), and a head with types is proven", () => {
+    const e = "function* () {\n  const z: int = \"inner\";\n  yield z;\n}";
+    ge(`const g = ${e};`, e);
+    const h = "function* (a: int, b: string) -> int {\n  yield 1;\n}";
+    ge(`const g = ${h};`, h);
+  });
+  test("every unrelated error after it survives: a typo, a second generator, no `;` after it", () => {
+    ge(`const g = ${Y};\nconst zz: int = undeclaredZ;`, Y, ["E-SCOPE-001@undeclaredZ"]);
+    ge(`const g = ${Y}\nconst zz: int = undeclaredZ;`, Y, ["E-SCOPE-001@undeclaredZ"]);
+    const src = R(`const g = ${Y};\nconst h = ${Y};`);
+    expect(shown(src).sort()).toEqual([UNS + "@" + Y, UNS + "@" + Y, Q, T031].sort());
+  });
+  test("a head the reader does not read (a default `= 1`) takes the declaration's fallback: still one refusal through the body", () => {
+    const d = "function* (a: int = 1) {\n  yield 1;\n}";
+    const src = R(`const g = ${d};`);
+    expect(shown(src).sort()).toEqual([UNS + "@" + d, Q, T031].sort());
+    expect(errs(src).find((x) => x.code === UNS).message).toContain(READ);
+  });
+  test("r2 (NIT N2): an IIFE `(function* () { … })()` — the call of the refused value is not refused again; its arguments are read", () => {
+    ge(`(${Y})();\nconst zz: int = undeclaredZ;`, Y, ["E-SCOPE-001@undeclaredZ"]);
+    ge(`(${Y})(undeclaredArg);`, Y, ["E-SCOPE-001@undeclaredArg"]);   // (a30b8e63d: a second refusal, the argument unread)
+    ge("(fn* () {\n  yield 1;\n})(1);", "fn* () {\n  yield 1;\n}");
+    // an untyped `const` holding the call gets no "write the type" report for the refused callee (recoveredCall)
+    ge(`const r = (${Y})();`, Y);
+    ge(`const r: int = (${Y})();`, Y);
+    ge(`function m() -> int {\n  const r = (${Y})();\n  return 1;\n}`, Y);
+  });
+  test("r2 (NIT N2): any Recovered callee — a refused regex literal `(/re/)()` — likewise; a call of a value that is NOT refused still is", () => {
+    const src = R("const r = (/re/)();");
+    expect(shown(src).sort()).toEqual([UNS + "@/re/", Q, T031].sort());
+    expect(shown(R("(1)();"))).toContain(UNS + "@(1)()");
+  });
+  test("RESIDUAL (not this construct): a `yield` in a PLAIN function still fires the D28 `yield` row and drops the markup's E-SCOPE-001 (g-boot-plain-fn-yield-row-drops-scope-s492)", () => {
+    expect(shown(R("function h() -> int {\n  yield 1;\n  return 1;\n}"))).toEqual([UNS + "@yield", T031]);
   });
 });

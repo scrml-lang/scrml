@@ -13453,6 +13453,10 @@ ${
                 const su: RX | not = unknownStrMethod(env, e, m, args, st0);
                 if (su is given) return su;
             }
+            // s492-gen-expr r2 (#2480 S239 review NIT N2) — a call of a value the parser already REFUSED (a Recovered
+            // callee: an IIFE `(function* () { … })()`): the callee's own refusal is the report, so no second one is
+            // made at the call for a symptom of it; the arguments are the author's own code and are still read.
+            if (recoveredInit(callee)) return plain(not, resolveExprs(env, args, not, st0));
             return diagX(env, e, "E-BOOTSTRAP-UNSUPPORTED", callText(env, callee) + "only calls of a named function, `Date.now()`, `.filter(x => …)` / `.map(x => …)` / `.some(x => …)` / `.every(x => …)` / `.includes(x)` / `.sort(…)` / `.reverse()` / `.join(sep)` on a tape, and the string methods " + strMethodList() + " are in the bootstrap", st0);
         }
         const rc: RX = resolveExpr(withFnRef(env, callee.nid), callee, not, st1);
@@ -42087,7 +42091,7 @@ ${
                 if (sf is given) callee = "`" + sf.info.name + "()`";
                 return { c: constAs(c, not, true, false), st: addDiag(st, c.file, sc.span, "E-FILE-SCOPE-SERVER-ONLY-REACH", "the initializer of " + what + " calls " + callee + ", placed on the server — a file-scope initializer runs at module initialization, which is synchronous and cannot wait on the server (§7.6 rule (a), as §6.6.19 refuses a derived cell). Compute the value in a server function and call it where it is needed") };
             }
-            if (!recoveredInit(c.init) && ri.st.diags.length == st0.diags.length && !cycleUntypedRead(g, c.file, c.init)) st = addDiag(st, c.file, c.span, "E-BOOTSTRAP-UNSUPPORTED", "the type of " + what + " is not known from its initializer — write it: `" + kw + " " + c.name + ": T = …;`");
+            if (!recoveredInit(c.init) && !recoveredCall(c.init) && ri.st.diags.length == st0.diags.length && !cycleUntypedRead(g, c.file, c.init)) st = addDiag(st, c.file, c.span, "E-BOOTSTRAP-UNSUPPORTED", "the type of " + what + " is not known from its initializer — write it: `" + kw + " " + c.name + ": T = …;`");
             return { c: constAs(c, not, true, false), st: st };
         }
         // s479: a file-scope `let`'s type is FIXED by its declaration (its annotation, else its
@@ -42171,6 +42175,15 @@ ${
     fn bindingWhat(c: ConstInfo) -> string {
         if (c.mutable) return "the file-scope `let` `" + c.name + "`";
         return "the file-scope constant `" + c.name + "`";
+    }
+
+    // s492-gen-expr r2 (#2480 S239 review NIT N2) — a call of a value the parser refused (`(function* () { … })()`):
+    // the call itself is not refused again (the Recovered-callee arm of the call resolver), so its untyped `const`
+    // is, like a Recovered initializer's, a symptom of that refusal — not a "write the type" report of its own.
+    fn recoveredCall(e: AExpr) -> boolean {
+        const c: AExpr | not = calleeOfCall(e);
+        if (c is not) return false;
+        return recoveredInit(c);
     }
 
     fn recoveredInit(e: AExpr) -> boolean {
