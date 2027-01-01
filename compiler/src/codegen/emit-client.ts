@@ -40,7 +40,7 @@ import { _clientServerFnNames, _clientSseFnNames } from "./scheduling.ts";
 import { asyncFnValuedBindingsOfFile } from "./file-async-fns.ts";
 import { moduleScopeReferences } from "./module-scope-refs.ts";
 import { setVariantFieldsForFile, setShadowedVariantNames, snapshotVariantFieldsForFile, restoreVariantFieldsForFile } from "./emit-control-flow.ts";
-import { setVariantFieldsForRewriter, snapshotRewriterVariantFields, restoreRewriterVariantFields } from "./rewrite.js";
+import { setMapCellNamesForRewriter, setVariantFieldsForRewriter, snapshotRewriterVariantFields, restoreRewriterVariantFields } from "./rewrite.js";
 import { EncodingContext, emitDecodeTable, emitRuntimeReflect } from "./type-encoding.ts";
 // §65.6 (css-wave1 round-4) — the runtime theme-switch reflection. `collectThemeContext`
 // finds every `<theme for=@cell>`; `themeVariantAttr` yields the `data-scrml-theme-<cell>`
@@ -2540,6 +2540,14 @@ function generateClientJsImpl(ctx: CompileContext): string {
   // an imported enum (`.Lit(n) :> yOf(.Neg(n))`, `yOf(o: Other)` elsewhere,
   // `Expr.Neg(x)` imported) is a silent guess; it stays the pre-F11 loud form.
   setVariantFieldsForRewriter(fields, new Set([...collisions, ...shadowed, ...imported]));
+  // §59.6 (S494) — publish the file's value-native MAP / SET cell names to the
+  // string-rewrite pipeline too, so a map cell's bracket READ lowers to
+  // `_scrml_map_get` in EVERY text position (an arrow / block event-handler
+  // body, a `when … changes` body statement, an `<each>` row) exactly as it does
+  // on the structured `emit-expr.ts emitIndex` path. A set cell IS a map cell
+  // (§59.12) and `collectMapVarNames` already includes it, so one set serves
+  // both. Gap: g-impl1-map-bracket-read-raw-outside-functions-s491.
+  setMapCellNamesForRewriter(collectMapVarNames(fileAST));
 
   // g-request-ref-nested-in-lift-misroute (CONVERGENCE, S349-peter) — establish
   // the file's registered-`<request>` id set ONCE, here at the per-file client-

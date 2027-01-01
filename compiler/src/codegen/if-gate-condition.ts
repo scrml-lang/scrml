@@ -33,6 +33,19 @@ export interface IfGateLoweringEnv {
   synthCellKeys?: Set<string>;
   encodingCtx?: EncodingContext | null;
   requestIds: Set<string>;
+  /**
+   * §59.6 / §59.12 (S494) — the file's value-native MAP / SET cell names (bare,
+   * no `@`). WITHOUT them `emit-expr.ts mapIndexRootName` resolves to null and an
+   * `if=` / `show=` predicate's `@m[k]` read emitted a RAW property read on the
+   * runtime map object — always `undefined`, so a PRESENT key read as absent and
+   * the gate flipped, at exit 0 with no diagnostic
+   * (g-impl1-map-bracket-read-raw-outside-functions-s491). A set cell IS a map
+   * cell (§59.12) and rides `mapVarNames`; `setVarNames` keys the set-NATIVE
+   * vocabulary. Absent / empty → no map interception (the pre-S494 behaviour).
+   */
+  mapVarNames?: Set<string> | null;
+  setVarNames?: Set<string> | null;
+  orderedMapVarNames?: Set<string> | null;
 }
 
 /**
@@ -99,7 +112,16 @@ export function lowerDisplayToggleCondition(
     // Bug 61 — thread synthCellKeys + derivedNames so `if=@form.isValid`
     // conditional-display reads route to the dotted synth cell. `requestIds` routes
     // a reparsed `<#r>` ref to the reactive `_scrml_request_<r>` object (§6.7.7).
-    const compiled = emitExprField(condNode, b.condExpr, { mode: "client", derivedNames: env.derivedNames, synthCellKeys: env.synthCellKeys, requestIds: env.requestIds });
+    const compiled = emitExprField(condNode, b.condExpr, {
+      mode: "client",
+      derivedNames: env.derivedNames,
+      synthCellKeys: env.synthCellKeys,
+      requestIds: env.requestIds,
+      // §59.6 / §59.12 (S494) — see `IfGateLoweringEnv.mapVarNames`.
+      ...(env.mapVarNames && env.mapVarNames.size > 0 ? { mapVarNames: env.mapVarNames } : {}),
+      ...(env.setVarNames && env.setVarNames.size > 0 ? { setVarNames: env.setVarNames } : {}),
+      ...(env.orderedMapVarNames && env.orderedMapVarNames.size > 0 ? { orderedMapVarNames: env.orderedMapVarNames } : {}),
+    });
     return { conditionCode: `(${compiled})`, subscribeVars: b.refs ?? [] };
   } else if (b.varName) {
     const condVarName = b.varName;
