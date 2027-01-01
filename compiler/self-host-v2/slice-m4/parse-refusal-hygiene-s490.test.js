@@ -1389,12 +1389,12 @@ describe("s492-gen-expr r2 — after a dangling member dot, a declaration word b
   });
 });
 
-// ---- s492-gen-expr r3 (#2480 S239 re-review LOW F1-b) — `as` before a spaced `.` / `/` is the CAST, not a binding name ----
+// ---- s492-gen-expr r3 (#2480 S239 re-review LOW F1-b) — `as` before a spaced `.` / `/` is the OPERATOR (the cast before a `.`), not a binding name ----
 describe("s492-gen-expr r3 — a keyword-named member cast across a line break (`e.⏎type as .K`) stays whole; `as` as a binding name still gives way", () => {
   // genMemberDeclAt (r2) read the contextual name `as` as the BINDING NAME after a declaration word, so the well-formed
   // cast `e.⏎type as .K` (the member `e.type`, §7.2; cast to the bare variant `.K`, §14.12.6.2) was cut at `e.` in a
   // default: its body was read as code, the `yield` refused again and the markup's E-SCOPE-001 lost (r1 kept it whole;
-  // base cut it too). §14.12.6.2 "adjacency decides": `as` before a SPACED `.` / `/` is the cast (genCastAsAt); touching,
+  // base cut it too). §14.12.6.2 "adjacency decides": `as` before a SPACED `.` / `/` is the operator (genCastAsAt; a cast before a `.`); touching,
   // or before anything else (`as =`, `as:`, `as(`), it is the name — and `e.const as = 1` is malformed, so that still cuts.
   const OKE = "function okE() -> int { const bad: int = \"s\"; return 1; }";
   const T031 = "E-TYPE-031@\"s\"";
@@ -1415,7 +1415,7 @@ describe("s492-gen-expr r3 — a keyword-named member cast across a line break (
     const src = R(`const g = ${gen};\nconst zz: int = undeclaredZ;`);
     expect(shown(src).sort()).toEqual([UNS + "@" + gen, "E-SCOPE-001@undeclaredZ", Q, T031].sort());
   });
-  test("the cast's other spellings (§14.12.6.2): `as` then a line break then `.`, a regular expression `as /re/`, a member named `function` cast", () => {
+  test("`as` the operator, not a binding name (§14.12.6.2): the cast across a line break `as⏎.K`, a spaced `/` beginning a regular-expression literal `as /re/` (no cast — malformed, but no name), a member named `function` cast", () => {
     whole(`function* g(k: K = e.\ntype as\n.K) ${B}`);
     whole(`function* g(k: K = e.\ntype as /re/) ${B}`);
     whole(`function* g(k: K = e.\ntype as . K) ${B}`);          // a spaced `.` TOKEN (not a `.K` bare variant) after `as`
@@ -1469,6 +1469,85 @@ describe("s492-gen-expr r3 — pins for the r2 re-review's surviving mutants", (
   test("O6 — `recoveredCall` is only a call of a REFUSED callee: an untyped constant holding an ordinary call keeps its report", () => {
     const d = errs(P("${\nfunction f() { return 1; }\nconst r = f();\n}\n<p>x</p>"));
     expect(d.some((x) => x.code === UNS && x.message.includes("the type of the file-scope constant `r` is not known"))).toBe(true);
+  });
+});
+
+// ---- s492-gen-head (#2480 r3 review follow-ups) — a line-leading bare variant continues a generator head -----------------
+describe("s492-gen-head — a line-leading bare variant `.K` continues a generator head with no group open (§7.2.2 rule 4)", () => {
+  // genHeadGoesOn's line-start continuations held the `.` token but not the bare-variant token `.K` — the lexer's spelling
+  // of a `.` in value position (after `as`, `is`, `=`, …). §7.2.2 rule 4: "a line that starts with an operator, `.`, `?.`,
+  // `?` or `:` continues the expression on the line above". So a no-group head `-> e.⏎type as⏎.K` (the cast §14.12.6.2
+  // reads across a line break) was cut at `as`: its body read as code, the `yield` refused again, the markup's E-SCOPE-001
+  // lost. pa-ruled S490-gen-refusal-extent-own-braces.
+  const OKE = "function okE() -> int { const bad: int = \"s\"; return 1; }";
+  const T031 = "E-TYPE-031@\"s\"";
+  const Q = "E-SCOPE-001@undeclaredQ";
+  const R = (decl) => P(`\${\n${decl}\n${OKE}\n}\n<p>\${undeclaredQ}</p>`);
+  const B = "{\n  yield 1;\n}";
+  const whole = (decl) => expect(shown(R(decl)).sort()).toEqual([UNS + "@" + decl, Q, T031].sort());
+  test("the review's cases: `as` then a line break then `.K`, with no group open — one refusal, every later error kept", () => {
+    whole(`function* g() -> e.\ntype as\n.K ${B}`);
+    whole(`function* g() -> e.type as\n.K ${B}`);
+    whole(`function* g() -> e.\nconst as\n.K ${B}`);
+    whole(`function* g() -> x as\n.K ${B}`);
+  });
+  test("not only after `as`: a `.K` line after `is` (a variant test) goes on too; a `.` token line already did", () => {
+    whole(`function* g() -> x is\n.K ${B}`);
+    whole(`function* g() -> e.\ntype is\n.K ${B}`);
+    whole(`function* g() -> x\n.K ${B}`);          // `.K` after a name is the `.` token then a name (unchanged)
+  });
+  test("a line-leading REGULAR EXPRESSION is no continuation (rule 4 lists no operand; `as /re/` is no cast): the head is cut at `as`", () => {
+    // current behavior, pinned: malformed input (the file is refused either way)
+    const src = R(`function* g() -> e.\ntype as\n/re/ ${B}`);
+    expect(shown(src).sort()).toEqual([UNS + "@function* g() -> e.\ntype as", UNS + "@/re/", UNS + "@yield", T031].sort());
+  });
+});
+
+describe("s492-gen-head — `as` before a spaced `/` and an UNTERMINATED regular expression (malformed input, pinned)", () => {
+  // genCastAsAt counts a multi-character RegexLit after a spaced `as /` even when it is unterminated: the lexer's scan
+  // runs to the end of the line, so the token swallows the `)` / `{` written after it, the refusal's extent ends inside
+  // the body, and the next declaration reads a stray `}`. Counting only a TERMINATED literal was measured and is worse
+  // (the refusal is cut at `e.`, the swallowed brackets are read as code, and the markup's E-SCOPE-001 is lost too).
+  const OKE = "function okE() -> int { const bad: int = \"s\"; return 1; }";
+  const T031 = "E-TYPE-031@\"s\"";
+  const Q = "E-SCOPE-001@undeclaredQ";
+  const R = (decl) => P(`\${\n${decl}\n${OKE}\n}\n<p>\${undeclaredQ}</p>`);
+  const B = "{\n  yield 1;\n}";
+  test("`as / 2) {` and `as /= 2) {`: the refusal runs to the `yield` line, E-PARSE-TRAILING at the next declaration, the markup's E-SCOPE-001 kept", () => {
+    for (const w of ["type as / 2", "let as /= 2", "type as /[/"]) {
+      const src = R(`function* g(k: K = e.\n${w}) ${B}`);
+      expect(shown(src)).toEqual([UNS + `@function* g(k: K = e.\n${w}) {\n  yield 1;`, "E-PARSE-TRAILING@function", Q]);
+    }
+  });
+  test("a TERMINATED literal — `as / 2 /`, a `/` inside a class `as /[/]/` — is read whole", () => {
+    for (const w of ["type as / 2 /", "type as /[/]/"]) {
+      const d = `function* g(k: K = e.\n${w}) ${B}`;
+      expect(shown(R(d)).sort()).toEqual([UNS + "@" + d, Q, T031].sort());
+    }
+  });
+});
+
+describe("s492-gen-head — pins for the #2480 r3 review's surviving mutants Q5 and Q7", () => {
+  const OKE = "function okE() -> int { const bad: int = \"s\"; return 1; }";
+  const T031 = "E-TYPE-031@\"s\"";
+  const Q = "E-SCOPE-001@undeclaredQ";
+  const R = (decl) => P(`\${\n${decl}\n${OKE}\n}\n<p>\${undeclaredQ}</p>`);
+  const B = "{\n  yield 1;\n}";
+  const whole = (decl) => expect(shown(R(decl)).sort()).toEqual([UNS + "@" + decl, Q, T031].sort());
+  test("Q5 — a regular expression after `as` on the NEXT line still makes `as` the operator (§14.12.6.2: a line break separates)", () => {
+    whole(`function* g(k: K = e.\ntype as\n/re/) ${B}`);
+    whole(`function* g(k: K = e.\nconst as\n/re/g) ${B}`);
+  });
+  test("Q7 — only `as` is the operator: `return match .A { … }` and `const of .K` / `const match .K` after a member dot still give way", () => {
+    const head = "function* g(k: K = e.";
+    const src = R(`${head}\nreturn match .A { .A :> 1 }) ${B}`);
+    expect(shown(src)).toContain(UNS + "@" + head);
+    expect(shown(src)).toContain(T031);
+    expect(shown(src)).not.toContain(Q);
+    for (const w of ["const of .K", "const match .K"]) {
+      const s = R(`function* g(a: int = e.\n${w}) ${B}`);
+      expect(shown(s).sort()).toEqual([UNS + "@function* g(a: int = e.", UNS + "@yield", "E-TYPE-VARIANT@.K", T031].sort());
+    }
   });
 });
 
