@@ -12560,10 +12560,10 @@ ${
     // (`return`, `yield`, `throw`, `await`, `in`, `of`, `else`, `lift`, `fail`).
     // s492-parse-hygiene-r8 (#2423 r7 review LOW-2) — two entries of the list never match a token, as lex.scrml
     // tokenizes: an arm's `:>` is TWO tokens, `:` then `>` (there is no `:>` token kind), and the `>` entry covers it
-    // (the r7 mutant dropping the `:>` entry is equivalent); a spread `...` is THREE Dots (munchDot), so the spread
-    // entry is dead and a word after a spread is NOT in value position here — KNOWN GAP
-    // g-boot-gen-fallback-spread-not-operand-s492 (`xs: int[] = [0, ...⏎if (c) { … } else { … }]` stops at the
-    // line-start `if`; a code change, out of r8's comment-only scope). `!` is read as the PREFIX operator §7.2.2 rule
+    // (the r7 mutant dropping the `:>` entry is equivalent). A spread `...` is THREE Dots (munchDot), so it is no
+    // entry of the list: s492-gen-spread (gap g-boot-gen-fallback-spread-not-operand-s492) reads it as three Dots
+    // ending at toks[k], each touching the next (genSpreadEndsAt), so `xs: int[] = [0, ...⏎if (c) { … } else { … }]`
+    // keeps the `if` as the spread's operand. `!` is read as the PREFIX operator §7.2.2 rule
     // 2 lists; a `!` glued after an operand is never negation in scrml — it opens a `!{ … }` failure handler (§19)
     // or marks a failable function head (`fn(x: int)! -> T`, §19.4.1) — and in those well-formed uses the next token
     // is `{`, an error type or `->`, never a word genValueKwAt exempts, so the prefix reading changes nothing there;
@@ -12572,16 +12572,31 @@ ${
         const p: PTok = tp.toks[k];
         if (p.cls == TC.Punct) {
             if (genArrowAt(tp, k)) return false;
-            for (const s of ["=", "(", "[", ",", ":", "?", "=>", ":>", "!", "||", "??", "&&", "|", "==", "!=", "===", "!==", "<", "<=", ">", ">=", "+", "-", "*", "/", "%", "..."]) {
+            for (const s of ["=", "(", "[", ",", ":", "?", "=>", ":>", "!", "||", "??", "&&", "|", "==", "!=", "===", "!==", "<", "<=", ">", ">=", "+", "-", "*", "/", "%"]) {
                 if (tk(p, s)) return true;
             }
-            return false;
+            return genSpreadEndsAt(tp, k);
         }
         const at: TP = tpAtTok(tp, k);
         for (const w of ["return", "yield", "throw", "await", "in", "of", "else", "lift", "fail"]) {
             if (isWord(at, w)) return true;
         }
         return false;
+    }
+
+    // s492-gen-spread (g-boot-gen-fallback-spread-not-operand-s492) — toks[k] ends a spread `...`: it and the two
+    // tokens before it are Dots, each touching the next (the lexer has no ellipsis token: munchDot gives a `.` that
+    // begins `...` or follows a `.` its own Dot — isSpread's reading, from the spread's first Dot). Not a spread, so
+    // not an operand-wanting token here: a lone `.` (member access — a NAME follows, never a value), a range `..` /
+    // `..=` (one DotDot / DotDotEq token, §49.2.5 — and "a range is not a value", E-RANGE-OUTSIDE-LOOP-HEAD), and
+    // dots with a gap between them (`. . .`, `.. .`).
+    fn genSpreadEndsAt(tp: TP, k: int) -> boolean {
+        if (k < 2) return false;
+        const a: PTok = tp.toks[k - 2];
+        const b: PTok = tp.toks[k - 1];
+        const c: PTok = tp.toks[k];
+        if (!tk(a, ".") || !tk(b, ".") || !tk(c, ".")) return false;
+        return touching(a, b) && touching(b, c);
     }
 
     // A `<` group (genFallbackEnd's kind `a`), and one on top of `open`. (A string literal is kept out of a `for`

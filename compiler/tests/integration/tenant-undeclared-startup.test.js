@@ -32,6 +32,16 @@ setDefaultTimeout(60_000);
 
 const testDir = dirname(fileURLToPath(import.meta.url));
 const CLI = resolve(testDir, "../../src/cli.js");
+
+// S494 — best-effort scratch removal. Several cases here `await import()` an emitted `app.server.js`
+// (or let a spawned `scrml dev` touch the db), and Windows holds the module and its bun:sqlite handles
+// open for the life of the process, so `rmSync` throws EBUSY. Thrown from a `finally` / `afterAll` it
+// fails the WHOLE FILE as an unnamed test with every assertion already green — measured S493 on the F7/F9
+// case, which is what reds the pre-push hook on a Windows clone. Every scratch below is an `mkdtempSync`
+// dir under the per-run OS tmp root, so `pruneStale` in helpers/tmp-root-preload.js is the real reaper.
+// Same remedy as #2462 (s465-await-arm-bodies). A teardown rm is never an assertion, so swallowing it
+// cannot hide a defect; a LEAK would show up as that helper's stale-root prune, not as a green test.
+const rmTmp = (p) => { try { rmSync(p, { recursive: true, force: true }); } catch { /* best effort */ } };
 const BT = "`";
 
 const APP = (db) => `<program db="${db}">
@@ -107,7 +117,7 @@ describe("_server.js wiring", () => {
       const clientFiles = ["app.client.js"].map((f) => join(dir, "dist", f)).filter(existsSync);
       for (const f of clientFiles) expect(readFileSync(f, "utf8")).not.toContain("_scrml_tenant_startup_check");
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmTmp(dir);
     }
   });
 });
@@ -147,8 +157,8 @@ describe("the built server refuses to serve while an undeclared tenant table exi
 
   afterAll(async () => {
     try { proc?.kill(); await proc?.exited; } catch { /* gone */ }
-    rmSync(parent, { recursive: true, force: true });
-    rmSync(data, { recursive: true, force: true });
+    rmTmp(parent);
+    rmTmp(data);
   });
 
   test("503 on /_scrml/health and on every other request; the log names the table and the fix", async () => {
@@ -236,8 +246,8 @@ describe("F7/F9 (S456 \"a, fix F7/F9 too\") — the startup check reads generate
       expect(found.map((f) => f.table).sort()).toEqual(["f4", "gen"]);
     } finally {
       if (prev === undefined) delete process.env.SCRML_DATA_DIR; else process.env.SCRML_DATA_DIR = prev;
-      rmSync(dir, { recursive: true, force: true });
-      rmSync(data, { recursive: true, force: true });
+      rmTmp(dir);
+      rmTmp(data);
     }
   });
 });
@@ -277,8 +287,8 @@ describe("F2 — a database down at boot: the server serves once it comes up, wi
     } finally {
       proc.kill();
       await proc.exited;
-      rmSync(parent, { recursive: true, force: true });
-      rmSync(data, { recursive: true, force: true });
+      rmTmp(parent);
+      rmTmp(data);
     }
   });
 });
@@ -402,7 +412,7 @@ d("the startup check on Postgres (live)", () => {
     } finally {
       proc.kill();
       await proc.exited;
-      rmSync(parent, { recursive: true, force: true });
+      rmTmp(parent);
       await admin.unsafe(`DROP DATABASE IF EXISTS ${DB2} WITH (FORCE)`).catch(() => {});
     }
   });

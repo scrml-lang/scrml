@@ -11,18 +11,18 @@ Scope: **2178 of 2178 cases attempted** — every attempted case reached the pur
 
 | bucket | cases | share of attempted |
 |---|---:|---:|
-| PASS | 1078 | 49.5% |
+| PASS | 1079 | 49.5% |
 | CODES-ONLY | 0 | 0.0% |
 | FAIL | 34 | 1.6% |
 | LEGACY | 0 | 0.0% |
-| NOT-TWINNED | 562 | 25.8% |
+| NOT-TWINNED | 561 | 25.8% |
 | UNSUPPORTED | 504 | 23.1% |
 | CRASH | 0 | 0.0% |
 | INVALID | 0 | 0.0% |
 
-**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 1112; of those, 1078 hold (96.9%). Runtime half executed on the bootstrap for 364 case(s).
+**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 1113; of those, 1079 hold (96.9%). Runtime half executed on the bootstrap for 365 case(s).
 
-- **Vacuous** passes: 19 of 1078 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **1059**.
+- **Vacuous** passes: 19 of 1079 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **1060**.
 - FAILs whose required code appears nowhere in the bootstrap's sources (check not implemented): 16 of 34; the other 18 are implemented checks that answered wrong.
 
 LEGACY by marker (a case may carry several): none.
@@ -178,7 +178,7 @@ Legacy-dialect cases graded on their generated §66 twin: **1030** — PASS 622 
 - `dialect.s66` overrides: 8 replace a twin's expectations · 23 exclude a case.
 - Superseded-code mappings applied: 8 case(s) (E-ENGINE-INITIAL-INVALID-VARIANT→E-TYPE-VARIANT, E-ENGINE-RULE-INVALID-VARIANT→E-DECL-STATE-CHILD, E-ENGINE-STATE-CHILD-INVALID-VARIANT→E-DECL-STATE-CHILD, E-ENGINE-VAR-DUPLICATE→E-SCOPE-010). Rows: E-ENGINE-VAR-DUPLICATE→E-SCOPE-010 [applied] · E-ENGINE-STATE-CHILD-INVALID-VARIANT→E-DECL-STATE-CHILD [applied] · E-ENGINE-RULE-INVALID-VARIANT→E-DECL-STATE-CHILD [applied] · E-ENGINE-INITIAL-INVALID-VARIANT→E-TYPE-VARIANT [applied] · E-CELL-NO-RENDER-SPEC→∅ [owed] · E-CELL-RENDER-SPEC-NOT-BINDABLE→∅ [owed] · E-DECL-RHS-INTERP-WRAPPED→∅ [owed] · E-COMPONENT-010→∅ [owed].
 
-NOT-TWINNED by reason (562 cases; a case counts once per distinct reason; **sole** = cases whose only blocker it is — they would twin if only that rule existed):
+NOT-TWINNED by reason (561 cases; a case counts once per distinct reason; **sole** = cases whose only blocker it is — they would twin if only that rule existed):
 
 - 107 · sole 72 — component-const: component `…` (structural rewrite — §66.15; hand-migrate)
 - 91 · sole 66 — rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants)
@@ -192,9 +192,9 @@ NOT-TWINNED by reason (562 cases; a case counts once per distinct reason; **sole
 - 21 · sole 0 — unwrap-logic: top-level `…` holding a legacy declaration also holds a `…` statement, which impl#1 reads differently outside `…` (S441), and the block cannot be split around the declarations (its statements cannot be placed) — not unwrapped
 - 17 · sole 10 — spaced-state-opener: legacy state-object opener — no §66 fix rule rewrites it (§4.2/§4.3; INTERIM, g-boot-spaced-state-opener-s478)
 - 12 · sole 10 — engine-simple: engine surface beyond the simple rule: accepts (O5-ruled surface, RULED S435 — no `…` rule yet, §66.21)
-- 12 · sole 6 — program-wrap: a `…` the front end does not recognize as the root (malformed source)
 - 12 · sole 0 — rhs-decl: `…` — an instance of the state type `…` (§52), not a `…` cell: no §66.21 rule rewrites it (left untouched)
 - 12 · sole 0 — rhs-decl: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — a component attribute (its declared type is not resolved here) (line N) — reported, untouched (write `…` or `…`)
+- 11 · sole 5 — program-wrap: a `…` the front end does not recognize as the root (malformed source)
 - 10 · sole 9 — engine-simple: engine surface beyond the simple rule: derived (O5-ruled surface, RULED S435 — no `…` rule yet, §66.21)
 - 10 · sole 0 — rhs-decl: empty `…` needs an element type (CTX — O35)
 - 10 · sole 0 — unwrap-logic: top-level `…` holding a legacy declaration not unwrapped: the declaration on line N would be seeded when the program is constructed — after every file-scope `…` / `…` initializer (the bootstrap evaluates them all at module initialization) and before the body's statements, interpolations and component instances (impl#1 runs all of it in source order); a moved initializer is not provably free of writes and calls, so no code may change sides of its seed — and the statement on line N would (moving it could change the value either one reads)
@@ -292,7 +292,7 @@ NOT-TWINNED by reason (562 cases; a case counts once per distinct reason; **sole
 | apply | 7 | 6 | · | · | · | · | 1 | · | · |
 | attr-executable-sink | 29 | 13 | · | · | · | 11 | 5 | · | · |
 | auth | 66 | 12 | · | 2 | · | 17 | 35 | · | · |
-| block-grammar | 18 | 13 | · | 3 | · | 2 | · | · | · |
+| block-grammar | 18 | 14 | · | 3 | · | 1 | · | · | · |
 | body-top | 51 | 43 | · | 1 | · | 3 | 4 | · | · |
 | capability | 12 | 7 | · | · | · | · | 5 | · | · |
 | channel | 49 | 19 | · | 1 | · | 8 | 21 | · | · |
@@ -481,7 +481,7 @@ none
 
 none
 
-### PASS / CODES-ONLY (1078)
+### PASS / CODES-ONLY (1079)
 
 - `apply/apply-arbitrary-value-pos` — PASS
 - `apply/apply-bare-clean-pos` — PASS
@@ -520,6 +520,7 @@ none
 - `block-grammar/block-050-value-slash-brace-neg` — PASS
 - `block-grammar/block-ctx-001-closed-raw-content-neg` — PASS · TWIN
 - `block-grammar/brace-in-string-close-rt` — PASS
+- `block-grammar/brace-in-string-open-rt` — PASS
 - `block-grammar/s469-statement-needs-semicolon-neg` — PASS · TWIN
 - `block-grammar/script-001-bound-src-pos` — PASS
 - `block-grammar/script-001-case-insensitive-pos` — PASS
@@ -2069,7 +2070,7 @@ none
 - `type-state-codes/e-value-function-stored-neg` — twin · bootstrap-unsupported: `map literal [k: v]` (§59) is not in the bootstrap yet; it is refused here by name rather than misread — maps (§59, O44) are not in the bootstrap
 - `type-state-codes/e-value-function-stored-pos` — twin · bootstrap-unsupported: `twice` (a function named without a call) stands where the bootstrap does not build a function value — a function value may be bound (`const f = …` / `let f = …`, or `f = …` to such a local), passed a
 
-### NOT-TWINNED (562)
+### NOT-TWINNED (561)
 
 - `attr-executable-sink/component-prop-substituted-neg` — not mechanical: component-const: component `const X = <root …>` (structural rewrite — §66.15; hand-migrate)
 - `attr-executable-sink/event-attr-interp-neg` — not mechanical: rhs-decl: array of non-scalar / mixed elements needs a type (CTX — O35)
@@ -2100,7 +2101,6 @@ none
 - `auth/w-serverload-ungated-neg` — not mechanical: program-wrap: a `<program>` the front end does not recognize as the root (malformed source) · rhs-decl: legacy declaration of `orders` impl#1's front end did not surface as a declaration (left untouched)
 - `auth/w-serverload-ungated-pos` — not mechanical: program-wrap: a `<program>` the front end does not recognize as the root (malformed source) · rhs-decl: legacy declaration of `products` impl#1's front end did not surface as a declaration (left untouched)
 - `block-grammar/block-ctx-001-unterminated-raw-content-pos` — not mechanical: program-wrap: the restructured file does not parse to one top-level `<program>` (malformed source) — not restructured, no `${}` unwrapped
-- `block-grammar/brace-in-string-open-rt` — not mechanical: program-wrap: a `<program>` the front end does not recognize as the root (malformed source)
 - `body-top/channel-prose-rejected` — not mechanical: rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants)
 - `body-top/does-nothing-rejected` — not mechanical: rhs-decl: untyped `int`-valued cell (§66.3) that impl#1 runs as a JS number — `:int` or `:number` is decided from its uses (S486 ruling), and here `int` vs `number` is not mechanical: `@c1` has a use whose type is not mechan
 - `body-top/no-effect-statement-rejected` — not mechanical: rhs-decl: untyped `int`-valued cell (§66.3) that impl#1 runs as a JS number — `:int` or `:number` is decided from its uses (S486 ruling), and here `int` vs `number` is not mechanical: `@count` has a use whose type is not mec

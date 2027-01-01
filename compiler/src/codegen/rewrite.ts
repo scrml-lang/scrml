@@ -15,6 +15,7 @@ import { isServerAmbientSession, refuseServerAmbientSession } from "./server-ses
 // GITI-017 (S125): shared regex/comment/string fence — see code-segments.ts header.
 import { rewriteCodeSegments, regexAllowedAfter, classifyBraceGroup, replaceInCode, matchAllInCode, codeOnlyView, NON_CODE } from "./code-segments.ts";
 import { lowerEqualityOps } from "./string-equality-lowering.ts";
+import { lowerMapCellBracketReads } from "./map-bracket-read-lowering.ts";
 import { lowerIsPlaceholders, lowerPresenceCheck, lowerAbsenceCheck, isTrivialOperandText, lowerVariantTagRead, lowerVariantCheck, IS_OP_IIFE_LOCAL } from "./is-predicate-lowering.ts";
 // §14.8.9 protected-column egress redaction — resolve the protected OUTPUT
 // columns a lowered `?{}` SELECT carries and wrap its result rows in the
@@ -141,13 +142,35 @@ export interface RewriteContext {
 let _rewriterVariantFields: Map<string, string[]> | null = null;
 let _rewriterVariantFieldCollisions: Set<string> | null = null;
 
+/**
+ * §59.6 (S494) — the file's value-native MAP / SET cell names (bare, no `@`), so
+ * the STRING pipeline's last pass can lower a map cell's bracket READ to
+ * `_scrml_map_get` exactly as `emit-expr.ts emitIndex` does on the structured
+ * path (gap `g-impl1-map-bracket-read-raw-outside-functions-s491`). Set per file
+ * by `generateClientJs` alongside `setVariantFieldsForRewriter`; NULL or empty →
+ * the pass is inert, which is the pre-fix behaviour. CLIENT only: the server text
+ * path resolves `@m` to the request body, never to a live map (the boundary
+ * contract in `emit-expr.ts mapSetLoweringBoundaryOk`).
+ */
+let _rewriterMapCellNames: ReadonlySet<string> | null = null;
+
+/** Read the per-file map/set cell-name registry (emit-each.ts's row text path). */
+export function rewriterMapCellNames(): ReadonlySet<string> | null {
+  return _rewriterMapCellNames;
+}
+
+export function setMapCellNamesForRewriter(names: ReadonlySet<string> | null): void {
+  _rewriterMapCellNames = names && names.size > 0 ? names : null;
+}
+
 /** S469 r3 — see emit-control-flow.ts `snapshotVariantFieldsForFile`. */
 export function snapshotRewriterVariantFields(): readonly unknown[] {
-  return [_rewriterVariantFields, _rewriterVariantFieldCollisions];
+  return [_rewriterVariantFields, _rewriterVariantFieldCollisions, _rewriterMapCellNames];
 }
 export function restoreRewriterVariantFields(snap: readonly unknown[]): void {
   _rewriterVariantFields = snap[0] as Map<string, string[]> | null;
   _rewriterVariantFieldCollisions = snap[1] as Set<string> | null;
+  _rewriterMapCellNames = (snap[2] as ReadonlySet<string> | undefined) ?? null;
 }
 
 export function setVariantFieldsForRewriter(
@@ -3434,6 +3457,13 @@ const clientPasses: RewritePass[] = [
   // Pass 19 (S470) — a `.variant` value read → the variant tag read (last: it reads
   // the finished JS, after the equality lowering wrapped its operands).
   (s, _ctx) => rewriteVariantTagReads(s),
+  // Pass 20 (S494, §59.6) — a value-native map CELL's bracket READ
+  // (`@m[k]` → `_scrml_map_get(m, k)`), the string-pipeline twin of
+  // `emit-expr.ts emitIndex`. LAST, for the same reason Pass 19 is late: it
+  // PARSES the finished JS, and only finished JS parses. Inert unless the
+  // per-file `_rewriterMapCellNames` registry names a map cell.
+  // Gap: g-impl1-map-bracket-read-raw-outside-functions-s491.
+  (s, _ctx) => lowerMapCellBracketReads(s, _rewriterMapCellNames),
 ];
 
 // ---------------------------------------------------------------------------

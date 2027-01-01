@@ -32,39 +32,15 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync
 
 /**
  * ⛑ WINDOWS symlinks (S493) — these F9 / F1 cases assert that the host-import allow-list is judged on
- * REAL paths, so they need a path that resolves elsewhere. Two kinds of link are used, and only one of
- * them is free on win32:
+ * REAL paths, so they need a path that resolves elsewhere. A DIRECTORY link gets a win32 junction
+ * (`dirLink`, no privilege needed); a FILE link has no junction equivalent and is gated by the
+ * `CAN_FILE_SYMLINK` capability probe, never by `process.platform`.
  *
- *   - A DIRECTORY link uses `"junction"` on win32 (`dirLink`). A `"dir"` symlink needs
- *     SeCreateSymbolicLinkPrivilege (elevation or Developer Mode), so `symlinkSync` threw EPERM and the
- *     case failed on every unelevated Windows clone. A junction is a directory reparse point, needs no
- *     privilege, and gives exactly the property wanted — a distinct path string resolving elsewhere.
- *     On POSIX the `type` argument is ignored, so the one expression is correct on both platforms.
- *     Same remedy, same reasoning as `corpus-emit-differential-exit-codes.test.js`.
- *   - A FILE link has no junction equivalent (junctions are directory-only), so it genuinely needs the
- *     privilege. `CAN_FILE_SYMLINK` PROBES for it once rather than skipping by platform: a Windows box
- *     with Developer Mode on still runs these cases, and CI (Linux) always does. The skip is therefore
- *     narrow and capability-shaped, not "win32 is excused".
- *
- * A capability probe is used rather than a blanket `process.platform === "win32"` skip on purpose:
- * silently dropping a SECURITY assertion wherever it could in fact run is the coverage-removal blind
- * spot (pa-base §8), so the assertion is given up only where the OS actually refuses it.
+ * ⛑ S494 — both moved to `helpers/fs-links.js`, which carries the full reasoning and the measured
+ * win32 junction semantics. They were defined HERE first; six more files needed them, so there is now
+ * one definition instead of seven. Behaviour is unchanged.
  */
-const dirLink = (target, path) => symlinkSync(target, path, process.platform === "win32" ? "junction" : "dir");
-
-const CAN_FILE_SYMLINK = (() => {
-  let probe;
-  try {
-    probe = mkdtempSync(join(tmpdir(), "scrml-symlink-probe-"));
-    writeFileSync(join(probe, "t"), "x");
-    symlinkSync(join(probe, "t"), join(probe, "l"));
-    return true;
-  } catch {
-    return false;
-  } finally {
-    if (probe) { try { rmSync(probe, { recursive: true, force: true }); } catch { /* best effort */ } }
-  }
-})();
+import { dirLink, CAN_FILE_SYMLINK } from "../helpers/fs-links.js";
 import { compileScrml } from "../../src/api.js";
 import { nativeParseFile } from "../../native-parser/parse-file.js";
 import {

@@ -30,9 +30,12 @@
 
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import {
-  mkdtempSync, mkdirSync, symlinkSync, readdirSync, copyFileSync, writeFileSync, readFileSync,
+  mkdtempSync, mkdirSync, readdirSync, copyFileSync, writeFileSync, readFileSync,
   rmSync, chmodSync,
 } from "fs";
+// S494 — win32: a DIRECTORY entry is mirrored as a junction (no privilege), a FILE entry is copied.
+// See helpers/fs-links.js for why, and for why NOT a blanket win32 skip.
+import { mirrorEntry } from "../helpers/fs-links.js";
 import { basename, join } from "path";
 import { tmpdir } from "os";
 import { spawnSync } from "child_process";
@@ -181,14 +184,14 @@ function stateMirror(gaps, { masterList = null } = {}) {
   const SPECIAL = new Set(["scripts", "docs", "master-list.md", "node_modules", ".git"]);
   for (const e of readdirSync(REPO)) {
     if (SPECIAL.has(e)) continue;
-    symlinkSync(join(REPO, e), join(root, e));
+    mirrorEntry(join(REPO, e), join(root, e));
   }
   mkdirSync(join(root, "scripts"));
   copyFileSync(join(REPO, "scripts/state.ts"), join(root, "scripts/state.ts"));
   mkdirSync(join(root, "docs"));
   for (const e of readdirSync(join(REPO, "docs"))) {
     if (e === "known-gaps.md" || e === "generated") continue;
-    symlinkSync(join(REPO, "docs", e), join(root, "docs", e));
+    mirrorEntry(join(REPO, "docs", e), join(root, "docs", e));
   }
   writeFileSync(join(root, "docs/known-gaps.md"), gaps);
   mkdirSync(join(root, "docs/generated"));
@@ -341,7 +344,7 @@ describe("gen-bootstrap-severity.ts --check — stale is 4, a crash is not (S474
     const root = tmp("sev-s474-");
     for (const e of readdirSync(REPO)) {
       if (e === "scripts" || e === "compiler" || e === "node_modules") continue;
-      symlinkSync(join(REPO, e), join(root, e));
+      mirrorEntry(join(REPO, e), join(root, e));
     }
     mkdirSync(join(root, "scripts"));
     for (const f of ["gen-bootstrap-severity.ts", "s34-catalog.ts"]) copyFileSync(join(REPO, "scripts", f), join(root, "scripts", f));
@@ -355,13 +358,13 @@ describe("gen-bootstrap-severity.ts --check — stale is 4, a crash is not (S474
     mkdirSync(join(root, "compiler"));
     for (const e of readdirSync(join(REPO, "compiler"))) {
       if (e === "self-host-v2" || (specIsDir && e === "SPEC.md")) continue;
-      symlinkSync(join(REPO, "compiler", e), join(root, "compiler", e));
+      mirrorEntry(join(REPO, "compiler", e), join(root, "compiler", e));
     }
     if (specIsDir) mkdirSync(join(root, "compiler/SPEC.md"));
     mkdirSync(join(root, "compiler/self-host-v2"));
     for (const e of readdirSync(join(REPO, "compiler/self-host-v2"))) {
       if (e === "severity.scrml") continue;
-      symlinkSync(join(REPO, "compiler/self-host-v2", e), join(root, "compiler/self-host-v2", e));
+      mirrorEntry(join(REPO, "compiler/self-host-v2", e), join(root, "compiler/self-host-v2", e));
     }
     writeFileSync(join(root, "compiler/self-host-v2/severity.scrml"), severity ?? readFileSync(join(REPO, "compiler/self-host-v2/severity.scrml"), "utf8"));
     return root;

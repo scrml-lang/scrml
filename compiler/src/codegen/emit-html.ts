@@ -7,7 +7,7 @@ import { nsId } from "./chunk-namespace.ts";
 import { isUserComponentMarkup } from "../component-expander.ts";
 import { validateEmittedArtifact } from "./validate-emit.ts";
 import { emitExprField, reparseRequestRefEscapeHatch, rawReferencesRegisteredRequest } from "./emit-expr.ts";
-import { extractReactiveDeps, collectReactiveVarNames, extractReactiveDepsTransitive, buildFunctionBodyRegistry, collectRequestIds, analyzeRequestDepsAttr } from "./reactive-deps.ts";
+import { extractReactiveDeps, collectReadableCellNames, extractReactiveDepsTransitive, buildFunctionBodyRegistry, collectRequestIds, collectMapVarNames, collectOrderedMapVarNames, collectSetVarNames, analyzeRequestDepsAttr } from "./reactive-deps.ts";
 import { hasTemplateInterpolation } from "./rewrite.js";
 import { isRcdataElement, isHtmlElement, isStandardHtmlRenderElement } from "../html-elements.js";
 import { isAuthorMainTag } from "../landmark-tag.ts";
@@ -1427,7 +1427,7 @@ export function generateHtml(
     return null;
   }
 
-  const reactiveVarNames: Set<string> | null = fileAST ? collectReactiveVarNames(fileAST) : null;
+  const reactiveVarNames: Set<string> | null = fileAST ? collectReadableCellNames(fileAST) : null;
 
   // §65.3.2 / §65.4 (Task 2 [86]) — the flat-inline `#{}` token-lowering context.
   // Collected from the FULL file AST (`fileAST` is shared across the top-level
@@ -1462,6 +1462,15 @@ export function generateHtml(
   // binding with `hasRequestRef` so emit-event-wiring forces the `_scrml_effect`-
   // wrapped path (the Proxy auto-tracks the read → re-renders on fetch resolve).
   const requestIdsForBindings: Set<string> = fileAST ? collectRequestIds(fileAST) : new Set<string>();
+  // §59.6 / §59.12 / §59.8 (S494) — the file's value-native MAP / SET / ordered-map
+  // cell names, threaded into the arm-scoped `class:` directive lowering below so
+  // a `@m[k]` read in its predicate lowers to `_scrml_map_get` rather than a raw
+  // property read on the runtime map object
+  // (g-impl1-map-bracket-read-raw-outside-functions-s491). Same per-file collector
+  // convention as `requestIdsForBindings` directly above.
+  const mapVarNamesForBindings: Set<string> = fileAST ? collectMapVarNames(fileAST) : new Set<string>();
+  const setVarNamesForBindings: Set<string> = fileAST ? collectSetVarNames(fileAST) : new Set<string>();
+  const orderedMapVarNamesForBindings: Set<string> = fileAST ? collectOrderedMapVarNames(fileAST) : new Set<string>();
   const exprHasRequestRef = (expr: string): boolean => {
     if (!expr || requestIdsForBindings.size === 0) return false;
     // Form 1: the literal `<#id>` sigil (survives raw in some paths). Shares the
@@ -3372,6 +3381,11 @@ export function generateHtml(
               // g-request-is-some-in-value-bool-class-attr — route a
               // `class:x=<#r>.data is some` directive ref to `_scrml_request_<r>`.
               requestIds: requestIdsForBindings,
+              // §59.6 / §59.12 (S494) — map / set cell names, so the predicate's
+              // bracket read lowers to `_scrml_map_get`.
+              mapVarNames: mapVarNamesForBindings,
+              setVarNames: setVarNamesForBindings,
+              orderedMapVarNames: orderedMapVarNamesForBindings,
             });
             if (lowered) {
               registry.addLogicBinding({
