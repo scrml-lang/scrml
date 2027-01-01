@@ -7,32 +7,32 @@ PURE bootstrap (`compiler/self-host-v2/` front end + printer + runtime, no impl#
 Bucket definitions: the header of `scripts/bootstrap-conformance.ts`. A TRACKING number, not a gate.
 It is a run, not a static count, so it is NOT a `docs/FACTS.md` row (FACTS excludes run-derived figures).
 
-Scope: **2178 of 2178 cases attempted** — every attempted case reached the pure bootstrap (no impl#1 stage).
+Scope: **2183 of 2183 cases attempted** — every attempted case reached the pure bootstrap (no impl#1 stage).
 
 | bucket | cases | share of attempted |
 |---|---:|---:|
-| PASS | 1079 | 49.5% |
+| PASS | 1081 | 49.5% |
 | CODES-ONLY | 0 | 0.0% |
 | FAIL | 34 | 1.6% |
 | LEGACY | 0 | 0.0% |
-| NOT-TWINNED | 561 | 25.8% |
-| UNSUPPORTED | 504 | 23.1% |
+| NOT-TWINNED | 561 | 25.7% |
+| UNSUPPORTED | 507 | 23.2% |
 | CRASH | 0 | 0.0% |
 | INVALID | 0 | 0.0% |
 
-**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 1113; of those, 1079 hold (96.9%). Runtime half executed on the bootstrap for 365 case(s).
+**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 1115; of those, 1081 hold (97.0%). Runtime half executed on the bootstrap for 366 case(s).
 
-- **Vacuous** passes: 19 of 1079 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **1060**.
+- **Vacuous** passes: 19 of 1081 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **1062**.
 - FAILs whose required code appears nowhere in the bootstrap's sources (check not implemented): 16 of 34; the other 18 are implemented checks that answered wrong.
 
 LEGACY by marker (a case may carry several): none.
-UNSUPPORTED by reason: bootstrap-unsupported 504.
+UNSUPPORTED by reason: bootstrap-unsupported 507.
 
-UNSUPPORTED by feature (504 cases; a case counts once per distinct feature it is refused for — **sole** = the case's only refused feature, **clean** = sole and no other unexpected Error code beside the refusal; ordered by sole, then cases):
+UNSUPPORTED by feature (507 cases; a case counts once per distinct feature it is refused for — **sole** = the case's only refused feature, **clean** = sole and no other unexpected Error code beside the refusal; ordered by sole, then cases):
 
 - 17 · sole 16 · clean 16 — element:md
 - 75 · sole 12 · clean 2 — type:member-access-untyped
-- 54 · sole 10 · clean 10 — call:method
+- 55 · sole 10 · clean 10 — call:method
 - 13 · sole 10 · clean 10 — refinement:runtime-check
 - 33 · sole 8 · clean 5 — type:asIs
 - 10 · sole 7 · clean 7 — element:api
@@ -41,8 +41,8 @@ UNSUPPORTED by feature (504 cases; a case counts once per distinct feature it is
 - 6 · sole 6 · clean 2 — engine:state-child-attr
 - 6 · sole 6 · clean 4 — named:multi-scrutinee-match
 - 77 · sole 5 · clean 3 — wire:server-fn-return-unproven
+- 26 · sole 5 · clean 1 — call:function-value
 - 24 · sole 5 · clean 5 — db:tenant-scope
-- 24 · sole 4 · clean 0 — call:function-value
 - 21 · sole 4 · clean 4 — stdlib:server-only-module
 - 19 · sole 4 · clean 1 — fn:client-server-split
 - 11 · sole 4 · clean 0 — type:index-untyped
@@ -55,6 +55,7 @@ UNSUPPORTED by feature (504 cases; a case counts once per distinct feature it is
 - 6 · sole 3 · clean 3 — foreign:server-fn
 - 6 · sole 3 · clean 3 — program:nested
 - 3 · sole 3 · clean 3 — decl:opener-word
+- 3 · sole 3 · clean 3 — element:tableFor
 - 13 · sole 2 · clean 0 — named:renders-on-an-enum-variant
 - 12 · sole 2 · clean 2 — fn-value:position
 - 10 · sole 2 · clean 2 — event:value-use
@@ -71,9 +72,10 @@ UNSUPPORTED by feature (504 cases; a case counts once per distinct feature it is
 - 2 · sole 2 · clean 2 — program-attr:transactions
 - 2 · sole 2 · clean 2 — refinement:call-form
 - 2 · sole 2 · clean 0 — request:foreign-cell
-- 73 · sole 1 · clean 1 — db:protect
+- 74 · sole 1 · clean 1 — db:protect
 - 29 · sole 1 · clean 1 — refinement:field-validator
 - 27 · sole 1 · clean 1 — type:method-receiver-untyped
+- 17 · sole 1 · clean 1 — element:formFor
 - 13 · sole 1 · clean 1 — wire:server-fn-no-return
 - 10 · sole 1 · clean 1 — fn-value:untyped-signature
 - 8 · sole 1 · clean 1 — channel:event-arg
@@ -84,6 +86,7 @@ UNSUPPORTED by feature (504 cases; a case counts once per distinct feature it is
 - 4 · sole 1 · clean 1 — file-scope:untyped
 - 4 · sole 1 · clean 1 — named:function-a-generator-function
 - 3 · sole 1 · clean 1 — named:use-foreign
+- 2 · sole 1 · clean 1 — element:onMount
 - 2 · sole 1 · clean 0 — element:timer
 - 2 · sole 1 · clean 0 — nested-fn:failable
 - 2 · sole 1 · clean 0 — sql:manual-transaction
@@ -96,23 +99,21 @@ UNSUPPORTED by feature (504 cases; a case counts once per distinct feature it is
 - 1 · sole 1 · clean 1 — endpoint:cors
 - 1 · sole 1 · clean 1 — given:non-instance
 - 1 · sole 1 · clean 1 — loop:for-else
+- 1 · sole 1 · clean 1 — markup:lift-target
+- 1 · sole 1 · clean 1 — markup:value-in-logic
 - 1 · sole 1 · clean 1 — match:given-arm-position
 - 1 · sole 1 · clean 1 — match:value-arm-shape
-- 1 · sole 1 · clean 1 — named:on-mount
 - 1 · sole 1 · clean 1 — named:partial-match
 - 1 · sole 1 · clean 1 — named:props
 - 1 · sole 1 · clean 1 — named:snippet-type
 - 1 · sole 1 · clean 1 — named:use
 - 1 · sole 1 · clean 0 — named:yield-a-generator
 - 1 · sole 1 · clean 0 — nested-fn:outside-fn
-- 1 · sole 1 · clean 1 — other: lifting MARKUP is in the bootstrap only in a Tier-0 `…` in markup (§17.4)
 - 1 · sole 1 · clean 1 — program-attr:ratelimit
 - 1 · sole 1 · clean 1 — refinement:url-predicate
 - 1 · sole 1 · clean 1 — stdlib:uncompiled:scrml:data/validate.scrml
-- 82 · sole 0 · clean 0 — db:tables
-- 21 · sole 0 · clean 0 — other: `…`
-- 16 · sole 0 · clean 0 — element:formFor
-- 16 · sole 0 · clean 0 — stdlib:uncompiled:scrml:data/form-for.scrml
+- 83 · sole 0 · clean 0 — db:tables
+- 21 · sole 0 · clean 0 — stdlib:no-source:scrml:reply
 - 14 · sole 0 · clean 0 — stdlib:uncompiled:scrml:data/schema-for.scrml
 - 12 · sole 0 · clean 0 — markup:attr-value
 - 11 · sole 0 · clean 0 — schema:interp-body
@@ -126,24 +127,21 @@ UNSUPPORTED by feature (504 cases; a case counts once per distinct feature it is
 - 4 · sole 0 · clean 0 — pattern:tape
 - 4 · sole 0 · clean 0 — write:part-untyped
 - 3 · sole 0 · clean 0 — builtin:navigate
-- 3 · sole 0 · clean 0 — callback:body-shape
 - 3 · sole 0 · clean 0 — callback:missing-return
-- 3 · sole 0 · clean 0 — element:tableFor
 - 3 · sole 0 · clean 0 — op:inc-dec
 - 3 · sole 0 · clean 0 — request:api-attr
 - 3 · sole 0 · clean 0 — session:context
-- 3 · sole 0 · clean 0 — stdlib:uncompiled:scrml:data/table-for.scrml
 - 3 · sole 0 · clean 0 — type:for-iterable-untyped
-- 3 · sole 0 · clean 0 — wire:server-fn-param-untyped
 - 2 · sole 0 · clean 0 — await:combinator
+- 2 · sole 0 · clean 0 — callback:undeclared-write
 - 2 · sole 0 · clean 0 — channel:imported-handler
 - 2 · sole 0 · clean 0 — db:module-db-context
 - 2 · sole 0 · clean 0 — fn-value:nested
+- 2 · sole 0 · clean 0 — fn-value:server-call
 - 2 · sole 0 · clean 0 — loop:lift-target
 - 2 · sole 0 · clean 0 — loop:step-write
 - 2 · sole 0 · clean 0 — markup:outside-program
 - 2 · sole 0 · clean 0 — nested-fn:waiting
-- 2 · sole 0 · clean 0 — other: this call through the function value `…` stands in a function that runs on the server
 - 2 · sole 0 · clean 0 — page:keep-alive
 - 2 · sole 0 · clean 0 — pattern:computed-key
 - 2 · sole 0 · clean 0 — pattern:rest
@@ -151,10 +149,10 @@ UNSUPPORTED by feature (504 cases; a case counts once per distinct feature it is
 - 2 · sole 0 · clean 0 — schema:ddl-comment
 - 2 · sole 0 · clean 0 — schema:dead-ddl-text
 - 1 · sole 0 · clean 0 — call:spread-arg
+- 1 · sole 0 · clean 0 — callback:body-shape
 - 1 · sole 0 · clean 0 — callback:shape
 - 1 · sole 0 · clean 0 — channel:auth
 - 1 · sole 0 · clean 0 — db:no-src
-- 1 · sole 0 · clean 0 — element:onMount
 - 1 · sole 0 · clean 0 — engine:field-render
 - 1 · sole 0 · clean 0 — engine:message-arms
 - 1 · sole 0 · clean 0 — lit:regex
@@ -170,11 +168,11 @@ UNSUPPORTED by feature (504 cases; a case counts once per distinct feature it is
 - 1 · sole 0 · clean 0 — type:union
 - 1 · sole 0 · clean 0 — write:part-through-optional
 
-UNSUPPORTED cases that ALSO emit an unexpected Error code (a blocker the refusal does not name), by code: E-TYPE-STRUCT-CONTEXT 51 · E-PARAM-TYPE-REQUIRED 31 · E-SCOPE-001 18 · E-ERROR-002 16 · E-ROUTE-001 10 · E-SQL-004 8 · E-STRUCTURAL-ELEMENT-MISPLACED 7 · E-ERROR-009 6 · E-ERROR-010 6 · E-STATE-UNDECLARED 6 · E-COND-NOT-BOOLEAN 5 · E-TYPE-031 4 · E-OPERATOR-OPERAND-TYPE 3 · E-SCOPE-010 3 · E-TEXT-NON-PRIMITIVE 3 · E-TYPE-UNKNOWN 3 · E-TYPE-VARIANT 3 · E-VALUE-SERVER-CALL 3 · E-WRITE-NOT-GRANTED 3 · E-DEFER-UNHANDLED-FAILABLE 2 · E-LIN-001 2 · E-RETURN-INCOMPLETE 2 · E-TYPE-046 2 · E-TYPE-062 2 · E-TYPE-080 2 · E-VALUE-WRITE-UNPROVEN 2 · E-VALUE-WRITES-STATE 2 · E-ARM-TAIL-VALUE 1 · E-ASSIGN-POSITION 1 · E-ASSIGN-TARGET 1 · E-BOOTSTRAP-REDECLARE 1 · E-CHANNEL-HANDLER-SHADOW 1 · E-COMPONENT-035 1 · E-ERROR-013 1 · E-GRANT-LET-ON-SEQUENCE 1 · E-IMPORT-004 1 · E-RI-002 1 · E-SCHEMA-001 1 · E-TAPE-JS-METHOD 1 · E-TYPE-043 1.
+UNSUPPORTED cases that ALSO emit an unexpected Error code (a blocker the refusal does not name), by code: E-TYPE-STRUCT-CONTEXT 51 · E-TYPE-UNKNOWN 24 · E-SCOPE-001 18 · E-ERROR-002 15 · E-PARAM-TYPE-REQUIRED 10 · E-SQL-004 8 · E-STRUCTURAL-ELEMENT-MISPLACED 7 · E-ERROR-009 6 · E-ERROR-010 6 · E-ROUTE-001 6 · E-STATE-UNDECLARED 6 · E-COND-NOT-BOOLEAN 5 · E-TYPE-031 4 · E-OPERATOR-OPERAND-TYPE 3 · E-SCOPE-010 3 · E-TEXT-NON-PRIMITIVE 3 · E-TYPE-VARIANT 3 · E-VALUE-SERVER-CALL 3 · E-WRITE-NOT-GRANTED 3 · E-DEFER-UNHANDLED-FAILABLE 2 · E-LIN-001 2 · E-RETURN-INCOMPLETE 2 · E-TYPE-046 2 · E-TYPE-062 2 · E-TYPE-080 2 · E-VALUE-WRITE-UNPROVEN 2 · E-VALUE-WRITES-STATE 2 · E-ARM-TAIL-VALUE 1 · E-ASSIGN-POSITION 1 · E-ASSIGN-TARGET 1 · E-BOOTSTRAP-REDECLARE 1 · E-CHANNEL-HANDLER-SHADOW 1 · E-COMPONENT-035 1 · E-ERROR-013 1 · E-GRANT-LET-ON-SEQUENCE 1 · E-IMPORT-004 1 · E-RI-002 1 · E-SCHEMA-001 1 · E-TAPE-JS-METHOD 1 · E-TYPE-043 1.
 
 ### §66 twins (S449 dialect ruling 1 — generated at test time by the `scrml fix` §66 rules)
 
-Legacy-dialect cases graded on their generated §66 twin: **1030** — PASS 622 · FAIL 14 · UNSUPPORTED 394. Twin holds 622 (non-vacuous 608). Every twin verdict above is included in the bucket table.
+Legacy-dialect cases graded on their generated §66 twin: **1031** — PASS 622 · FAIL 14 · UNSUPPORTED 395. Twin holds 622 (non-vacuous 608). Every twin verdict above is included in the bucket table.
 - `dialect.s66` overrides: 8 replace a twin's expectations · 23 exclude a case.
 - Superseded-code mappings applied: 8 case(s) (E-ENGINE-INITIAL-INVALID-VARIANT→E-TYPE-VARIANT, E-ENGINE-RULE-INVALID-VARIANT→E-DECL-STATE-CHILD, E-ENGINE-STATE-CHILD-INVALID-VARIANT→E-DECL-STATE-CHILD, E-ENGINE-VAR-DUPLICATE→E-SCOPE-010). Rows: E-ENGINE-VAR-DUPLICATE→E-SCOPE-010 [applied] · E-ENGINE-STATE-CHILD-INVALID-VARIANT→E-DECL-STATE-CHILD [applied] · E-ENGINE-RULE-INVALID-VARIANT→E-DECL-STATE-CHILD [applied] · E-ENGINE-INITIAL-INVALID-VARIANT→E-TYPE-VARIANT [applied] · E-CELL-NO-RENDER-SPEC→∅ [owed] · E-CELL-RENDER-SPEC-NOT-BINDABLE→∅ [owed] · E-DECL-RHS-INTERP-WRAPPED→∅ [owed] · E-COMPONENT-010→∅ [owed].
 
@@ -305,7 +303,7 @@ NOT-TWINNED by reason (561 cases; a case counts once per distinct reason; **sole
 | each | 26 | 1 | · | · | · | 24 | 1 | · | · |
 | element-refusal | 42 | 30 | · | · | · | 11 | 1 | · | · |
 | endpoint | 31 | 30 | · | · | · | · | 1 | · | · |
-| engine | 119 | 55 | · | · | · | 54 | 10 | · | · |
+| engine | 121 | 57 | · | · | · | 54 | 10 | · | · |
 | enum | 2 | 2 | · | · | · | · | · | · | · |
 | equality | 12 | 9 | · | · | · | 3 | · | · | · |
 | error | 85 | 63 | · | 1 | · | 6 | 15 | · | · |
@@ -329,8 +327,8 @@ NOT-TWINNED by reason (561 cases; a case counts once per distinct reason; **sole
 | match-identifier | 1 | 1 | · | · | · | · | · | · | · |
 | match-leave | 46 | 29 | · | · | · | 8 | 9 | · | · |
 | md | 21 | 1 | · | · | · | 3 | 17 | · | · |
-| meta | 69 | 64 | · | · | · | 5 | · | · | · |
-| middleware | 10 | 3 | · | 1 | · | · | 6 | · | · |
+| meta | 70 | 64 | · | · | · | 5 | 1 | · | · |
+| middleware | 11 | 3 | · | 1 | · | · | 7 | · | · |
 | module | 53 | 32 | · | 2 | · | 11 | 8 | · | · |
 | navigate | 3 | · | · | · | · | · | 3 | · | · |
 | outlet | 7 | · | · | · | · | 1 | 6 | · | · |
@@ -340,7 +338,7 @@ NOT-TWINNED by reason (561 cases; a case counts once per distinct reason; **sole
 | parse-variant | 13 | 13 | · | · | · | · | · | · | · |
 | persist | 5 | 5 | · | · | · | · | · | · | · |
 | print | 1 | 1 | · | · | · | · | · | · | · |
-| protect | 88 | · | · | 10 | · | 7 | 71 | · | · |
+| protect | 89 | · | · | 10 | · | 7 | 72 | · | · |
 | raw-content | 9 | 8 | · | · | · | 1 | · | · | · |
 | reactive | 140 | 97 | · | 1 | · | 31 | 11 | · | · |
 | refinement | 57 | 18 | · | · | · | 23 | 16 | · | · |
@@ -431,6 +429,10 @@ NOT-TWINNED by reason (561 cases; a case counts once per distinct reason; **sole
   - severity: E-PROTECT-006 did not fire (expected error)
   - E-NEW-NOT-IN-SCRML: `new` is not scrml (§7.2.1) — a value comes from scrml's own forms, never from a constructor: a declaration and its instances (§66), a struct or enum value (§14), a `map` (§59), a tape (§66.12)
 - `protect/handle-globalthis-response-clean` (parse-reject)
+  - forbidden family E-* fired: E-NEW-NOT-IN-SCRML
+  - forbidden family E-* fired: E-BOOTSTRAP-UNSUPPORTED
+  - forbidden family E-* fired: E-TYPE-UNKNOWN
+  - forbidden family E-* fired: E-SCOPE-001
   - E-NEW-NOT-IN-SCRML: `new` is not scrml (§7.2.1) — a value comes from scrml's own forms, never from a constructor: a declaration and its instances (§66), a struct or enum value (§14), a `map` (§59), a tape (§66.12)
   - E-NEW-NOT-IN-SCRML: `new` is not scrml (§7.2.1) — a value comes from scrml's own forms, never from a constructor: a declaration and its instances (§66), a struct or enum value (§14), a `map` (§59), a tape (§66.12)
 - `protect/handle-globalthis-response-e006` (parse-reject; not in the bootstrap: E-PROTECT-006)
@@ -481,7 +483,7 @@ none
 
 none
 
-### PASS / CODES-ONLY (1079)
+### PASS / CODES-ONLY (1081)
 
 - `apply/apply-arbitrary-value-pos` — PASS
 - `apply/apply-bare-clean-pos` — PASS
@@ -803,6 +805,8 @@ none
 - `endpoint/wildcard-exhaustive` — PASS
 - `engine/e-engine-rule-quoted-pos` — PASS
 - `engine/engine-derived` — PASS · TWIN
+- `engine/engine-name-import-s66-neg` — PASS
+- `engine/engine-type-only-import-s66-pos` — PASS
 - `engine/engine-var-duplicate-neg` — PASS · TWIN (also emitted, unasserted: E-DG-002)
 - `engine/engine-var-duplicate-pos` — PASS · TWIN
 - `engine/guarded-edge-admit-rt` — PASS
@@ -1563,7 +1567,7 @@ none
 - `type-state-codes/e-type-any-forbidden-pos` — PASS · TWIN
 - `type-state-codes/e-type-lifecycle-on-engine-cell-neg` — PASS · TWIN · VACUOUS
 
-### UNSUPPORTED (504)
+### UNSUPPORTED (507)
 
 - `api/api-base-missing-neg` — bootstrap-unsupported: `<api>` is a scrml structural element (§60), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
 - `api/api-clean-pos` — twin · bootstrap-unsupported: `<api>` is a scrml structural element (§60), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
@@ -1797,11 +1801,13 @@ none
 - `md/slot-text-reactive` — twin · bootstrap-unsupported: `<md>` is a scrml structural element (§67 markdown), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
 - `md/static-tree` — bootstrap-unsupported: `<md>` is a scrml structural element (§67 markdown), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
 - `md/url-scheme-literal-refused` — bootstrap-unsupported: `<md>` is a scrml structural element (§67 markdown), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
+- `meta/meta-lift-in-block-neg-s66` — bootstrap-unsupported: markup as a value in logic (a function's return, an operand, an argument, a binding — §1.4, §7.4.1) is not built in the bootstrap yet: the element is read and checked, but no value is made of it. Writ
 - `middleware/duplicate-handle-neg` — twin · bootstrap-unsupported: only a declared scrml function is callable in the bootstrap — `resolve` names a value (a local, a parameter, a field), and calling a function VALUE is not in the bootstrap
 - `middleware/duplicate-handle-pos` — twin · bootstrap-unsupported: only a declared scrml function is callable in the bootstrap — `resolve` names a value (a local, a parameter, a field), and calling a function VALUE is not in the bootstrap
 - `middleware/handle-headers-mutation-pos` — twin · bootstrap-unsupported: only a declared scrml function is callable in the bootstrap — `resolve` names a value (a local, a parameter, a field), and calling a function VALUE is not in the bootstrap
 - `middleware/handle-headers-read-neg` — twin · bootstrap-unsupported: only a declared scrml function is callable in the bootstrap — `resolve` names a value (a local, a parameter, a field), and calling a function VALUE is not in the bootstrap
 - `middleware/handle-params-annotated-accept` — twin · bootstrap-unsupported: only a declared scrml function is callable in the bootstrap — `resolve` names a value (a local, a parameter, a field), and calling a function VALUE is not in the bootstrap
+- `middleware/handle-params-bare-pos` — twin · bootstrap-unsupported: only a declared scrml function is callable in the bootstrap — `resolve` names a value (a local, a parameter, a field), and calling a function VALUE is not in the bootstrap
 - `middleware/ratelimit-invalid-unit-neg` — bootstrap-unsupported: `<program ratelimit="100/min">` is not in the bootstrap — it emits no request pipeline (§40.2), so the limit would be dropped
 - `module/e-import-003-host-import-inside-logic-reject` — twin · bootstrap-unsupported: member access `.length` on a value that is not a struct or an instance is not in bootstrap slice M2
 - `module/e-import-004-stdlib-name-exported-clean` — twin · bootstrap-unsupported: `isValid` cannot be imported from `scrml:data` on the bootstrap: its source `scrml:data/validate.scrml` does not compile on the bootstrap yet (83 errors; the first: [E-STMT-MISSING-SEMICOLON] Expected
@@ -1850,6 +1856,7 @@ none
 - `protect/handle-destructure-response-json-e006` — bootstrap-unsupported: `<db protect=…>` keeps the named columns off the client (§14.8.9), which is not in the bootstrap — a confidentiality control is refused, never ignored
 - `protect/handle-globalthis-response-json-e006` — bootstrap-unsupported: `<db protect=…>` keeps the named columns off the client (§14.8.9), which is not in the bootstrap — a confidentiality control is refused, never ignored
 - `protect/handle-post-header-e006` — bootstrap-unsupported: `<db protect=…>` keeps the named columns off the client (§14.8.9), which is not in the bootstrap — a confidentiality control is refused, never ignored
+- `protect/handle-post-header-mutation-stack-e006` — bootstrap-unsupported: `<db protect=…>` keeps the named columns off the client (§14.8.9), which is not in the bootstrap — a confidentiality control is refused, never ignored
 - `protect/helper-mutates-param-e006` — twin · bootstrap-unsupported: `<program auth="none">` is not in the bootstrap — it emits no server and no login gate (§52.13, §40.2), so the program is refused rather than compiled ungated
 - `protect/hmac-constant-key-e006` — twin · bootstrap-unsupported: `<program auth="none">` is not in the bootstrap — it emits no server and no login gate (§52.13, §40.2), so the program is refused rather than compiled ungated
 - `protect/hoisted-loop-protected-table-not-hoisted-rt` — twin · bootstrap-unsupported: `<program auth="none">` is not in the bootstrap — it emits no server and no login gate (§52.13, §40.2), so the program is refused rather than compiled ungated

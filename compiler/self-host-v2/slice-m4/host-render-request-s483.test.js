@@ -675,6 +675,8 @@ describe("s483 fix r3 — the stall bound: runtime `^{}` blocks, the re-run coun
       const n = rt.cell(0);
       const r = rt.cell(0);
       let runs = 0;
+      const afterLog = [];                           // performance.now() of each run once the stall is logged
+      const tasks = perTaskRuns();                   // ... and how many of them one task holds
       rt.requestOn(scope, r, [n], () => ({ on: n.peek() + 1, then: (v) => { r.set(v); } }));
       await yieldPage();                             // s492-ci-flakes: the watch begins with the block's ring
       const t0 = performance.now();
@@ -683,6 +685,7 @@ describe("s483 fix r3 — the stall bound: runtime `^{}` blocks, the re-run coun
       // Before r3 the block was outside the stall bound and the page never finished loading.
       rt.metaEffect(scope, document.createElement("div"), "m1", (task, meta) => {
         runs++;
+        if (logged.length > 0) { afterLog.push(performance.now()); tasks.note(0); }
         n.set(meta.get(() => r.get()));
       });
       const res = await Promise.race([macrotask(20).then(() => "yielded"), new Promise((x) => setTimeout(() => x("hung"), 10000))]);
@@ -692,9 +695,22 @@ describe("s483 fix r3 — the stall bound: runtime `^{}` blocks, the re-run coun
       expect(loggedAt[0] - t0).toBeGreaterThanOrEqual(50);
       expect(logged.length).toBe(1);
       expect(logged[0]).toContain(STALL_LOG + "50 ms without yielding");
+      // STOPPED: nothing after the stall restarts it — not the re-run on the yield, not a delayed retry
+      // (s492-stall-flakes: was `runs` unchanged over a `macrotask(30)` — a machine-speed pin. runtime.js
+      // runs a stopped loop once more about the bound later (stallRetryLater, s483 r4): a retry lap runs the
+      // block ONCE and skips its re-run, about once per bound, for as long as the ring lasts. A 30 ms wait
+      // after a 20 ms one straddles the first retry's 50 ms timer, so under a 10% CPU quota it caught that
+      // designed lap: off by exactly one, 109 vs 108.) So wait for the laps themselves — two retries past
+      // the settle, however long they take — and assert what a stopped loop IS, speed-free: every lap after
+      // the log runs the block once in its task (a restart with a fresh bound runs it more than
+      // STALL_MIN_RERUNS times in one task, on any machine), the laps are a bound apart (a timer never fires
+      // early; a slow machine only widens the gap), and the stall is not logged again.
       const settled = runs;
-      await macrotask(30);
-      expect(runs).toBe(settled);                    // stopped: the re-run on the yield does not restart it for good
+      const waitFrom = performance.now();
+      while (runs < settled + 2 && performance.now() - waitFrom < 10000) await macrotask(5);
+      expect(runs).toBeGreaterThanOrEqual(settled + 2);   // the designed retry laps ran (a write is never lost)
+      expect(tasks.max()).toBe(1);
+      for (let i = 1; i < afterLog.length; i++) expect(afterLog[i] - afterLog[i - 1]).toBeGreaterThanOrEqual(50 - 2);
       expect(logged.length).toBe(1);
     });
   }, 30000);
@@ -1453,6 +1469,8 @@ const LOAD_WATCH = () => {
   };
   const beat = () => { beats.push(performance.now()); setTimeout(beat, 10); };
   setTimeout(beat, 10);
+  // s492-stall-flakes: when the page dispatched the probe's click (capture phase, before its handler runs)
+  window.addEventListener("click", () => { if (window.__clickAt === undefined) window.__clickAt = performance.now(); }, true);
 };
 // around the first `[scrml]` log (ms): `span`, the heartbeat gap spanning it, and `fwd`, from the log to the
 // first heartbeat after it (the part of that gap the loop ran AFTER its log); both null when there was no log
@@ -1506,7 +1524,7 @@ const stoppedByClock = ({ before, stallSpan, stallFwd }, { forward = false } = {
  * before and after, the errors logged during the load and after the click, and how long the page went
  * without running a timer task around the loop's first log during the load (`stallSpan`, ms; LOAD_WATCH).
  */
-async function clickProbe(name, { expectLog = true, loadLog = false } = {}) {
+async function clickProbe(name, { expectLog = true, loadLog = false, lapWatch = 0 } = {}) {
   const page = await browser.newPage();
   const errors = [];
   page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
@@ -1527,10 +1545,22 @@ async function clickProbe(name, { expectLog = true, loadLog = false } = {}) {
     new Promise((r) => setTimeout(() => r("PAGE UNRESPONSIVE after 8s"), 8000)),
   ]);
   const o = typeof t === "number" ? Number(await page.evaluate(() => document.querySelector("#o")?.textContent)) : null;
+  // s492-stall-flakes — `lapWatch` (ms): wait, in the page, for the click to be DISPATCHED (not a fixed 500 ms —
+  // under a CPU quota it can come later), then until `lapWatch` ms after it; report #o then and how long after
+  // the click that was (`sinceClick`, page clock; read after #o, so never short). null: no click within 8 s.
+  const late = lapWatch > 0 && typeof t === "number" ? await page.evaluate(async (wait) => {
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const from = performance.now();
+    while (window.__clickAt === undefined && performance.now() - from < 8000) await sleep(20);
+    if (window.__clickAt === undefined) return null;
+    while (performance.now() - window.__clickAt < wait) await sleep(20);
+    const lo = Number(document.querySelector("#o")?.textContent);
+    return { o: lo, sinceClick: performance.now() - window.__clickAt };
+  }, lapWatch) : null;
   // console messages arrive over CDP after the page answers; a loop the click started reports once
   for (let i = 0; i < 30 && (i < 3 || (expectLog && errors.length === 0)); i++) await new Promise((r) => setTimeout(r, 100));
   page.close().catch(() => {});
-  return { before, stallSpan, stallFwd, atLoad, clicks: typeof t === "number" ? t - before : t, errors, o };
+  return { before, stallSpan, stallFwd, atLoad, clicks: typeof t === "number" ? t - before : t, errors, o, late };
 }
 
 suite("s483 host-render-request — Chromium, the compiled probes", () => {
@@ -1640,22 +1670,30 @@ suite("s483 host-render-request — Chromium, the compiled probes", () => {
 
   test("probe P6 (compiled, no host code — a request ring through `if=` arm remounts the analyzer does not refuse): bounded, the page loads and stays responsive, one log per stall", async () => {
     // on base the page never finished loading (gap g-boot-request-ring-if-arm-s483)
-    const { before, stallSpan, atLoad, clicks, errors, o } = await clickProbe("p6", { loadLog: true });
+    const { before, stallSpan, atLoad, clicks, errors, late } = await clickProbe("p6", { loadLog: true, lapWatch: 2 * RENDER_STALL_MS });
     expect(atLoad.length).toBe(1);                  // the load's one log first (s492 r3)
     expect(atLoad[0]).toContain(STALL);
     stoppedByClock({ before, stallSpan });          // s492: was `before > 100` alone — see LOAD_WATCH
     expect(typeof clicks).toBe("number");
-    // The click sets both cells to 0, so the `if=` test is true. Where the stall left the "odd" arm
-    // mounted, the test turning true remounts "even" and the ring runs again — until the next stall,
-    // logged once. Where it left "even" mounted (its skipped re-run never swapped the arms), nothing
-    // remounts, no request runs, and the page shows 0. Which arm the stall leaves depends on timing.
-    if (errors.length === 0) {
-      expect(o).toBe(0);
-      expect(clicks).toBe(-before);
-    } else {
-      expect(errors.length).toBe(1);
-      expect(errors[0]).toContain(STALL);
-    }
+    // The click sets both cells to 0, so the `if=` test is true. Where the stall left the "even" arm mounted
+    // and its test true, nothing remounts and the page shows 0. Where it left "odd" mounted (the `if=`
+    // effect's re-run skipped), the test turning true remounts "even" and the ring runs again — as a STOPPED
+    // loop (s483 r5: the click runs the stopped `if=` effect once, its next re-run is skipped and deferred;
+    // each arm's request is a mount request, so every lap needs that effect): about one lap per bound, not
+    // logged again. Which arm the stall leaves depends on timing (normal speed: "even"; a 10% CPU quota
+    // often leaves "odd").
+    // s492-stall-flakes: was, when nothing was logged, `o` 0 and `clicks` -before 500 ms after the click — true
+    // of the "even" case only; in the "odd" case the silent slow laps give 3, 5, 7 …, and under a 10% CPU quota
+    // the click itself may land after those 500 ms (4 of 7 runs failed on main, `o` 3 or 5113). Now, speed-free:
+    // no log after the click, and at `lapWatch` after the click's dispatch (awaited, not timed) #o is at most
+    // what a stopped ring reaches: each lap (one remount, +2 on #o) is the `if=` effect's one run in a watch —
+    // the click's, or a delayed retry's, whose timer fires a bound or more after the last — so at most
+    // 4 + sinceClick / bound laps (slack for the click's watch and a retry pending from the load). A click that
+    // buys the ring a fresh bound laps thousands of times (and logs); a click whose write is lost shows the
+    // load's #o (2 × before > 200).
+    expect(errors).toEqual([]);
+    expect(late).not.toBeNull();                     // the click was dispatched within 8 s
+    expect(late.o).toBeLessThanOrEqual(2 * (4 + late.sinceClick / RENDER_STALL_MS));
   }, 60000);
 
   test("probe M1 (review r2 HIGH-1, compiled, no host code — a `^{}` block and a `<request>` in a ring through `meta.set`): the page loads and stays responsive, the stall logged once", async () => {
