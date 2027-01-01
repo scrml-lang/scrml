@@ -29,6 +29,15 @@
    `f("gone") is not` / `f("p") is given`, `g("z")["gone"]`, regex `/zz/.exec("a") is not`, whitespace
    or a comment before `is`, the server pipeline, read-once (§42.2.4), and **300 seeded conditions
    disagreeing with JavaScript**. Do not re-derive this: the profile is the brief.
+   **✅ BUILT 2027-01-01 — `s494-is-not-operand-extent`.** Dispatched to the codegen engineer in a
+   worktree and landed: the fix reads the operand's real EXTENT
+   (`compiler/src/codegen/is-operand-extent.ts`) instead of enumerating shapes, so quoting variant,
+   nesting depth, call-vs-index-vs-member, regex base and comment-before-`is` became one question
+   answered once. #2437's suite **41 / 0**; conformance identical on both trees; the ledger entry is
+   marked resolved. **#2437 itself can be CLOSED as superseded** once this lands. Four findings came
+   out of the rebuild and are filed — one **HIGH** the PA re-verified independently (a map METHOD in
+   the text path emits a raw call and the statement silently dies) plus two MED and a LOW — and
+   **§42.2.4 needs bryan’s ruling** on whether `is given` on a bracket operand stays refused.
 
 2. **bryan's MED on #2436 — ROUTED, waiting on him. Do not build it.** Traced locus
    `compiler/src/imported-engines.ts:134`:

@@ -37530,10 +37530,76 @@ Measured on impl#1, compiling with no error: with `function dbl(x) { return x * 
 
 Measured on impl#1, compiling with no error: `function ff() { const { a = @n } = {}⏎ return a }` shown as `${ff()}` stays at the first value after `@n` changes, before and after #2433. ``for (let i = 0; `${i}` != `${@n}`; i++)`` likewise, and that one is a known limit of #2433, client display only: before it such a head threw (`$ is not defined`), now ``for (let i = 0; `v${@role}` == "vadmin" && i < 1; i++)`` shows a value that is stale after `@role` changes. A head that reads the cell without a template (`i < @n`), and a template elsewhere in the body, are tracked. Fix direction: read `cStyleParts` and the patterns' defaults in `extractReactiveDepsFromBody`. Workaround: read the cell in a statement of its own (`const c = @n`). Who pays: an author whose display goes stale.
 
-<!-- @gap id=g-impl1-when-body-is-not-literal-key-null-only-s491 sev=HIGH status=open locus=searched:compiler/src/codegen(the text lowering of an `if` condition in a `when … changes` body — not traced) prov=review:#2433(r1);spec:§42 -->
+<!-- @gap id=g-impl1-when-body-is-not-literal-key-null-only-s491 sev=HIGH status=resolved resolved-by=s494-is-not-operand-extent locus=compiler/src/codegen/rewrite.ts(rewriteNotKeyword — rewriteCodeSegments split the operand at a string key, so the orphaned `not` fell through the bare-`not`-to-`null` rule) prov=review:#2433(r1);spec:§42;lane:s494-is-not-operand-extent -->
 ### g-impl1-when-body-is-not-literal-key-null-only-s491 — impl#1: (fail-open when negated) in an `if` in a `when … changes` body, `is not` on a STRING-LITERAL key tests only `=== null`, so a missing key counts as present: `if (@m["k"] is not)` is false on an empty `@m` — `NEW S491 (review of #2433); HIGH; open`
 
 Measured on impl#1 by running it, the same on 2c54fa38a and with #2433, compiling with no error: `when @t changes { if (@m["k"] is not) { … } }` emits `if ( _scrml_cs_reactive_get("m") [ "k" ] === null )`; a missing key reads `undefined`. **The negated form fails open:** `if (!(@bans["u"] is not))` is true for a user with no entry, so it can pass an access check. Right in the same body: `@m[k]`, `@m.k`, a number key, and the ternary `(@m["k"] is not) ? … : …`. Right with the literal key: a function. `if (@m["k"] is some)` there is refused (`E-CODEGEN-INVALID-LOGIC`). Workaround: `@m.k`, or call a function that does the test. Who pays: an author checking a map entry in a `when` body — a wrong branch at exit 0.
+
+**RESOLVED S494 (`s494-is-not-operand-extent`).** Traced: `rewriteNotKeyword` lowered one CODE SEGMENT
+at a time and a string key ENDS a segment, so `@m["k"] is not` arrived as `@m[` · `"k"` · `] is not`,
+nothing matched the orphan, and the leftover `not` fell through the bare-`not`-to-`null` rule to
+`=== null` — losing §42.8's `undefined` arm. Fixed by reading the operand's real EXTENT
+(`compiler/src/codegen/is-operand-extent.ts`: one literal-aware atom scan, then one leftward walk from
+`is` over balanced brackets, member links and call/index tails) and lowering every site the segment
+reader is BLIND to before the segment pass runs; every site that pass already read whole is left to it
+byte for byte (pinned by 14 identity cases). **Proof:** #2437's own suite went 26 fail / 15 pass →
+**41 / 0** with `rewrite.ts` otherwise untouched, measured on both sides; the headline
+`if (@m["zz"] is not) @r = "T"; else @r = "F"` now answers `"T"` as JavaScript does. Conformance
+identical on both trees (3,063 pass / 0 fail, 450 xfail of 2,183). Two things the original report did
+NOT name, both found while fixing it and filed separately below: `lowerParenthesizedStringIsOps`
+mis-reads a CALL paren, and the braceless `if … ; else …` refusal in a `when` body was PRE-EXISTING
+and not key-specific (`rewriteBlockBody` cut at the `;`) — #2433's review filed that as new; it was not.
+
+<!-- @gap id=g-impl1-map-method-raw-call-in-text-path-s494 sev=HIGH status=open locus=compiler/src/codegen/map-bracket-read-lowering.ts(lowerMapCellBracketReads lowers READS only — no method twin) prov=lane:s494-is-not-operand-extent;probe:s494-pa-verify -->
+### g-impl1-map-method-raw-call-in-text-path-s494 — impl#1: a map cell's METHOD (`.has`, `.size`) in the string text path emits a raw call on the runtime map's representation, and the statement silently fails to complete — `NEW S494 (lane); HIGH; open`
+
+**Verified by the PA directly, on main `51fdc3e3e`**, not taken from the lane report. A page with
+`<bans>: [string: string] = ["u1": "spam"]` and `when @go changes { if (!@bans.has("u1")) { @r = "NO-BAN" } else { @r = "BANNED" } }`
+compiles with **zero diagnostics** and emits the raw
+`_scrml_cs_reactive_get("bans").has("u1")`. Mounted in happy-dom and clicked: `@r` is **never set** —
+`#o` stays `""` where it must read `"BANNED"`. So the body dies mid-statement at exit 0 with no error:
+a silent-wrong, not a refusal. #2473 closed this class for bracket READS
+(`g-impl1-map-bracket-read-raw-outside-functions-s491`); there is no method twin, so `.has` / `.size`
+are still raw. ⚡ A passing test can HIDE this: in `@m["zz"] is not && !@bans.has("u1")` the
+mis-lowered `is not` answers `false` and `&&` SHORT-CIRCUITS, so `.has` never runs and the case reads
+green — which is how the PA first mis-read this gap as contradicted. Who pays: an author calling a map
+method in a `when` body or any string text path. Direction: a method-lowering twin beside the read
+lowering. This is the gap that `is-operand-extent.ts` defers to when it declines a presence test whose
+operand ends in a bracket index — lowering presence there would turn a loud refusal into a live page
+that dies.
+
+<!-- @gap id=g-impl1-is-given-bracket-operand-refused-s494 sev=MED status=open locus=compiler/src/codegen/is-operand-extent.ts(declines a presence test whose operand ends in a bracket index) prov=lane:s494-is-not-operand-extent;spec:§42.2.4 -->
+### g-impl1-is-given-bracket-operand-refused-s494 — impl#1: `expr is given` / `is some` / `is not not` on a bracket-index operand is REFUSED in the text path, against §42.2.4 — `NEW S494 (lane); MED; open`
+
+§42.2.4 is normative (SPEC.md:39431): "`expr is not` and `expr is given` … SHALL be valid for any
+expression `expr`, including … array access". `o["k"] is given` refuses (`E-CODEGEN-INVALID-LOGIC` /
+`E-CODEGEN-INVALID-JS`). **Deliberately left refused by `s494-is-not-operand-extent`, and the reason is
+measured, not convenient:** correcting a PRESENCE test changes which code RUNS beside it, and a map
+METHOD in that same text is still a raw call that dies
+(`g-impl1-map-method-raw-call-in-text-path-s494`) — so lowering presence here converts a loud refusal
+into a live page that throws. Unblocked by that gap, not by this one. #2437's suite pins the refusal
+both ways, so it cannot regress silently.
+
+<!-- @gap id=g-impl1-is-precedence-unruled-against-typeof-and-arithmetic-s494 sev=MED status=ruling-gated locus=compiler/SPEC.md(§42 — no precedence rule for `is` against a unary word or arithmetic) prov=lane:s494-is-not-operand-extent -->
+### g-impl1-is-precedence-unruled-against-typeof-and-arithmetic-s494 — `typeof o["k"] is not` and `n + o["k"] is not` still lower to `=== null`; §42 rules no precedence for `is` against a unary word or arithmetic — `NEW S494 (lane); MED; ruling-gated`
+
+Declined and pinned unchanged from base by `s494-is-not-operand-extent`: the operand extent is
+decidable, but WHICH operand `is` binds to is not ruled. `typeof o["k"] is not` could mean
+`typeof (o["k"] is not)` or `(typeof o["k"]) is not`, and the two differ. A LANGUAGE decision — needs a
+ruling before a fix, which is why the pass leaves the text alone rather than guessing.
+
+<!-- @gap id=g-impl1-grouped-string-is-op-misreads-a-call-paren-s494 sev=LOW status=open locus=compiler/src/codegen/rewrite.ts(lowerParenthesizedStringIsOps) prov=lane:s494-is-not-operand-extent -->
+### g-impl1-grouped-string-is-op-misreads-a-call-paren-s494 — impl#1: `lowerParenthesizedStringIsOps` reads a CALL paren as a grouping paren, so the argument becomes the test and the call vanishes — `NEW S494 (lane); LOW; open`
+
+It matches a quote-then-`)`-then-`is` run without asking whether the `(` is a call paren, so
+`f("gone") is not` emitted `f("gone" === null || "gone" === undefined)` — **the argument became the
+test and the call disappeared.** A second, independent silent-wrong inside the same seam as
+`g-impl1-when-body-is-not-literal-key-null-only-s491`. `s494-is-not-operand-extent` makes it
+UNREACHABLE for everything the extent pass owns (that pass runs first and lowers every call-tail
+operand), so what remains is latent only where the extent pass declines — e.g.
+`typeof f("x") is some`. Not guarded at the source: adding the call-paren check would turn a
+silent-wrong into a NEW refusal, which is a separate ruling. LOW because it is now only reachable
+behind another declined construct.
 
 <!-- @gap id=g-impl1-sql-chain-argument-loses-quotes-s491 sev=LOW status=open locus=compiler/src/ast-builder.js(consumeSqlChainedCalls — `args` joins `.text`) prov=probe:s491-string-quotes;spec:§7.2 -->
 ### g-impl1-sql-chain-argument-loses-quotes-s491 — impl#1: a string argument of a `?{…}` terminator loses its quotes: `` ?{`SELECT * FROM n`}.all("zz mark") `` emits `[zz mark]` — `NEW S491 (probe); LOW; open`
