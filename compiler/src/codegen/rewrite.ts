@@ -155,23 +155,44 @@ let _rewriterVariantFieldCollisions: Set<string> | null = null;
  */
 let _rewriterMapCellNames: ReadonlySet<string> | null = null;
 
+/**
+ * §59.12 (S495) — the file's value-native SET cell names (bare, no `@`), a
+ * strict SUBSET of `_rewriterMapCellNames` (a set IS a map). Kept SEPARATE
+ * because the set-NATIVE vocabulary (`.add` / `.elements` / `.union` /
+ * `.intersect` / `.difference`) lowers differently from the shared map surface,
+ * and only a set receiver may take it — exactly the `setVarNames` /`mapVarNames`
+ * split the structured emitter threads. NULL or empty → the file declares no set
+ * cell, and the set spellings lower as ordinary unknown methods.
+ */
+let _rewriterSetCellNames: ReadonlySet<string> | null = null;
+
 /** Read the per-file map/set cell-name registry (emit-each.ts's row text path). */
 export function rewriterMapCellNames(): ReadonlySet<string> | null {
   return _rewriterMapCellNames;
 }
 
-export function setMapCellNamesForRewriter(names: ReadonlySet<string> | null): void {
+/** Read the per-file SET cell-name registry (emit-each.ts's row text path). */
+export function rewriterSetCellNames(): ReadonlySet<string> | null {
+  return _rewriterSetCellNames;
+}
+
+export function setMapCellNamesForRewriter(
+  names: ReadonlySet<string> | null,
+  setNames?: ReadonlySet<string> | null,
+): void {
   _rewriterMapCellNames = names && names.size > 0 ? names : null;
+  _rewriterSetCellNames = setNames && setNames.size > 0 ? setNames : null;
 }
 
 /** S469 r3 — see emit-control-flow.ts `snapshotVariantFieldsForFile`. */
 export function snapshotRewriterVariantFields(): readonly unknown[] {
-  return [_rewriterVariantFields, _rewriterVariantFieldCollisions, _rewriterMapCellNames];
+  return [_rewriterVariantFields, _rewriterVariantFieldCollisions, _rewriterMapCellNames, _rewriterSetCellNames];
 }
 export function restoreRewriterVariantFields(snap: readonly unknown[]): void {
   _rewriterVariantFields = snap[0] as Map<string, string[]> | null;
   _rewriterVariantFieldCollisions = snap[1] as Set<string> | null;
   _rewriterMapCellNames = (snap[2] as ReadonlySet<string> | undefined) ?? null;
+  _rewriterSetCellNames = (snap[3] as ReadonlySet<string> | undefined) ?? null;
 }
 
 export function setVariantFieldsForRewriter(
@@ -3487,13 +3508,18 @@ const clientPasses: RewritePass[] = [
   // Pass 19 (S470) — a `.variant` value read → the variant tag read (last: it reads
   // the finished JS, after the equality lowering wrapped its operands).
   (s, _ctx) => rewriteVariantTagReads(s),
-  // Pass 20 (S494, §59.6) — a value-native map CELL's bracket READ
-  // (`@m[k]` → `_scrml_map_get(m, k)`), the string-pipeline twin of
-  // `emit-expr.ts emitIndex`. LAST, for the same reason Pass 19 is late: it
-  // PARSES the finished JS, and only finished JS parses. Inert unless the
-  // per-file `_rewriterMapCellNames` registry names a map cell.
-  // Gap: g-impl1-map-bracket-read-raw-outside-functions-s491.
-  (s, _ctx) => lowerMapCellBracketReads(s, _rewriterMapCellNames),
+  // Pass 20 (S494/S495, §59) — a value-native map / set CELL's ACCESS: the
+  // bracket READ (`@m[k]` → `_scrml_map_get(m, k)`), the METHOD surface
+  // (`@m.has(k)` → `_scrml_map_has(m, k)`, `@s.add(k)` → the set-native
+  // lowering) and the `.size` MEMBER — the string-pipeline twin of
+  // `emit-expr.ts emitIndex` / `emitCall` / `emitMember`, rendering through the
+  // SAME `map-surface-lowering.ts` generator so the two cannot drift. LAST, for
+  // the same reason Pass 19 is late: it PARSES the finished JS, and only
+  // finished JS parses. Inert unless the per-file `_rewriterMapCellNames`
+  // registry names a map cell.
+  // Gaps: g-impl1-map-bracket-read-raw-outside-functions-s491 (reads),
+  // g-impl1-map-method-raw-call-in-text-path-s494 (methods + `.size`).
+  (s, _ctx) => lowerMapCellBracketReads(s, _rewriterMapCellNames, _rewriterSetCellNames),
 ];
 
 // ---------------------------------------------------------------------------
