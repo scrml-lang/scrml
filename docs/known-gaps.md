@@ -37679,6 +37679,19 @@ statement-splitting seam. Direction: split a `when` body into statements ONCE, b
 deciding which route each statement takes — and refuse, loudly, any residue a route cannot account for.
 A DROPPED statement must never be silent. The same split serves the `on mount` / block-handler bodies.
 
+⚑ PA addendum (S495, verified independently of the lane): **the detection already exists and is
+one wire short of being a diagnostic.** `expression-parser.ts:3567` documents a "statement boundary not
+detected — trailing content would be silently dropped" guard, and `captureTrailingContentWarnings`
+deliberately HOLDS that warning so `ast-builder.js` prints it *only when nothing handles the trailing
+statements* — i.e. exactly this case. Two measured limits on it: it reaches the **console**, never
+`result.errors` / `result.warnings` / `result.lintDiagnostics` (all three read on each repro above:
+the only entries are `W-PROGRAM-SPA-INFERRED` and `E-DG-002`, which fire identically on the WORKING
+two-line form, so no diagnostic distinguishes the drop), and it is wired for a §5.2.3 event-handler
+value but **not for a `when … changes` body at all** — no console warning is printed for any repro
+above. So the fix is smaller than "build a statement splitter": the guard that already knows is not
+consulted on this path, and when consulted it whispers. Raising it to a diagnostic is newly-rejecting
+and owes a migration measurement.
+
 <!-- @gap id=g-impl1-set-element-list-literal-builds-an-array-s495 sev=HIGH status=open locus=compiler/src/type-system.ts(a `set[K]` state-decl accepts an ARRAY literal initializer)+compiler/src/codegen/emit-logic.ts(emits `_scrml_deep_reactive([…])` for it) prov=lane:s495-map-method-text-path;spec:§59.12 -->
 ### g-impl1-set-element-list-literal-builds-an-array-s495 — impl#1: `set[K] = ["a"]` is accepted and builds a plain ARRAY, so every membership test on the cell answers FALSE — `NEW S495 (lane); HIGH; open`
 
