@@ -1560,10 +1560,10 @@ describe("s492-gen-head r3 (#2490 S239 r2 review F1) — a regex line after a CO
     ].sort());
   });
   test("the accepted trade-off: on a BODYLESS (malformed) head ending in `>`, a following `.K` statement is swallowed into the refusal", () => {
-    // function* g() -> Tape<int>⏎.K; (a_gt_generic_nobody) — the refusal runs through `.K` to the `;`, so the
-    // statement's E-STMT-NO-EFFECT and E-TYPE-VARIANT at `.K` are not reported (base 017c8d333: refused at the head
-    // alone, both kept). The line start cannot see that no body follows; a generator declaration with no body is
-    // malformed. The next statement's error is kept.
+    // function* g() -> Tape<int>⏎.K; (a_gt_generic_nobody) (a `.K` line, kept beside its regex sibling) — the refusal
+    // runs through the statement, so the statement's E-STMT-NO-EFFECT and E-TYPE-VARIANT at `.K` are not reported
+    // (base 017c8d333: refused at the head alone, both kept). The line start cannot see that no body follows; a
+    // generator declaration with no body is malformed. The next statement's error is kept.
     const d = `function* g() -> Tape<int>\n.K;\nconst zz: int = undeclaredZ;`;
     expect(shown(R(d)).sort()).toEqual([
       UNS + `@function* g() -> Tape<int>\n.K`, "E-SCOPE-001@undeclaredZ", Q, T031,
