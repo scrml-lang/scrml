@@ -12,7 +12,7 @@ import { exprNodeContainsCall, parseExprToNode, forEachIdentInExprNode, splitTop
 import { isMetaKind } from "../types/ast.ts";
 import { assembleRuntime, RUNTIME_CHUNK_ORDER, applyChunkDependencies, hasStdlibClientChunk, stdlibClientChunkMembers, chunksForEmittedHelpers } from "./runtime-chunks.ts";
 import { asyncCombinatorHelperBlock } from "./async-combinators.ts";
-import { buildFunctionBodyRegistry, iterableHasReactiveRefs, forBodyLiftsMarkup, collectMapVarNames, fileHasMapUsage, collectRequestBodyCells, collectRequestIds, collectStructuralDeclNames, collectDerivedVarNames, requestDepReadLines, type RequestBodyCell } from "./reactive-deps.ts";
+import { buildFunctionBodyRegistry, iterableHasReactiveRefs, forBodyLiftsMarkup, collectMapVarNames, collectSetVarNames, fileHasMapUsage, collectRequestBodyCells, collectRequestIds, collectStructuralDeclNames, collectDerivedVarNames, requestDepReadLines, type RequestBodyCell } from "./reactive-deps.ts";
 import { setCurrentFileRequestIds } from "./emit-expr.ts";
 import { CGError } from "./errors.ts";
 import { NAV_REQUEST_HEADER, clientFollowNavHelperLines } from "./server-navigate.ts";
@@ -2540,14 +2540,17 @@ function generateClientJsImpl(ctx: CompileContext): string {
   // an imported enum (`.Lit(n) :> yOf(.Neg(n))`, `yOf(o: Other)` elsewhere,
   // `Expr.Neg(x)` imported) is a silent guess; it stays the pre-F11 loud form.
   setVariantFieldsForRewriter(fields, new Set([...collisions, ...shadowed, ...imported]));
-  // §59.6 (S494) — publish the file's value-native MAP / SET cell names to the
-  // string-rewrite pipeline too, so a map cell's bracket READ lowers to
-  // `_scrml_map_get` in EVERY text position (an arrow / block event-handler
-  // body, a `when … changes` body statement, an `<each>` row) exactly as it does
-  // on the structured `emit-expr.ts emitIndex` path. A set cell IS a map cell
-  // (§59.12) and `collectMapVarNames` already includes it, so one set serves
-  // both. Gap: g-impl1-map-bracket-read-raw-outside-functions-s491.
-  setMapCellNamesForRewriter(collectMapVarNames(fileAST));
+  // §59 (S494/S495) — publish the file's value-native MAP / SET cell names to
+  // the string-rewrite pipeline too, so a map cell's bracket READ, METHOD call
+  // and `.size` read all lower to their `_scrml_map_*` helper in EVERY text
+  // position (an arrow / block event-handler body, a `when … changes` body
+  // statement, an `<each>` row) exactly as they do on the structured
+  // `emit-expr.ts` path. A set cell IS a map cell (§59.12) so it is in the first
+  // set too; the SECOND set is the set cells ALONE, which is what keys the
+  // set-NATIVE vocabulary (`.add` / `.elements` / the algebra).
+  // Gaps: g-impl1-map-bracket-read-raw-outside-functions-s491 (reads),
+  // g-impl1-map-method-raw-call-in-text-path-s494 (methods + `.size`).
+  setMapCellNamesForRewriter(collectMapVarNames(fileAST), collectSetVarNames(fileAST));
 
   // g-request-ref-nested-in-lift-misroute (CONVERGENCE, S349-peter) — establish
   // the file's registered-`<request>` id set ONCE, here at the per-file client-

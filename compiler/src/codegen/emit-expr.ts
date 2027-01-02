@@ -51,6 +51,7 @@ import { CGError } from "./errors.ts";
 import { refuseServerTextCall, REFUSED_SERVER_TEXT } from "./server-text-guard.ts";
 import { splitTemplateLiteral, lexicalCallInText } from "../brace-pair.ts";
 import { lowerEqualityOps } from "./string-equality-lowering.ts";
+import { renderMapMethodCall, renderSetMethodCall, renderMapSizeRead, isMapSurfaceMethod } from "./map-surface-lowering.ts";
 import { recordRefusedLowering } from "./refused-lowering-errors.ts";
 import { OBJECT_SHORTHAND_CELL, isCellShorthandName, objectShorthandCellMessage } from "../object-shorthand-cell.ts";
 import { PH_EB_CHECK } from "../placeholder-nonce.ts";
@@ -761,29 +762,16 @@ export interface EmitExprContext {
 }
 
 // ---------------------------------------------------------------------------
-// §59 (D4) — map method surface → runtime helper name table.
-//
-// The camelCase scrml surface method maps to the snake_case `_scrml_map_*`
-// runtime helper (runtime-template.js). Read/getOr/has + write/insert/remove/
-// update/insertAll + iteration keys/values/entries/sorted/sortedBy. The first
-// helper arg is always the map receiver; surface args follow. `.size` is a
-// MEMBER access (not a call) and is handled in `emitMember`, not here. `.get`
-// is the method form of the bracket-read (`@m.get(k)` ≡ `@m[k]`).
+// §59 (D4) — the map / set method surface lives in `map-surface-lowering.ts`,
+// as ONE text generator shared with the STRING TEXT path
+// (`map-bracket-read-lowering.ts`, the last client rewrite pass). The two
+// paths must answer identically for the same source, and a COPY of these
+// templates is how they drifted: the text path had no method lowering at all,
+// so a map cell's `.has(...)` emitted a raw call that threw mid-statement and
+// `.size` emitted a raw member read that answered a plausible WRONG ANSWER
+// (`g-impl1-map-method-raw-call-in-text-path-s494`). Rendering BOTH paths
+// through the same functions makes that drift unrepresentable.
 // ---------------------------------------------------------------------------
-const MAP_METHOD_HELPERS: Record<string, string> = {
-  get: "_scrml_map_get",
-  has: "_scrml_map_has",
-  getOr: "_scrml_map_get_or",
-  insert: "_scrml_map_insert",
-  remove: "_scrml_map_remove",
-  update: "_scrml_map_update",
-  insertAll: "_scrml_map_insert_all",
-  keys: "_scrml_map_keys",
-  values: "_scrml_map_values",
-  entries: "_scrml_map_entries",
-  sorted: "_scrml_map_sorted",
-  sortedBy: "_scrml_map_sorted_by",
-};
 
 // ---------------------------------------------------------------------------
 // Entry point
@@ -3470,7 +3458,7 @@ function emitMember(node: MemberExpr, ctx: EmitExprContext, asPlace = false): st
     node.property === "size" &&
     mapCellBareName(node.object, ctx) !== null
   ) {
-    return `_scrml_map_size(${emitExpr(node.object, ctx)})`;
+    return renderMapSizeRead(emitExpr(node.object, ctx));
   }
 
   // §20.5 (S265, i29e) — `session` server-builtin member reads. Inside a
@@ -3929,31 +3917,11 @@ function emitCall(node: CallExpr, ctx: EmitExprContext): string {
       const method = node.callee.property as string;
       const receiver = emitExpr(node.callee.object, ctx);
       const args = node.args.map(a => emitExpr(a as ExprNode, ctx));
-      switch (method) {
-        case "add":
-          // `.add(k)` → map `.insert(k, true)`. The marker value is always
-          // `true`; the set surface never exposes it.
-          return `_scrml_map_insert(${receiver}, ${args[0]}, true)`;
-        case "elements":
-          // `.elements()` → the map's keys (the set elements, NOT the markers).
-          return `_scrml_map_keys(${receiver})`;
-        case "union":
-        case "intersect":
-        case "difference": {
-          // Delegate to the shipped `scrml:data` value-canonical algebra
-          // (`_scrml_stdlib.data.<fn>`), operating on the two sets' ELEMENT
-          // arrays, then rebuild a set (map `[K: bool]`) from the result.
-          const dataFn = method === "union" ? "union"
-            : method === "intersect" ? "intersection"
-            : "difference";
-          const other = args[0];
-          return `_scrml_map_from_entries(_scrml_stdlib.data.${dataFn}(` +
-            `_scrml_map_keys(${receiver}), _scrml_map_keys(${other})` +
-            `).map(function(_e) { return [_e, true]; }), false)`;
-        }
-        // `.has` / `.remove` / anything else — fall through to the map-method
-        // interception (identical lowering for a set's shared surface).
-      }
+      // `.has` / `.remove` / anything else — null here, so it falls through to
+      // the map-method interception (identical lowering for a set's shared
+      // surface).
+      const setLowered = renderSetMethodCall(method, receiver, args);
+      if (setLowered !== null) return setLowered;
     }
   }
 
@@ -3978,11 +3946,15 @@ function emitCall(node: CallExpr, ctx: EmitExprContext): string {
     // ss52 — reactive `@m` OR non-reactive local `m` map receiver.
     const bareName = mapCellBareName(node.callee.object, ctx);
     if (bareName !== null) {
-      const helper = MAP_METHOD_HELPERS[node.callee.property as string];
-      if (helper) {
+      // The surface membership is decided BEFORE the operands are emitted:
+      // emission raises diagnostics / lints / source-map marks, and an
+      // off-surface method falls through to ordinary member-call emission,
+      // which emits the same operands again.
+      if (isMapSurfaceMethod(node.callee.property as string)) {
         const receiver = emitExpr(node.callee.object, ctx);
         const args = node.args.map(a => emitExpr(a as ExprNode, ctx));
-        return `${helper}(${[receiver, ...args].join(", ")})`;
+        const lowered = renderMapMethodCall(node.callee.property as string, receiver, args);
+        if (lowered !== null) return lowered;
       }
       // A `@m.<unknown>(...)` call on a map cell whose method is not in the
       // surface table falls through to the standard member-call path (e.g. an

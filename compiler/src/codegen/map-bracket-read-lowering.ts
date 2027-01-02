@@ -1,6 +1,9 @@
 // map-bracket-read-lowering.ts
 // ---------------------------------------------------------------------------
-// §59.6 — map bracket-READ lowering for the TEXT rewrite paths.
+// §59 — value-native map / set CELL ACCESS lowering for the TEXT rewrite
+// paths: the bracket READ (§59.6), the METHOD surface (§59.7/§59.8/§59.12) and
+// the `.size` MEMBER (§59.6). (The file name predates the method + `.size`
+// twin, which landed with `g-impl1-map-method-raw-call-in-text-path-s494`.)
 //
 // SPEC.md:3638, §59.6: "Map reads ARE bracket-native (`@m[k]` → `V | not`,
 // §59.6)." The STRUCTURED emitter already honours that: `emit-expr.ts emitIndex`
@@ -9,18 +12,37 @@
 // composes with `given` / `is some` / `is not`).
 //
 // The STRING pipeline holds no ExprNode. Its `@`-ref rewrite turns `@m` into
-// `_scrml_reactive_get("m")` and leaves the `[k]` verbatim, so a map cell's
-// bracket read became a RAW property read on the runtime map's internal
-// representation — ALWAYS `undefined`, so a PRESENT key read as absent. Exit 0,
-// no diagnostic: the fail-open shape of
-// `g-impl1-map-bracket-read-raw-outside-functions-s491`.
+// `_scrml_reactive_get("m")` and leaves everything after it verbatim, so every
+// §59 access became a RAW operation on the runtime map's internal
+// representation — which is a tagged PLAIN object with no methods on it. Three
+// shapes, ALL at exit 0 with no diagnostic:
+//
+//   - `@m[k]` → a raw property read, ALWAYS `undefined`, so a PRESENT key read
+//     as absent (`g-impl1-map-bracket-read-raw-outside-functions-s491`);
+//   - `@m.has(k)` → a raw CALL that throws `.has is not a function`, which the
+//     runtime's subscriber CATCHES and logs, so the statement silently fails to
+//     complete and the write it guarded never happens;
+//   - ⚡ `@m.size` → a raw MEMBER read, which does NOT throw: there is no call
+//     to trip over, so `undefined > 0` is simply `false` and the body completes
+//     with a PLAUSIBLE WRONG ANSWER — no console error at all. The worst of the
+//     three, and the one an author cannot possibly notice
+//     (`g-impl1-map-method-raw-call-in-text-path-s494`).
+//
+// The lowering each shape needs is NOT written here: `map-surface-lowering.ts`
+// renders it, and the STRUCTURED emitter (`emit-expr.ts`) renders through the
+// same functions. The two paths therefore cannot answer differently for the
+// same source — which a copied template could not guarantee.
 //
 // Every text path that reaches here is one of:
 //   - `emit-expr.ts emitExprField`'s raw-string fallback (a `when … changes`
 //     body statement / a block event-handler body statement that is not a bare
 //     `@cell = expr` — a `const` declaration, an `if (…) {…}`),
 //   - `emit-expr.ts emitEscapeHatch` (an arrow event-handler body),
-//   - `emit-each.ts rewriteAtCellAccess` (an `<each>` row `if=` / row text).
+//   - `emit-each.ts rewriteAtCellAccess` (an `<each>` row `if=` / row text),
+//   - `rewrite.ts rewriteTemplateAttrValue` (a quoted attribute TEMPLATE,
+//     `title="n=${@m.size}"` — S495),
+//   - `emit-bindings.ts` Form-4 call-ref (an UNPARENTHESIZED `class:` directive,
+//     `class:flag=@m.has(k)` — S495; the parenthesized spelling goes structured).
 //
 // ⚑ PARSE, DON'T SCAN. The input here is already JS-shaped (this runs as the
 // LAST client pass, after every scrml form is lowered — the same position and
@@ -33,10 +55,21 @@
 //
 // §59.7 is NOT this module's business: `@m[k] = v` on a map cell is refused at
 // type-check (`type-system.ts`, `E-MAP-BRACKET-WRITE`), long before codegen. This
-// module simply never wraps a target, so that refusal is untouched.
+// module simply never wraps a target, so that refusal is untouched. (That refusal
+// does NOT reach a write nested inside a text statement — measured identical on
+// base, filed as
+// `g-impl1-map-bracket-write-nested-in-a-text-statement-unrefused-s495`. The
+// target-spine marking below is what keeps THIS pass out of it either way.)
 // ---------------------------------------------------------------------------
 
 import { parseWhole } from "./string-equality-lowering.ts";
+import {
+  isMapSurfaceMethod,
+  renderMapMethodCall,
+  renderMapSizeRead,
+  renderSetMethodCall,
+  SET_NATIVE_METHODS,
+} from "./map-surface-lowering.ts";
 
 type AnyNode = { type: string; start: number; end: number; [k: string]: unknown };
 
@@ -146,24 +179,76 @@ function visitAll(root: AnyNode, fn: (n: AnyNode) => void): void {
 }
 
 /**
- * Lower every value-native map CELL bracket READ in already-JS-shaped `code` to
- * `_scrml_map_get(<receiver>, <key>)`, byte-for-byte preserving everything else.
+ * The ESTree twin of `emit-expr.ts mapCellBareName`: the bare cell name when
+ * `node` IS a direct cell-getter call (`_scrml_reactive_get("m")`), else null.
+ *
+ * STRICTER than `cellChainRootName` on purpose, and the strictness is MEASURED,
+ * not cautious. The structured emitter gates its `.size` / method lowering on
+ * `mapCellBareName`, which requires the receiver to be a bare `@m` IDENT — so
+ * `@nest["a"].has("b")` is NOT lowered there either: it emits
+ * `_scrml_map_get(_scrml_reactive_get("nest"), "a").has("b")`, byte for byte what
+ * this path emits (verified on both paths). An inner map is a VALUE type that no
+ * name-set can see, so lowering it HERE would make the text path disagree with a
+ * `function` body — the very defect this module exists to close. The nested
+ * receiver is a separate, path-INDEPENDENT gap
+ * (`g-impl1-map-method-on-non-ident-receiver-raw-both-paths-s495`), fixed where
+ * the classifier lives, for both paths at once.
+ */
+function directCellGetterName(node: AnyNode | null | undefined): string | null {
+  if (!node || node.type !== "CallExpression") return null;
+  const callee = node.callee as AnyNode | undefined;
+  if (!callee || callee.type !== "Identifier" || typeof callee.name !== "string") return null;
+  if (!CELL_GETTERS.has(callee.name as string)) return null;
+  const args = node.arguments as AnyNode[] | undefined;
+  if (!Array.isArray(args) || args.length === 0) return null;
+  const key = args[0];
+  if (!key || key.type !== "Literal" || typeof key.value !== "string") return null;
+  return key.value as string;
+}
+
+/**
+ * One lowering site found in the tree. `node` is the span that gets REPLACED;
+ * the kinds differ in which sub-spans are re-rendered inside the replacement.
+ */
+type Candidate =
+  | { kind: "read"; node: AnyNode }
+  | { kind: "size"; node: AnyNode }
+  | { kind: "method"; node: AnyNode; method: string; isSet: boolean };
+
+/**
+ * Lower every value-native map / set CELL access in already-JS-shaped `code` to
+ * its `_scrml_map_*` runtime helper, byte-for-byte preserving everything else:
+ *
+ *   - `@m[k]`        → `_scrml_map_get(m, k)`        (§59.6, bracket READ)
+ *   - `@m.size`      → `_scrml_map_size(m)`          (§59.6, MEMBER)
+ *   - `@m.has(k)`    → `_scrml_map_has(m, k)`        (§59.7/§59.8, the surface)
+ *   - `@s.add(k)`    → `_scrml_map_insert(s, k, true)` (§59.12, set-native)
  *
  * `mapCellNames` holds the BARE names (no `@`) of the file's value-native map
- * cells — `reactive-deps.ts collectMapVarNames` (a set cell IS a map cell and is
- * in that same set, §59.12). A receiver whose name is not in the set is left
- * alone, which is what keeps an ordinary array / object index (`@rows[0]`,
- * `@cfg["theme"]`) untouched.
+ * cells — `reactive-deps.ts collectMapVarNames`. `setCellNames` holds the SET
+ * cells, a strict SUBSET of that (a set IS a map, §59.12); it keys the set-NATIVE
+ * vocabulary only, and may be null/empty (the file then has no set cell, and the
+ * set spellings lower as ordinary unknown methods — exactly as in a `function`
+ * body with no set names threaded). A receiver whose name is in NEITHER set is
+ * left alone, which is what keeps an ordinary array / object access untouched:
+ * `@rows.keys()` on an array cell stays the real JS array iterator.
  *
- * Returns `code` unchanged when: the set is empty, the text holds no cell read,
- * the text does not parse, or no candidate node was found.
+ * Returns `code` unchanged when: the map set is empty, the text holds no cell
+ * read, the text does not parse, or no candidate node was found.
  */
-export function lowerMapCellBracketReads(code: string, mapCellNames: ReadonlySet<string> | null | undefined): string {
+export function lowerMapCellBracketReads(
+  code: string,
+  mapCellNames: ReadonlySet<string> | null | undefined,
+  setCellNames?: ReadonlySet<string> | null,
+): string {
   if (!code || typeof code !== "string") return code;
   if (!mapCellNames || mapCellNames.size === 0) return code;
-  // Cheap pre-filters, not the decision: no `[` and no cell getter means there
-  // is nothing a map bracket read could be hiding in (and nothing to parse).
-  if (!code.includes("[") || !GETTER_HINT.test(code)) return code;
+  // Cheap pre-filters, not the decision: a cell getter is needed for ANY
+  // candidate, and then a `[` (a bracket read) or a `.` (a method / `.size`)
+  // for there to be an access on it at all. The getter spelling itself carries
+  // no `.`, so the second filter is real.
+  if (!GETTER_HINT.test(code)) return code;
+  if (!code.includes("[") && !code.includes(".")) return code;
 
   const parsed = parseWhole(code);
   if (parsed === null) return code;
@@ -193,46 +278,107 @@ export function lowerMapCellBracketReads(code: string, mapCellNames: ReadonlySet
     }
   });
 
-  const candidates: AnyNode[] = [];
+  /** The method name of a `<member>(...)` call whose receiver is a known cell. */
+  const methodCandidate = (n: AnyNode): Candidate | null => {
+    if (n.type !== "CallExpression") return null;
+    const callee = n.callee as AnyNode | undefined;
+    if (!callee || callee.type !== "MemberExpression") return null;
+    // An OPTIONAL call / member (`m?.has(k)`) keeps its short-circuit only as a
+    // ChainExpression; rewriting it to a plain call would lose that. Left alone.
+    if (callee.computed === true || callee.optional === true || n.optional === true) return null;
+    const prop = callee.property as AnyNode | undefined;
+    if (!prop || prop.type !== "Identifier" || typeof prop.name !== "string") return null;
+    const method = prop.name as string;
+    const cell = directCellGetterName(callee.object as AnyNode);
+    if (cell === null) return null;
+    // §59.12 — the set-NATIVE vocabulary wins for a SET cell, exactly as in
+    // `emit-expr.ts emitCall` (the set block runs BEFORE the map block there).
+    // The SHARED surface (`.has` / `.remove` / …) is not set-native and falls
+    // through to the map table, which lowers it identically.
+    if (setCellNames && setCellNames.has(cell) && SET_NATIVE_METHODS.has(method)) {
+      return { kind: "method", node: n, method, isSet: true };
+    }
+    if (mapCellNames.has(cell) && isMapSurfaceMethod(method)) {
+      return { kind: "method", node: n, method, isSet: false };
+    }
+    // A method on a map cell that is in NEITHER surface falls through
+    // untouched — the structured path does the same, and the resulting
+    // runtime-undefined error is the loudest available signal.
+    return null;
+  };
+
+  const candidates: Candidate[] = [];
   visitAll(root, (n) => {
-    if (n.type !== "MemberExpression" || n.computed !== true) return;
-    // An OPTIONAL computed member (`m?.[k]`) sits in a ChainExpression whose
-    // short-circuit would be lost by rewriting it to a call. Left as it is.
+    const asMethod = methodCandidate(n);
+    if (asMethod !== null) { candidates.push(asMethod); return; }
+    if (n.type !== "MemberExpression") return;
     if (n.optional === true) return;
     if (marked.has(n)) return;
-    const rootName = cellChainRootName(n);
-    if (rootName === null || !mapCellNames.has(rootName)) return;
-    candidates.push(n);
+    if (n.computed === true) {
+      const rootName = cellChainRootName(n);
+      if (rootName === null || !mapCellNames.has(rootName)) return;
+      candidates.push({ kind: "read", node: n });
+      return;
+    }
+    // §59.6 — the `.size` MEMBER (the map count member is `.size`, divergent
+    // from the array `.length` member). A non-computed member is a candidate
+    // ONLY for `.size`: every other property on a map cell falls through, as it
+    // does in `emit-expr.ts emitMember`.
+    const prop = n.property as AnyNode | undefined;
+    if (!prop || prop.type !== "Identifier" || prop.name !== "size") return;
+    const cell = directCellGetterName(n.object as AnyNode);
+    if (cell === null || !mapCellNames.has(cell)) return;
+    candidates.push({ kind: "size", node: n });
   });
   if (candidates.length === 0) return code;
 
   // Outermost-first ordering, so `renderSpan` emits each candidate once and
-  // recurses into the nested ones through the receiver span.
-  candidates.sort((a, b) => a.start - b.start || b.end - a.end);
+  // recurses into the nested ones through the receiver / key / argument spans.
+  // A method call and its own receiver member-read can START at the same byte
+  // (`_scrml_reactive_get("m")["a"].has(k)`), so the longer span must come
+  // first — it is the one that encloses the other.
+  candidates.sort((a, b) => a.node.start - b.node.start || b.node.end - a.node.end);
 
   const renderSpan = (from: number, to: number): string => {
     let out = "";
     let cursor = from;
-    for (const n of candidates) {
+    for (const c of candidates) {
+      const n = c.node;
       if (n.start < cursor || n.end > to) continue; // outside, or already inside a rendered one
-      out += src.slice(cursor, n.start) + renderGet(n);
+      out += src.slice(cursor, n.start) + render(c);
       cursor = n.end;
     }
     return out + src.slice(cursor, to);
   };
-  const renderGet = (n: AnyNode): string => {
-    const obj = n.object as AnyNode;
-    const prop = n.property as AnyNode;
-    // The `[` / `]` and any whitespace or comment between the operands is
-    // DROPPED — the call's own `(`, `,` and `)` replace that punctuation. A
-    // trailing `//` comment inside the brackets would otherwise swallow the
-    // `, key)` that follows it.
+
+  const render = (c: Candidate): string => {
+    if (c.kind === "read") {
+      const obj = c.node.object as AnyNode;
+      const prop = c.node.property as AnyNode;
+      // The `[` / `]` and any whitespace or comment between the operands is
+      // DROPPED — the call's own `(`, `,` and `)` replace that punctuation. A
+      // trailing `//` comment inside the brackets would otherwise swallow the
+      // `, key)` that follows it.
+      return `_scrml_map_get(${renderSpan(obj.start, obj.end)}, ${renderSpan(prop.start, prop.end)})`;
+    }
+    if (c.kind === "size") {
+      const obj = c.node.object as AnyNode;
+      return renderMapSizeRead(renderSpan(obj.start, obj.end));
+    }
+    // A method call: the receiver and each argument are re-rendered (so a map
+    // access nested in either lowers too), then handed to the SHARED surface
+    // renderer — the same one `emit-expr.ts` uses.
+    const callee = c.node.callee as AnyNode;
+    const obj = callee.object as AnyNode;
     const receiver = renderSpan(obj.start, obj.end);
-    const key = renderSpan(prop.start, prop.end);
-    // A call binds tighter than every operator the member read could sit under,
-    // and starts with an identifier — so it neither needs grouping parens nor
-    // continues the previous line under ASI.
-    return `_scrml_map_get(${receiver}, ${key})`;
+    const args = ((c.node.arguments as AnyNode[]) ?? []).map((a) => renderSpan(a.start, a.end));
+    const lowered = c.isSet
+      ? renderSetMethodCall(c.method, receiver, args)
+      : renderMapMethodCall(c.method, receiver, args);
+    // Unreachable: a candidate is only recorded for a method the matching
+    // surface renders. Falling back to the untouched source keeps this pass's
+    // contract — never a new refusal, never invalid output.
+    return lowered ?? src.slice(c.node.start, c.node.end);
   };
 
   return renderSpan(0, src.length);

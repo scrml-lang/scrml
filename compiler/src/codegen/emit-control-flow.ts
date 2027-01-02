@@ -2811,6 +2811,23 @@ function _splitMultiArmStringImpl(s: string): string[] {
 }
 
 /**
+ * True when the text at `from` (whitespace-tolerant) opens an `else` CLAUSE — so the
+ * `;` or newline just before it CONTINUES the statement and is not a separator.
+ *
+ * S494: the block-body splitter below broke a braceless `if (c) @r = "T"; else
+ * @r = "F"` at that `;`, then re-joined the pieces with `"; "` — emitting
+ * `…_scrml_reactive_set("r", "T");; else …`, which does not parse
+ * (E-CODEGEN-INVALID-LOGIC, no artifact). `else` can never BEGIN a statement, so
+ * recognising it is unambiguous; `while` is not handled for exactly the opposite
+ * reason (`x = 1; while (c) { … }` really is two statements).
+ */
+function _elseClauseFollows(content: string, from: number): boolean {
+  let k = from;
+  while (k < content.length && /\s/.test(content[k])) k++;
+  return content.startsWith("else", k) && !/[A-Za-z0-9_$]/.test(content[k + 4] ?? "");
+}
+
+/**
  * Rewrite the text content of a match arm block body `{ ... }`.
  *
  * Match arm blocks are raw text (not structured AST nodes), so reactive
@@ -2890,7 +2907,7 @@ export function rewriteBlockBody(
     if (ch === '"' || ch === "'" || ch === "`") { strQuote = ch; current += ch; continue; }
     if (ch === "{" || ch === "(" || ch === "[") depth++;
     else if (ch === "}" || ch === ")" || ch === "]") depth--;
-    else if ((ch === ";" || ch === "\n") && depth === 0) {
+    else if ((ch === ";" || ch === "\n") && depth === 0 && !_elseClauseFollows(content, i + 1)) {
       const s = current.trim();
       if (s) stmts.push(s);
       current = "";
