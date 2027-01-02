@@ -1,4 +1,7 @@
-# scrml — Session 494 (peter · AdiPDesk) — WRAPPED 2026-12-31
+# scrml — Session 494 (peter · AdiPDesk) — WRAPPED 2026-12-31, RE-WRAPPED 2027-01-01 (§§6, 7)
+
+> ⚠ **§7 is the LATEST state.** Two stretches of work landed after the original wrap; where §§0–5
+> and §7 disagree, §7 wins. The PICKUP block below has been REWRITTEN, not appended to.
 
 > Ran beside S492 (bryan, theRog, **LIVE at this wrap**), so this is its own file, as S491 was beside
 > S490. `hand-off.md` keeps bryan's S490 text; only the `peter:` PICKUP line was repointed here.
@@ -9,35 +12,27 @@
 
 ## ⏭ NEXT-SESSION PICKUP (peter)
 
-1. **#2437 (draft, head 9502b6f5b) — now UNBLOCKED; rebuild it.** `@m["k"] is not` with a string key in
-   a `when` body tests `=== null`, so a missing key counts as present. It was held all of S491–S493
-   because main's wrong "never missing" was masking raw map reads beside it. **#2473 removed that mask.**
-   Rebuild on current main and the PR's own run-time map wrapper should disappear; re-measure the two
-   carried findings (the HIGH `const missing = @m["zz"] is not` → `if (missing && !@bans["u1"])`
-   DENY→ALLOW, and the MED newly-refused `[xs[0], xs[1]] = [xs[1], xs[0]]` / `(o["a"]) = 3` /
-   `for (o["a"] of xs)`) against the new base before touching code.
-   **⚡ RE-MEASURED 2027-01-01 on main `d2129c039` — the "it may already be gone" hypothesis is
-   FALSIFIED. #2437 is a REAL REBUILD, still needed.** Bite-test: #2437's own test file
-   (`compiler/tests/unit/is-not-literal-key-in-text-s491.test.js`) run against UNMODIFIED main, with
-   `rewrite.ts` untouched → **26 fail / 15 pass of 41**. The headline failure is the silent-wrong
-   itself: `if (@m["zz"] is not) @r = "T"; else @r = "F"` yields **"F"** where JS says "T" — a missing
-   key still read as PRESENT. #2473 fixed the bracket-native READ; #2437 is a different locus
-   (`codegen/rewrite.ts`, the `is not` segment lowering over literal-masked text), so the mask removal
-   did not reach it. The 15 that pass are what #2473 covered. Failing classes, for the rebuild brief:
-   `@m["gone"]`, `@m['gone']`, `@m[\`gone\`]`, `@m["p" + "q"]`, `@m["x is not"]` (a key CONTAINING the
-   operator), nested `o[o[o[o["gone"]]]]`, computed `o[o["n"] is not ? "gone" : "p"]`, call operands
-   `f("gone") is not` / `f("p") is given`, `g("z")["gone"]`, regex `/zz/.exec("a") is not`, whitespace
-   or a comment before `is`, the server pipeline, read-once (§42.2.4), and **300 seeded conditions
-   disagreeing with JavaScript**. Do not re-derive this: the profile is the brief.
-   **✅ BUILT 2027-01-01 — `s494-is-not-operand-extent`.** Dispatched to the codegen engineer in a
-   worktree and landed: the fix reads the operand's real EXTENT
-   (`compiler/src/codegen/is-operand-extent.ts`) instead of enumerating shapes, so quoting variant,
-   nesting depth, call-vs-index-vs-member, regex base and comment-before-`is` became one question
-   answered once. #2437's suite **41 / 0**; conformance identical on both trees; the ledger entry is
-   marked resolved. **#2437 itself can be CLOSED as superseded** once this lands. Four findings came
-   out of the rebuild and are filed — one **HIGH** the PA re-verified independently (a map METHOD in
-   the text path emits a raw call and the statement silently dies) plus two MED and a LOW — and
-   **§42.2.4 needs bryan’s ruling** on whether `is given` on a bracket operand stays refused.
+1. **✅ DONE — #2437 rebuilt (#2491, `47907688e`) and the map-surface HIGH it surfaced closed (#2493,
+   `f8e72ad22`). #2437 CLOSED as superseded.** Kept only as the trail: the `is not` fix reads the
+   operand's real EXTENT (`compiler/src/codegen/is-operand-extent.ts`) rather than enumerating shapes,
+   and the map/set surface now lowers in the text path through ONE generator shared with the
+   structured emitter (`compiler/src/codegen/map-surface-lowering.ts`). Suites **190 / 0** on merged
+   main. Do not re-open either; see §7.
+
+   ➡ **THE LIVE NEXT ACTION, and it is NOT a text-path bug.**
+   `g-impl1-map-method-on-non-ident-receiver-raw-both-paths-s495` (**HIGH**, open): a map/set method
+   or `.size` whose RECEIVER is not a bare cell ident stays a RAW operation — **identically in a
+   `function` body and in a `when` body, byte for byte**. `@nest["a"].has("b")` emits
+   `_scrml_map_get(_scrml_cs_reactive_get("nest"), "a").has("b")` and `@r` is never written;
+   `@s.intersect(@t).size` answers `undefined` on both paths, silently. Locus:
+   `emit-expr.ts mapCellBareName` requires `objNode.kind === "ident"`, so a nested or call-result
+   receiver is never classified as a map cell; the text pass mirrors that gate ON PURPOSE
+   (`directCellGetterName`) because diverging would re-open the cross-path divergence #2493 just
+   closed. Pinned both ways by §7 of `compiler/tests/unit/map-method-in-text-path-s494.test.js`.
+   **This is now what blocks §42.2.4** — the #2493 unblock is PARTIAL: presence lowering is safe
+   beside a direct-receiver method and still unsafe beside a nested one. bryan's routing note was
+   amended to say exactly that (`scrml-support` `e87a3af`). Our lane to build once he rules — or
+   buildable now on its own merits, since it is path-independent and needs no ruling.
 
 2. **bryan's MED on #2436 — ROUTED, waiting on him. Do not build it.** Traced locus
    `compiler/src/imported-engines.ts:134`:
@@ -50,7 +45,10 @@
    directions move the language surface (newly-rejecting / newly-rejecting / semantics-changed), which is
    why this is his call and not ours — the HARD BOUNDARY, not a capacity dodge.
 
-3. **Review debt: 9 OWED, every one of them bryan's by measured partition — do NOT clear them.**
+3. **Review debt: RE-MEASURE IT; do not trust this line.** At the 2027-01-01 re-wrap it read **9**:
+   **8 bryan's** (#2488 #2482 #2480 #2465 #2464 #2463 #2459 #2423) plus **#2493, ours**, which owes
+   its own marker — fold that into the next PR carrying real content. Six were cleared inside #2493
+   itself (§7). The original partition note follows and still explains WHY bryan's are his:
    #2453 #2444 #2414 #2398 #2409 #2416 #2419 are ALREADY marked by his **OPEN #2463**; #2459 touches
    `compiler/self-host-v2/` (his live `s492-ci-flakes` lane works the same file) and #2423 is bootstrap
    parse hygiene at r7. Marking any of them duplicates his review and conflicts his PR. **Check for an
@@ -59,7 +57,7 @@
    forever. Break it by BATCHING the marker into a PR that carries other content — which is what the
    re-wrap PR did for #2478. See §6. (Scan-depth caveat: see the `review-debt.ts` note in §Friction.)
 
-4. **Two leftover inline junction copies** at `compiler/tests/integration/corpus-emit-differential-exit-codes.test.js:128` and `:604` — #2470 centralised the rest into `compiler/tests/helpers/fs-links.js`; these two were out of its blast radius.
+4. **✅ DONE (#2489, `51fdc3e3e`) — two leftover inline junction copies** at `compiler/tests/integration/corpus-emit-differential-exit-codes.test.js:128` and `:604` — #2470 centralised the rest into `compiler/tests/helpers/fs-links.js`; these two were out of its blast radius.
 
 5. **`pre-commit — the trigger list…` wants a declared `{ timeout }`** (load-flake, not a class member).
 
@@ -207,3 +205,81 @@ happened after them, so **where §6 and an earlier section disagree, §6 is the 
 - **Instrument note.** `review-debt.ts` intermittently 502s at `--limit 200`+ (GitHub-side — the graphql
   budget read 4930/5000, so it is not rate limiting) and **fails CLOSED**, printing *"review debt NOT
   verified this session"*. That is correct instrument behaviour: retry it, never trust a partial scan.
+
+## 7. POST-WRAP — the map-surface arc (owner-requested after §6, LATER THAN EVERYTHING ABOVE)
+
+§§0–6 were written before this stretch. **Where §7 and any earlier section disagree, §7 is the later
+state.** Merged here: **#2493 `f8e72ad22`** (and, from the stretch before it, #2484 `d2129c039`,
+#2487 `017c8d333`, #2489 `51fdc3e3e`, #2491 `47907688e`; #2483 closed, #2437 closed).
+
+### What landed
+
+`g-impl1-map-method-raw-call-in-text-path-s494` (HIGH) is **RESOLVED**. A map/set CELL's method or
+`.size` in a string text path emitted a raw call on the runtime map's internal representation while
+the FUNCTION path was already correct — the same source answering differently by position.
+
+**Two failure shapes. The second was found by probing the class BEFORE dispatch and was not in the
+gap entry:**
+
+- a method CALL throws `.has is not a function`; the runtime subscriber **catches and logs it**, so
+  the statement dies mid-way, the cell is never written, exit 0;
+- **`.size` is a MEMBER, not a call** — nothing to trip over, so `undefined > 0` is `false` and the
+  body **completes with a plausible wrong answer and no console error at all** (`NONE` where the truth
+  is `SOME`). That is the case an author cannot notice, and it is now in the gap body.
+
+### How it was built, and why it is not a mirror
+
+The brief said *mirror the structured emitter*; the lane **declined**, on the grounds that a mirror is
+the next drift, and rebuilt the seam so **both paths render through one generator**
+(`compiler/src/codegen/map-surface-lowering.ts` owns the §59 tables; `emit-expr.ts`'s own table was
+deleted and it now calls through). Wider blast radius than briefed, **reported rather than hidden**,
+and backed by a zero-byte corpus differential. Two text positions the brief did not enumerate were
+also raw — a quoted attribute template, and the UNPARENTHESIZED `class:flag=@m.has(k)` (Form-4
+call-ref) while the parenthesized spelling lowered correctly. Two spellings of one directive
+disagreeing; both fixed.
+
+### Evidence, and one caveat that matters
+
+- PA-verified independently on the branch **and again on merged main**: all six measured rows reach
+  `fn`/`when` parity **with the right answer**, and a sweep of the whole emitted bundle for a
+  surviving raw cell-getter method returns `[]`. Suites **190 pass / 0 fail / 680 expects**.
+- Conformance **identical** to base (3,063 / 30 / 0, 450 xfail of 2,183). CI **18/18**.
+- Corpus differential: 3,247 sources / 9,071 artifacts, **NO DIFFERENCES**. ⚠ **Read that honestly —
+  the tracked corpus does not exercise a map-cell method in a text position at all, so it proves NO
+  COLLATERAL DAMAGE, not that the fix works.** The suite's per-entry emission assertions are the
+  witness. A differential over a corpus that cannot reach the changed path is an unproven gate.
+
+### A lane claim checked and partly corrected
+
+`g-impl1-when-body-same-line-statement-after-cell-write-dropped-s495` was filed as *"0 diagnostics"*.
+Reading **all three** diagnostic fields shows `W-PROGRAM-SPA-INFERRED` and `E-DG-002` DO fire — the
+claim survives only because they fire **identically on the WORKING two-line form**, so nothing
+distinguishes the drop. More useful than the correction: **the detection already exists.**
+`expression-parser.ts:3567` documents a *"statement boundary not detected"* guard, and
+`captureTrailingContentWarnings` deliberately HOLDS it so `ast-builder` prints it only when nothing
+handled the trailing statements — exactly this case. It reaches the **console**, never a diagnostic
+field, and is wired for a §5.2.3 handler value but **not for a `when … changes` body at all**. So the
+fix is smaller than *build a statement splitter*. Raising it to a diagnostic is **newly-rejecting** and
+owes a migration measurement → bryan's.
+
+### Six gaps filed, and the one that is the next action
+
+4 HIGH + 1 MED + 1 HIGH map-free. The lead one is PICKUP item 1:
+`g-impl1-map-method-on-non-ident-receiver-raw-both-paths-s495` — **path-independent**, so the
+§42.2.4 unblock is **PARTIAL**. Three of the six are **map-free** defects found while narrowing this
+one (the same-line drop; `set[K] = ["a"]` building a plain ARRAY so every membership test answers
+false; `class:hit=@o.f` reading a cell literally named `"o.f"`).
+
+### Naming divergence — recorded, deliberately NOT fixed
+
+The lane named itself **S495** (branch `fix/s495-…`, six gap ids tagged `NEW S495 (lane)`) while the
+session is registered **S494** (`hand-off-494.md`, `S494-peter-adipdesk.md`) — and its own test file
+is `map-method-in-text-path-s494.test.js`. Both numbers are in landed artifacts. **Not renamed:** the
+ids are merged, and post-hoc renaming costs more than it buys. Recorded here so a future boot grepping
+EITHER number finds the whole arc. **The S495 gaps and the S494 session are one lane.**
+
+### Still bryan's at this wrap
+
+The §47.13 static-asset floor; §42.2.4 on a bracket operand (**now blocked on the non-ident-receiver
+HIGH, not on the one #2493 closed** — his note was amended, `scrml-support` `e87a3af`); `is`
+precedence vs `typeof`/arithmetic; the #2436 MED; and 8 of the 9 OWED markers.
