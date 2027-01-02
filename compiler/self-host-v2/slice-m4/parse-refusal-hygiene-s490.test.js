@@ -1480,8 +1480,12 @@ describe("s492-gen-head — a line-leading bare variant `.K` or regular expressi
   // `?.`, `?` or `:` continues the expression on the line above" follows from that and is no limit (its Hazard names `/`
   // as a joining line start; its last sentence, with §14.12.6.2, has a `/` after `as` separated by a line break begin a
   // regular expression). So a no-group head `-> e.⏎type as⏎.K` / `-> e.⏎type as⏎/re/` was cut at `as`: its body read as
-  // code, the `yield` refused again, the markup's E-SCOPE-001 lost. Both tokens come from the lexer only where an operand
-  // is wanted (regexAllowedAfter), so the head cannot have ended there. pa-ruled S490-gen-refusal-extent-own-braces.
+  // code, the `yield` refused again, the markup's E-SCOPE-001 lost. Both tokens come from the lexer only where
+  // regexAllowedAfter says the token before does not end a value: after an Ident, a literal, a `)` / `]` / `}` or a value
+  // keyword the `/` is division and the `.` a member dot, so the head is never stretched there. After a `>` closing a type
+  // argument or a non-value keyword like `not` the head CAN be complete, yet a line-leading `/re/` / `.K` is still taken
+  // into it: right with a body (pinned below, r3), and on a BODYLESS (malformed) head an ACCEPTED trade-off — a following
+  // regex / bare-variant statement is swallowed (pinned below). pa-ruled S490-gen-refusal-extent-own-braces.
   const OKE = "function okE() -> int { const bad: int = \"s\"; return 1; }";
   const T031 = "E-TYPE-031@\"s\"";
   const Q = "E-SCOPE-001@undeclaredQ";
@@ -1517,6 +1521,41 @@ describe("s492-gen-head — a line-leading bare variant `.K` or regular expressi
     whole(`function* g() -> Tape<int>\n.K ${B}`);
     whole(`function* g() -> x +\n.K ${B}`);
     whole(`function* g() -> x ?\n.K ${B}`);
+  });
+});
+
+describe("s492-gen-head r3 (#2490 S239 r2 review F1) — a regex line after a COMPLETE head (`>`, `not`), across blank lines and comments, with flags", () => {
+  // regexAllowedAfter is true after `>` (GreaterThan) and after every non-value keyword, `not` included, so a head that
+  // is complete at the line break — `-> Tape<int>`, `-> int | not` — still takes a line-leading RegexLit. With a body
+  // after it that is the right reading (one head, as on one line); these pin it (the review's S1: no regex after `>` /
+  // `not`; S4: a regex only after a keyword, `*` or `?`). The arm has no line-distance test (S2: only on the very next
+  // line) and no spelling test (S3: unflagged only).
+  const OKE = "function okE() -> int { const bad: int = \"s\"; return 1; }";
+  const T031 = "E-TYPE-031@\"s\"";
+  const Q = "E-SCOPE-001@undeclaredQ";
+  const R = (decl) => P(`\${\n${decl}\n${OKE}\n}\n<p>\${undeclaredQ}</p>`);
+  const B = "{\n  yield 1;\n}";
+  const whole = (decl) => expect(shown(R(decl)).sort()).toEqual([UNS + "@" + decl, Q, T031].sort());
+  test("S1 / S4 — after a `>` closing a type argument and after `not`, a regex line with a body is one head", () => {
+    whole(`function* g() -> Tape<int>\n/re/ ${B}`);
+    whole(`function* g() -> int | not\n/re/ ${B}`);
+  });
+  test("S2 — a blank line, or a comment on its own line, between `as` and the regex line: still one head (whitespace)", () => {
+    whole(`function* g() -> x as\n\n/re/ ${B}`);
+    whole(`function* g() -> x as\n// c\n/re/ ${B}`);
+    whole(`function* g() -> x as\n/* c */\n/re/ ${B}`);
+  });
+  test("S3 — a FLAGGED regex line `/re/gi` is one head too", () => {
+    whole(`function* g() -> x as\n/re/gi ${B}`);
+  });
+  test("the accepted trade-off: on a BODYLESS (malformed) head ending in `>`, a following regex statement is swallowed into the refusal", () => {
+    // function* g() -> Tape<int>⏎/re/.test("s") ? f() : h(); — the refusal runs through the statement, so the
+    // E-SCOPE-001 at `f` and `h` is not reported (base: refused at the head and at `/re/`, both kept). The line start
+    // cannot see that no body follows; a generator declaration with no body is malformed. Same as `-> Tape<int>⏎.K;`.
+    const d = `function* g() -> Tape<int>\n/re/.test("s") ? f() : h();\nconst zz: int = undeclaredZ;`;
+    expect(shown(R(d)).sort()).toEqual([
+      UNS + `@function* g() -> Tape<int>\n/re/.test("s") ? f() : h()`, "E-SCOPE-001@undeclaredZ", Q, T031,
+    ].sort());
   });
 });
 
