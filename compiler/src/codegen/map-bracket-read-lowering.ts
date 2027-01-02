@@ -14,8 +14,8 @@
 // The STRING pipeline holds no ExprNode. Its `@`-ref rewrite turns `@m` into
 // `_scrml_reactive_get("m")` and leaves everything after it verbatim, so every
 // §59 access became a RAW operation on the runtime map's internal
-// representation — which is a tagged PLAIN object with no methods on it. Two
-// silent-wrong shapes, BOTH at exit 0 with no diagnostic:
+// representation — which is a tagged PLAIN object with no methods on it. Three
+// shapes, ALL at exit 0 with no diagnostic:
 //
 //   - `@m[k]` → a raw property read, ALWAYS `undefined`, so a PRESENT key read
 //     as absent (`g-impl1-map-bracket-read-raw-outside-functions-s491`);
@@ -38,7 +38,11 @@
 //     body statement / a block event-handler body statement that is not a bare
 //     `@cell = expr` — a `const` declaration, an `if (…) {…}`),
 //   - `emit-expr.ts emitEscapeHatch` (an arrow event-handler body),
-//   - `emit-each.ts rewriteAtCellAccess` (an `<each>` row `if=` / row text).
+//   - `emit-each.ts rewriteAtCellAccess` (an `<each>` row `if=` / row text),
+//   - `rewrite.ts rewriteTemplateAttrValue` (a quoted attribute TEMPLATE,
+//     `title="n=${@m.size}"` — S495),
+//   - `emit-bindings.ts` Form-4 call-ref (an UNPARENTHESIZED `class:` directive,
+//     `class:flag=@m.has(k)` — S495; the parenthesized spelling goes structured).
 //
 // ⚑ PARSE, DON'T SCAN. The input here is already JS-shaped (this runs as the
 // LAST client pass, after every scrml form is lowered — the same position and
@@ -51,7 +55,11 @@
 //
 // §59.7 is NOT this module's business: `@m[k] = v` on a map cell is refused at
 // type-check (`type-system.ts`, `E-MAP-BRACKET-WRITE`), long before codegen. This
-// module simply never wraps a target, so that refusal is untouched.
+// module simply never wraps a target, so that refusal is untouched. (That refusal
+// does NOT reach a write nested inside a text statement — measured identical on
+// base, filed as
+// `g-impl1-map-bracket-write-nested-in-a-text-statement-unrefused-s495`. The
+// target-spine marking below is what keeps THIS pass out of it either way.)
 // ---------------------------------------------------------------------------
 
 import { parseWhole } from "./string-equality-lowering.ts";
