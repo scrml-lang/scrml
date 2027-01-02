@@ -1482,10 +1482,12 @@ describe("s492-gen-head — a line-leading bare variant `.K` or regular expressi
   // regular expression). So a no-group head `-> e.⏎type as⏎.K` / `-> e.⏎type as⏎/re/` was cut at `as`: its body read as
   // code, the `yield` refused again, the markup's E-SCOPE-001 lost. Both tokens come from the lexer only where
   // regexAllowedAfter says the token before does not end a value: after an Ident, a literal, a `)` / `]` / `}` or a value
-  // keyword the `/` is division and the `.` a member dot, so the head is never stretched there. After a `>` closing a type
-  // argument or a non-value keyword like `not` the head CAN be complete, yet a line-leading `/re/` / `.K` is still taken
-  // into it: right with a body (pinned below, r3), and on a BODYLESS (malformed) head an ACCEPTED trade-off — a following
-  // regex / bare-variant statement is swallowed (pinned below). pa-ruled S490-gen-refusal-extent-own-braces.
+  // keyword the `/` is division and the `.` a member dot, so THIS arm never stretches the head there (the line-start
+  // list's own `.` entry does: `-> int⏎.K;`, `-> { a: int }⏎.K;` are swallowed whole, as at base). After a `>` closing a
+  // type argument or a non-value keyword (`-> void`, the realistic case; `not`) the head CAN be complete, yet a
+  // line-leading `/re/` / `.K` is still taken into it: right with a body (pinned below, r3), and on a BODYLESS
+  // (malformed) head an ACCEPTED trade-off — a following regex / bare-variant statement is swallowed (pinned below).
+  // pa-ruled S490-gen-refusal-extent-own-braces.
   const OKE = "function okE() -> int { const bad: int = \"s\"; return 1; }";
   const T031 = "E-TYPE-031@\"s\"";
   const Q = "E-SCOPE-001@undeclaredQ";
