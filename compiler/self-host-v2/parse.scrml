@@ -12755,7 +12755,7 @@ ${
     }
 
     // A line that begins at toks[j] with no group open goes on with the head when the line before ends in a token
-    // that wants more (`!`, `:`, `|`, `&`, `,`, `=`, `.`, `<`, `(`, a `->`) or the line begins with one that
+    // that wants more (`!`, `:`, `|`, `&`, `,`, `=`, `.`, `<`, `(`, `-`, a `->`) or the line begins with one that
     // continues a head (`{` — a body written on its own line —, `->`, `!`, `|`, `&`, `<`, `:`, `=`, `.`, `?`,
     // `(`, `route`), or with a bare-variant token `.K` or a regular-expression literal (s492-gen-head). §7.2.2 rule 4:
     // "a line break SHALL NOT end, continue or separate a statement … it is whitespace to the grammar of an accepted
