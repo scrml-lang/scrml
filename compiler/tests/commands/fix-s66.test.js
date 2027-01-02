@@ -8911,6 +8911,11 @@ describe("§38x s490-fix-s66-grants — refuse-only: written sequences as base, 
       sub(t([e(0, "x")], { structural: { kind: "wrap" } }), t([e(0, "x")])),
       sub(null, t([])),
     ]).toEqual([true, true, false, false, false, false, false]);
+    // the write backstop (impl#1's write events read a write the use walk does not classify): a locked cell has none (base's
+    // lock decision reads them), so it fires on a DERIVED tape — `.length.toLocaleString()` is a write to impl#1 (not a
+    // PURE method of a member path), a used-up read to the walk
+    const Dv = P(`<xs>: string[] = []\nconst <ys>: string[] = @xs.filter((t) => t != "a")\n\${ function add() { @xs = [...@xs, "b"] } }\n<button onclick=add()>add</button>\n<p>\${@ys.length.toLocaleString()}</p>`);
+    refusedLocked("an impl#1-only write of a derived tape", Dv, "impl#1's write events read a write of `@ys`", "ys");
     // LOW-1 (the r13 review): the caught-value code's distinguishing inputs — a host-thrown value holding a program object
     // (D21a), a DOM node (D21b), a builtin function caught and stored (D11a): each a site
     const cr = FIX_S66.cellReachSiteJs;
