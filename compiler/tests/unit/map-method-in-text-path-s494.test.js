@@ -300,6 +300,51 @@ ${DECLS}
 });
 
 // ---------------------------------------------------------------------------
+// §3.5 — the two MARKUP-ATTRIBUTE text positions the §59 lowering never reached
+// ---------------------------------------------------------------------------
+
+describe("§3.5 the markup-attribute text positions", () => {
+  // Found by enumerating the class rather than the reported rows, and NOT in the dispatch brief's
+  // list. Both were raw for the METHOD surface AND for the bracket READ — i.e. the residual of
+  // g-impl1-map-bracket-read-raw-outside-functions-s491 in these two positions:
+  //   - a quoted attribute TEMPLATE (`title="n=${@m.size}"`) never met any §59 lowering;
+  //   - an UNPARENTHESIZED `class:` directive took the call-ref route, while the PARENTHESIZED
+  //     spelling of the SAME directive took the structured route and lowered — two spellings of one
+  //     directive disagreeing.
+  const PAGE = `<program>
+${DECLS}
+<p id="gate" if=@bans.has("u1")>GATED</p>
+<p id="show" show="@bans.size > 0">SHOWN</p>
+<p id="cls" class:hit=@bans.has("u1")>CLS</p>
+<p id="clsparen" class:hit=(@bans.has("u1"))>CLSP</p>
+<p id="txt" title="n=\${@bans.size}">TXT:\${@bans.getOr("u1", "none")}:\${@bans.size}:\${@bans["u1"]}</p>
+</program>`;
+
+  let js = null;
+  test("compiles and mounts", async () => {
+    ({ js } = await mount(PAGE));
+    expect(document.querySelector("#txt")).not.toBeNull();
+  }, 60000);
+
+  test("no RAW map-cell access survives anywhere in the output", () => {
+    expect(js).not.toMatch(/_scrml_cs_reactive_get\("bans"\)\s*(?:\.\w|\[)/);
+  });
+
+  test("an `if=` gate on a method", () => { expect(document.querySelector("#gate")).not.toBeNull(); });
+  test("a `show=` gate on `.size`", () => { expect(document.querySelector("#show").style.display).not.toBe("none"); });
+  test("a `class:` directive on a method — BOTH spellings agree", () => {
+    expect(document.querySelector("#cls").className).toBe("hit");
+    expect(document.querySelector("#clsparen").className).toBe("hit");
+  });
+  test("a quoted attribute TEMPLATE reads `.size`", () => {
+    expect(document.querySelector("#txt").getAttribute("title")).toBe("n=1");
+  });
+  test("interpolated row text: a method, `.size` and a bracket READ", () => {
+    expect(document.querySelector("#txt").textContent).toBe("TXT:spam:1:spam");
+  });
+});
+
+// ---------------------------------------------------------------------------
 // §4 — the emitted text: assert the method RUNS
 // ---------------------------------------------------------------------------
 

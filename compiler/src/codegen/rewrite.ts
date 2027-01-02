@@ -3828,7 +3828,14 @@ export function rewriteTemplateAttrValue(value: string): TemplateAttrResult {
       // S470 (review F1 audit) — the interpolation is emitted as code: lower a `.variant` read.
       // S491 (§45.1, §45.4) — and its `==` / `!=`, before the tag reads (client Pass 18 → 19 order).
       // Text that does not parse is left as it was: E-ERROR-002 refuses such an interpolation.
-      result += `\${${rewriteVariantTagReads(lowerEqualityOps(rewriteAtRefTokens(seg.text, reactiveVars), { onUnparsed: "keep", absentEqual: true }))}}`;
+      // §59 (S495) — and its map / set CELL access, LAST, mirroring the client pass order
+      // (18 equality → 19 variant tags → 20 map access). Without this a quoted attribute
+      // template was a text position the §59 lowering never reached at all: `title="n=${@m.size}"`
+      // emitted a RAW `_scrml_cs_reactive_get("m").size` (`undefined`, a plausible wrong answer),
+      // `${@m.has(k)}` a raw call that THROWS during render, and `${@m[k]}` a raw property read —
+      // the residual of g-impl1-map-bracket-read-raw-outside-functions-s491 in this position.
+      // Gap: g-impl1-map-method-raw-call-in-text-path-s494.
+      result += `\${${lowerMapCellBracketReads(rewriteVariantTagReads(lowerEqualityOps(rewriteAtRefTokens(seg.text, reactiveVars), { onUnparsed: "keep", absentEqual: true })), _rewriterMapCellNames, _rewriterSetCellNames)}}`;
       continue;
     }
     const q = seg.text;
