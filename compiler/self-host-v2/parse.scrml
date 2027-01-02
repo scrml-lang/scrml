@@ -12758,18 +12758,27 @@ ${
     // that wants more (`!`, `:`, `|`, `&`, `,`, `=`, `.`, `<`, `(`, a `->`) or the line begins with one that
     // continues a head (`{` — a body written on its own line —, `->`, `!`, `|`, `&`, `<`, `:`, `=`, `.`, `?`,
     // `(`, `route`), or with a bare-variant token `.K` or a regular-expression literal (s492-gen-head). §7.2.2 rule 4:
-    // "a line break SHALL NOT end, continue or separate a statement … it is whitespace to the grammar" — a line
-    // start reads as it would on the line above. Its "a line that starts with an operator, `.`, `?.`, `?` or `:`
-    // continues the expression on the line above" is what follows from that, not a limit on it: its Hazard names
-    // `/` as a joining line start, and its last sentence (with §14.12.6.2) has a `/` after `as` separated by
-    // whitespace, a LINE BREAK or a comment begin a regular expression, as a separated `.` begins the cast's bare
-    // variant. So `-> e.⏎type as⏎.K`, `-> x as⏎.K`, `-> e.⏎type as⏎/re/`, `-> x as⏎/re/` are each one head, the
-    // same as written on one line (a `/re/` after `as` is no cast target — malformed, refused as one head). Both
-    // tokens are safe to take on sight: the lexer emits a bare variant `.K` or a RegexLit only where its
-    // regexAllowedAfter says the token before it cannot end a value (lex.scrml, `.SawBareVariant` /
-    // `.SawRegexSlash`) — an operand is wanted, so the head cannot have ended at the line break; after a complete
-    // head (`-> x⏎/re/`) the lexer reads the `/` as division instead, never a RegexLit. (Rule 4's binary operators
-    // as line starts — `+`, `*`, `%`, `/` after a name — are not all here: g-boot-gen-head-line-binary-op-s492.)
+    // "a line break SHALL NOT end, continue or separate a statement … it is whitespace to the grammar of an accepted
+    // program" — a line start reads as it would on the line above. Its "a line that starts with an operator, `.`,
+    // `?.`, `?` or `:` continues the expression on the line above" is what follows from that, not a limit on it: its
+    // Hazard names `/` as a joining line start, and its last sentence (with §14.12.6.2) has a `/` after `as`
+    // separated by whitespace, a LINE BREAK or a comment begin a regular expression, as a separated `.` begins the
+    // cast's bare variant. So `-> e.⏎type as⏎.K`, `-> x as⏎.K`, `-> e.⏎type as⏎/re/`, `-> x as⏎/re/` are each one
+    // head, the same as written on one line (a `/re/` after `as` is no cast target — malformed, refused as one head).
+    // Both tokens are taken on sight, with no previous-token test: the lexer emits a bare variant `.K` or a RegexLit
+    // only where its regexAllowedAfter says the token before it does not end a value (lex.scrml, `.SawBareVariant` /
+    // `.SawRegexSlash`). After an Ident, a literal, a `)` / `]` / `}` or a value keyword (`true`, `this`, …) that
+    // holds — the `/` is division and the `.` a member dot, never a RegexLit or a `.K`, so the head is never
+    // stretched there (`-> x⏎/re/` is division: g-boot-gen-head-line-binary-op-s492). But it does NOT mean the head
+    // cannot have ended at the line break: a `>` closing a type argument (`-> Tape<int>`) and a non-value keyword
+    // (`-> int | not`) end a complete head, and regexAllowedAfter is true after both, so a line-leading `/re/` or
+    // `.K` there is taken into the head. With a body after it that is right (`-> Tape<int>⏎/re/ { … }` is one head,
+    // as on one line). On a BODYLESS head — malformed: a generator declaration needs a body — a following statement
+    // that starts with a regex or a bare variant is swallowed into the refusal (`function* g() -> Tape<int>⏎
+    // /re/.test("s") ? f() : h();` loses the E-SCOPE-001 at `f` and `h`; `-> Tape<int>⏎.K;` likewise). That is an
+    // ACCEPTED trade-off of malformed input: telling the two apart needs the body's absence, which the line start
+    // cannot see. (Rule 4's other joining line starts — `+`, `*`, `%`, `/` as division, `&&`, `||`, `??`, `==`, …
+    // — are not all here: g-boot-gen-head-line-binary-op-s492.)
     fn genHeadGoesOn(tp: TP, j: int) -> boolean {
         const p: PTok = tp.toks[j - 1];
         const x: PTok = tp.toks[j];
