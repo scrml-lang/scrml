@@ -6,6 +6,7 @@ import type { ExprNode } from "../types/ast.ts";
 import { collectMarkupNodes } from "./collect.ts";
 import { getNodes } from "./collect.ts";
 import { rewriteTemplateAttrValue, rewriteReactiveRefs, rewriteVariantTagReads } from "./rewrite.js";
+import { lowerMapCellBracketReads } from "./map-bracket-read-lowering.ts";
 import { dataAttrWriteGuard, guardedAttrWrite, quotedUrlAttrNeedsGuard, urlGuardTarget, wrapUrlGuard } from "./url-attr-guard.ts";
 import type { EncodingContext } from "./type-encoding.ts";
 import type { CompileContext } from "./context.ts";
@@ -439,7 +440,18 @@ export function lowerClassDirectiveCondition(
     const rawArgs = fnArgs.join(", ");
     const callExpr = rawArgs ? `${fnName}(${rawArgs})` : `${fnName}()`;
     // S470 (review F1 audit) — a call-ref is emitted as code: lower a `.variant` value read in its args.
-    const rewrittenCall = rewriteVariantTagReads(rewriteReactiveRefs(callExpr) as string);
+    // §59 (S495) — and its map / set CELL access. An UNPARENTHESIZED map-method
+    // directive (`class:flag=@m.has(k)`) arrives HERE as a call-ref, not as the
+    // Form-3 expr above, so it never met emit-expr's method lowering: it emitted a
+    // RAW `_scrml_reactive_get("m").has(k)` that throws at wire time, while the
+    // PARENTHESIZED spelling `class:flag=(@m.has(k))` took Form 3 and lowered
+    // correctly — two spellings of one directive disagreeing.
+    // Gap: g-impl1-map-method-raw-call-in-text-path-s494.
+    const rewrittenCall = lowerMapCellBracketReads(
+      rewriteVariantTagReads(rewriteReactiveRefs(callExpr) as string),
+      ctx.mapVarNames,
+      ctx.setVarNames,
+    );
     const callRefs: string[] = [];
     const refRe = /@([A-Za-z_$][A-Za-z0-9_$]*)/g;
     let refMatch: RegExpExecArray | null;
@@ -997,7 +1009,18 @@ export function emitBindings(ctx: CompileContext): string[] {
           const callExpr = rawArgs ? `${fnName}(${rawArgs})` : `${fnName}()`;
           // Rewrite any @var references in the call args to _scrml_reactive_get() calls
           // S470 (review F1 audit) — a call-ref is emitted as code: lower a `.variant` value read in its args.
-    const rewrittenCall = rewriteVariantTagReads(rewriteReactiveRefs(callExpr) as string);
+          // §59 (S495) — and its map / set CELL access. An UNPARENTHESIZED map-method
+          // directive (`class:flag=@m.has(k)`) arrives HERE as a call-ref, not as the
+          // Form-3 expr above, so it never met emit-expr's method lowering: it emitted a
+          // RAW `_scrml_reactive_get("m").has(k)` that throws at wire time, while the
+          // PARENTHESIZED spelling `class:flag=(@m.has(k))` took Form 3 and lowered
+          // correctly — two spellings of one directive disagreeing.
+          // Gap: g-impl1-map-method-raw-call-in-text-path-s494.
+          const rewrittenCall = lowerMapCellBracketReads(
+            rewriteVariantTagReads(rewriteReactiveRefs(callExpr) as string),
+            bindingsMapVarNames,
+            bindingsSetVarNames,
+          );
           // Collect reactive dep names from raw args (before rewrite)
           const callRefs: string[] = [];
           const refRe = /@([A-Za-z_$][A-Za-z0-9_$]*)/g;

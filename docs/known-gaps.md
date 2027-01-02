@@ -37550,7 +37550,7 @@ NOT name, both found while fixing it and filed separately below: `lowerParenthes
 mis-reads a CALL paren, and the braceless `if … ; else …` refusal in a `when` body was PRE-EXISTING
 and not key-specific (`rewriteBlockBody` cut at the `;`) — #2433's review filed that as new; it was not.
 
-<!-- @gap id=g-impl1-map-method-raw-call-in-text-path-s494 sev=HIGH status=open locus=compiler/src/codegen/map-bracket-read-lowering.ts(lowerMapCellBracketReads lowers READS only — no method twin) prov=lane:s494-is-not-operand-extent;probe:s494-pa-verify -->
+<!-- @gap id=g-impl1-map-method-raw-call-in-text-path-s494 sev=HIGH status=resolved resolved-by=s495-map-method-text-path locus=compiler/src/codegen/map-bracket-read-lowering.ts(lowerMapCellBracketReads lowered READS only — no method twin) prov=lane:s494-is-not-operand-extent;probe:s494-pa-verify;lane:s495-map-method-text-path;spec:§59.6;spec:§59.7;spec:§59.12;test:compiler/tests/unit/map-method-in-text-path-s494.test.js -->
 ### g-impl1-map-method-raw-call-in-text-path-s494 — impl#1: a map cell's METHOD (`.has`, `.size`) in the string text path emits a raw call on the runtime map's representation, and the statement silently fails to complete — `NEW S494 (lane); HIGH; open`
 
 **Verified by the PA directly, on main `51fdc3e3e`**, not taken from the lane report. A page with
@@ -37567,6 +37567,222 @@ method in a `when` body or any string text path. Direction: a method-lowering tw
 lowering. This is the gap that `is-operand-extent.ts` defers to when it declines a presence test whose
 operand ends in a bracket index — lowering presence there would turn a loud refusal into a live page
 that dies.
+
+⚡ **What the original entry did NOT record, found while fixing it and WORSE than the reported
+shape: `.size` does not throw — it ANSWERS.** `.size` is a MEMBER read, not a call, so there is no
+"is not a function" to trip over: the raw `_scrml_cs_reactive_get("bans").size` is `undefined`,
+`undefined > 0` is simply `false`, and the body COMPLETES with a plausible wrong answer and no
+console error at all. Measured on main `52fa8a71d`: `if (@bans.size > 0) { @r = "SOME" } else { @r =
+"NONE" }` answered **`"NONE"`** in a `when` body against `"SOME"` in a `function` body, on a map with
+one entry. That is the case an author cannot possibly notice — unlike a method call, which at least
+leaves a `scrml subscriber error:` line in the console. A third shape also surfaced: in an `<each>`
+row `if=` the throw is NOT inside a subscriber, so it escapes and the WHOLE PAGE fails to mount.
+
+**RESOLVED S495 (`s495-map-method-text-path`).** Pass 20 now lowers the METHOD surface and the
+`.size` member alongside the bracket read, in the same acorn pass and with the same target-spine
+protection. The root hypothesis in the dispatch brief held: the locus was
+`map-bracket-read-lowering.ts`, which had no method twin. What the fix adds beyond a twin is that it
+is NOT a copy: `compiler/src/codegen/map-surface-lowering.ts` (new) owns `MAP_METHOD_HELPERS`, the
+§59.12 set vocabulary and the `.size` template as ONE text generator, and `emit-expr.ts` now renders
+through it too — so the structured and text paths cannot answer differently for the same source. A
+second registry (`_rewriterSetCellNames`) carries the SET cells, so the set-native spellings win for
+a set receiver exactly as they do in `emitCall`. Measured fn vs `when` after the fix: has
+BANNED/BANNED, **size SOME/SOME**, getOr SPAM/SPAM, set `.has` NOPE/NOPE, insert TWO/TWO, keys
+u2/u2. `compiler/tests/unit/map-method-in-text-path-s494.test.js` = **92 pass / 0 fail** on the fix
+and **20 pass / 65 fail** with the pre-fix lowering swapped back in, so it catches the CLASS (every
+`MAP_METHOD_HELPERS` entry + `.size` + the set vocabulary, in a `when` body, an arrow handler, a
+block handler, an `<each>` row `if=` and row text) and not the instance.
+
+**Two further text positions were found by enumerating the class rather than the reported rows, and
+are closed by the same change** — both were raw for the METHOD surface AND for the bracket READ, so
+this also closes the residual of `g-impl1-map-bracket-read-raw-outside-functions-s491` in them.
+(1) A quoted attribute TEMPLATE (`title="n=${@m.size}"`) met NO §59 lowering at all:
+`rewriteTemplateAttrValue` now ends its interpolation pipeline with the pass, mirroring the client
+order 18 → 19 → 20. (2) An UNPARENTHESIZED `class:flag=@m.has(k)` took the §5.5.2 Form-4 call-ref
+route and emitted a raw call that throws at WIRE time, while the PARENTHESIZED
+`class:flag=(@m.has(k))` took Form 3 and lowered correctly — two spellings of ONE directive
+disagreeing; fixed at BOTH call-ref sites (the shared `lowerClassDirectiveCondition` and the
+un-converged inline copy in `emitBindings`).
+
+Corpus emit-differential over the tracked corpus (3,247 sources / 9,071 artifacts): **no differences**
+— 0 diagnostic changes, 0 artifact content diffs, 0 syntax deltas. The tracked corpus does not
+exercise a map-cell method in a text position at all, so that result is a COLLATERAL-DAMAGE proof,
+not a proof of the fix; the fix itself is witnessed by the suite's emission assertions.
+
+⚑ The unblock of
+`g-impl1-is-given-bracket-operand-refused-s494` is PARTIAL, by measurement: a method on a DIRECT
+cell receiver is now safe, but a method on a NESTED receiver (`@nest["a"].has("b")`) is still a raw
+call on BOTH paths — filed as `g-impl1-map-method-on-non-ident-receiver-raw-both-paths-s495`.
+
+<!-- @gap id=g-impl1-map-method-on-non-ident-receiver-raw-both-paths-s495 sev=HIGH status=open locus=compiler/src/codegen/emit-expr.ts(mapCellBareName — requires `objNode.kind === "ident"`, so a nested / call-result receiver is not classified)+compiler/src/codegen/map-bracket-read-lowering.ts(directCellGetterName — mirrors it deliberately) prov=lane:s495-map-method-text-path;spec:§59.6;spec:§59.12;test:compiler/tests/unit/map-method-in-text-path-s494.test.js(§7) -->
+### g-impl1-map-method-on-non-ident-receiver-raw-both-paths-s495 — impl#1: a map/set method or `.size` whose RECEIVER is not a bare cell ident (a nested bracket read, a method result) stays a RAW operation — on BOTH paths — `NEW S495 (lane); HIGH; open`
+
+Found while closing `g-impl1-map-method-raw-call-in-text-path-s494`, and deliberately NOT folded into
+it: this one is **path-independent**, so fixing it in the text path alone would have re-opened the
+very divergence that gap is about. Measured on the FIXED tree, emitted byte-for-byte IDENTICALLY in a
+`function` body and in a `when` body (pinned both ways by §7 of the suite above):
+
+```
+<nest>: [string: [string: string]] = ["a": ["b": "bb"]]
+if (@nest["a"].has("b")) { @r = "Y" } else { @r = "N" }
+→ _scrml_map_get(_scrml_cs_reactive_get("nest"), "a").has("b")     // raw `.has` on a map VALUE
+```
+
+`@r` is never written: the inner value IS a map object with no `.has` on it, so the call throws and
+(in a subscriber) is caught and logged. The `.size` variant is the silent one again —
+`@tags.intersect(@more).size` emits `_scrml_map_from_entries(…).size`, which is `undefined`, so a
+size comparison answers a plausible WRONG ANSWER with no error at all. Measured: `@r = "I" +
+@tags.intersect(@more).size` rendered `"Iundefined"` in both a function and a `when` body.
+
+Root, re-derived: `emit-expr.ts mapCellBareName` classifies a map receiver by NAME, which requires an
+ident — the inner map-ness of `@nest["a"]` is a VALUE type no name-set can see. Direction: make the
+classifier chain-aware in ONE place and let both paths inherit it (the text path already renders
+through the shared `map-surface-lowering.ts`). The runtime makes this cheap and safe: the
+`_scrml_map_*` helpers degrade GRACEFULLY on a non-map receiver (`_scrml_map_get` returns null rather
+than throwing), so lowering a receiver that turns out not to be a map yields `not`, not a crash.
+
+⚡ **This is what REMAINS of the block on `g-impl1-is-given-bracket-operand-refused-s494`.** That gap
+records the method-call hazard as its reason for staying refused. After S495 a presence test whose
+operand ends in a bracket index is safe beside a method on a DIRECT cell receiver, but NOT beside one
+on a nested receiver — so the unblock is partial, and a ruling should know which half is open.
+
+<!-- @gap id=g-impl1-when-body-same-line-statement-after-cell-write-dropped-s495 sev=HIGH status=open locus=compiler/src/codegen/rewrite.ts(rewriteBlockBody — a bare `@cell = expr` takes the structured route and the REST of its line goes with it) prov=lane:s495-map-method-text-path;probe:s495-marker-survival-in-emitted-bundle -->
+### g-impl1-when-body-same-line-statement-after-cell-write-dropped-s495 — impl#1: in a `when … changes` body, everything written on the SAME LINE after a `@cell = expr` is SILENTLY DROPPED — `NEW S495 (lane); HIGH; open`
+
+Not a map defect — found while measuring one, then narrowed until no map was left in it. In a
+`when @go changes { … }` body, with `<n> = 0` and `<r> = ""`, measured by compiling and grepping the
+whole client bundle for a marker string that occurs ONLY in the trailing statement:
+
+```
+@n = @n if (@n == 0) { @r = "MARKA" } else { @r = "MARKB" }      0 diagnostics   MARKA absent — DROPPED
+@n = @n + 1 if (@n == 1) { @r = "MARKA" } else { @r = "MARKB" }  0 diagnostics   MARKA absent — DROPPED
+@n = @n @r = "MARKA"                                             0 diagnostics   MARKA absent — DROPPED
+@n = @n ⏎ if (@n == 0) { @r = "MARKA" } else { @r = "MARKB" }    0 diagnostics   MARKA present — OK
+```
+
+So it is the LINE, not the content: the identical source split across two lines emits both statements
+and answers correctly, and so does the one-line form inside a `function` body. The emitted `when` body
+is just `_scrml_cs_reactive_set("n", _scrml_cs_reactive_get("n"));` — the `if`, its braces and BOTH
+arms are simply absent from the build. Exit 0, no diagnostic, no console error: an author who writes a
+guard after a cell write on one line gets a page where the guard does not exist.
+
+⚡ And the behaviour is INCONSISTENT with itself: when the RHS is a bare LITERAL the same shape is
+REFUSED loudly instead — `@n = 1 if (@n == 1) { … }` and `@r = "x" if (…) { … }` both fire
+`E-CODEGEN-INVALID-LOGIC` and emit nothing. One trailing-content shape refuses and another vanishes,
+which is the clearest possible sign the line is not being split before the route is chosen.
+
+A bare `@cell = expr` statement in a `when` body takes the STRUCTURED route rather than the text route,
+and the rest of its line goes with it. Sibling of the PRE-EXISTING braceless `if … ; else …` drop
+recorded under `g-impl1-when-body-is-not-literal-key-null-only-s491` (there `rewriteBlockBody` cut at
+the `;`); this one needs no `;` and keeps its braces, so it is a distinct instance of the same
+statement-splitting seam. Direction: split a `when` body into statements ONCE, by reading it, before
+deciding which route each statement takes — and refuse, loudly, any residue a route cannot account for.
+A DROPPED statement must never be silent. The same split serves the `on mount` / block-handler bodies.
+
+⚑ PA addendum (S495, verified independently of the lane): **the detection already exists and is
+one wire short of being a diagnostic.** `expression-parser.ts:3567` documents a "statement boundary not
+detected — trailing content would be silently dropped" guard, and `captureTrailingContentWarnings`
+deliberately HOLDS that warning so `ast-builder.js` prints it *only when nothing handles the trailing
+statements* — i.e. exactly this case. Two measured limits on it: it reaches the **console**, never
+`result.errors` / `result.warnings` / `result.lintDiagnostics` (all three read on each repro above:
+the only entries are `W-PROGRAM-SPA-INFERRED` and `E-DG-002`, which fire identically on the WORKING
+two-line form, so no diagnostic distinguishes the drop), and it is wired for a §5.2.3 event-handler
+value but **not for a `when … changes` body at all** — no console warning is printed for any repro
+above. So the fix is smaller than "build a statement splitter": the guard that already knows is not
+consulted on this path, and when consulted it whispers. Raising it to a diagnostic is newly-rejecting
+and owes a migration measurement.
+
+<!-- @gap id=g-impl1-set-element-list-literal-builds-an-array-s495 sev=HIGH status=open locus=compiler/src/type-system.ts(a `set[K]` state-decl accepts an ARRAY literal initializer)+compiler/src/codegen/emit-logic.ts(emits `_scrml_deep_reactive([…])` for it) prov=lane:s495-map-method-text-path;spec:§59.12 -->
+### g-impl1-set-element-list-literal-builds-an-array-s495 — impl#1: `set[K] = ["a"]` is accepted and builds a plain ARRAY, so every membership test on the cell answers FALSE — `NEW S495 (lane); HIGH; open`
+
+§59.12 is normative and explicit: **"Empty literal `[:]`** (the §59 map's empty literal). There is
+**NO distinct set literal** — seed via `.add`."* An element-list initializer for a `set[K]` cell is
+therefore not a spelling the language has. It is accepted anyway, with ZERO diagnostics:
+
+```
+<tags>: set[string] = ["t1"]
+→ _scrml_cs_reactive_set("tags", _scrml_deep_reactive(["t1"]));     // a plain ARRAY, not a map
+```
+
+The cell is named in `collectSetVarNames`, so `@tags.has("t1")` lowers CORRECTLY to
+`_scrml_map_has(_scrml_cs_reactive_get("tags"), "t1")` — and answers **false**, because the value is an
+array and not the `{ __scrml_map, … }` object the helper reads. `.size` answers `undefined`. Both
+paths agree (this is a declaration defect, not an emission-path one), and a page built on it looks
+entirely healthy: the set is simply always empty. Found while writing the S495 suite — the first draft
+seeded its sets this way and every set case failed in the `function` body too, which is how the
+declaration, not the lowering, turned out to be at fault.
+
+Direction: refuse it. The annotation says `set[K]`; an array-literal initializer for it is a type
+error (`E-MAP-LITERAL-MALFORMED` is the nearest existing code, §59.11) and the message should name the
+`[:]` + `.add` seeding the SPEC prescribes. A silently-empty set is the worst available outcome.
+
+<!-- @gap id=g-impl1-map-bracket-write-nested-in-a-text-statement-unrefused-s495 sev=HIGH status=open locus=compiler/src/type-system.ts(E-MAP-BRACKET-WRITE — not reached for a write nested inside a text-path statement) prov=lane:s495-map-method-text-path;spec:§59.7 -->
+### g-impl1-map-bracket-write-nested-in-a-text-statement-unrefused-s495 — impl#1: `@m[k] = v` nested inside an `if` in a `when` body escapes E-MAP-BRACKET-WRITE and silently LOSES the write — `NEW S495 (lane); HIGH; open`
+
+§59.7 is normative: bracket-WRITE is **banned at every level** (`E-MAP-BRACKET-WRITE`). It is enforced
+for the bare statement and in a `function` body, and NOT enforced one level down in a text-path
+statement. Measured on main `52fa8a71d` AND on the S495 tree — byte-identical, so PRE-EXISTING and
+untouched by that fix:
+
+```
+when @go changes { if (@r == "") { @bans["k"] = "v" } }        // zero diagnostics
+→ (_scrml_m => (_scrml_cs_reactive_set("bans", _scrml_cs_reactive_get("bans")), _scrml_m))(
+     _scrml_cs_reactive_get("bans")["k"] = "v");
+```
+
+That assigns a property on the runtime map's internal representation — NOT its storage — so the write
+is silently LOST, and the wrapper then re-sets the cell to its unchanged self (so even the reactive
+notification reports no change). By contrast `function f() { @bans["k"] = "v" }` fires
+`E-MAP-BRACKET-WRITE` and `when @go changes { @bans["k"] = "v" }` is refused. Who pays: an author who
+writes the banned form under a guard and is told nothing. Direction: the §59.7 gate must see the write
+wherever it is nested — the refusal is the feature, and a position-dependent ban is not a ban.
+(§6 of `compiler/tests/unit/map-method-in-text-path-s494.test.js` pins the current bytes, so a fix
+moves a test that says what it is pinning and why.)
+
+<!-- @gap id=g-impl1-map-literal-argument-in-a-text-statement-refused-s495 sev=MED status=open locus=compiler/src/codegen/rewrite.ts(a `[k: v]` map literal inside a text-path statement — E-CODEGEN-INVALID-LOGIC) prov=lane:s495-map-method-text-path;spec:§59.3 -->
+### g-impl1-map-literal-argument-in-a-text-statement-refused-s495 — impl#1: a `[k: v]` map LITERAL inside a text-path statement is refused (`E-CODEGEN-INVALID-LOGIC`) — `NEW S495 (lane); MED; open`
+
+§59.3 makes `["z": "zz"]` a map literal. Inside a text-path statement it is refused:
+
+```
+when @go changes { const v = @bans.insertAll(["z": "zz"]) }     → E-CODEGEN-INVALID-LOGIC, no output
+```
+
+Identical on main `52fa8a71d`, so PRE-EXISTING and not caused by the S495 method lowering — which is
+also how narrow this is: of the 18 §59 / §59.12 surface entries exercised in that exact position, 17
+lower cleanly and ONLY the map-literal ARGUMENT refuses. The bare-assignment spelling
+`@bans = @bans.insertAll(["z": "zz"])` takes the structured route and compiles. MED, not HIGH: this is
+a LOUD refusal of valid source, not a silent wrong. Direction: the `:`-bearing literal needs the same
+treatment in a text statement that it gets in a decl initializer — most likely the depth-1 entry-colon
+disambiguation (§59.3) not being applied on this route.
+
+<!-- @gap id=g-impl1-class-directive-dotted-at-path-reads-a-nonexistent-cell-s495 sev=HIGH status=open locus=compiler/src/codegen/emit-bindings.ts(lowerClassDirectiveCondition — Form 1 strips the `@` and uses the WHOLE dotted name as the cell key) prov=lane:s495-map-method-text-path;spec:§5.5.2 -->
+### g-impl1-class-directive-dotted-at-path-reads-a-nonexistent-cell-s495 — impl#1: `class:flag=@obj.field` reads a cell literally NAMED "obj.field", so the class never toggles — `NEW S495 (lane); HIGH; open`
+
+Found while closing the map-method text-path gap and verified to be **map-INDEPENDENT**, which is why
+it is filed separately. §5.5.2 Form 1 takes a `@`-prefixed class-directive value, strips the `@`, and
+uses the REST VERBATIM as the reactive key — including the dots. Form 2 (the dotted-path form) splits
+a root key off the path, but only for a name with NO `@`. Measured, happy-dom, both on one page:
+
+```
+<o> = { f: true }
+<p class:hit=@o.f>OBJ</p>    → _scrml_cs_reactive_get("o.f")     className = ""    (expected "hit")
+<p class:hit=@o>CTL</p>      → _scrml_cs_reactive_get("o")       className = "hit"  (the control)
+```
+
+`"o.f"` is not a registered cell, so the read is `undefined`, the condition is falsy, and the class is
+never applied — exit 0, no diagnostic, and a page that simply renders unstyled. `emit-expr.ts` already
+documents this exact hazard for synth cells ("an unregistered key → undefined at runtime →
+REGRESSION"); this callsite reproduces it for every dotted `@` path. The map spelling
+`class:flag=@m.size` lands in the same hole (`_scrml_cs_reactive_get("m.size")`), which is how it was
+found, but an ordinary object field shows it has nothing to do with §59. Direction: Form 1 must split
+the dotted path exactly as Form 2 does — read the ROOT cell and apply the path to its value — or route
+the whole value through the structured `emitExprField` path the PARENTHESIZED spelling already takes
+(`class:flag=(@o.f)` is the workaround, and it works today).
+
+⚡ Also noted at that locus, not a defect on its own: the §5.5.2 Form-4 (call-ref) lowering exists
+TWICE — once in `lowerClassDirectiveCondition` and once inlined in `emitBindings` — so a fix to one
+does not reach the other. S495 had to patch both. Converging them is a separate cleanup.
 
 <!-- @gap id=g-impl1-is-given-bracket-operand-refused-s494 sev=MED status=open locus=compiler/src/codegen/is-operand-extent.ts(declines a presence test whose operand ends in a bracket index) prov=lane:s494-is-not-operand-extent;spec:§42.2.4 -->
 ### g-impl1-is-given-bracket-operand-refused-s494 — impl#1: `expr is given` / `is some` / `is not not` on a bracket-index operand is REFUSED in the text path, against §42.2.4 — `NEW S494 (lane); MED; open`

@@ -4965,23 +4965,29 @@ function rewriteAtCellAccess(text: string): string {
   return eachMapBracketReads(eachVariantTagReads(out));
 }
 
-/** The per-file map/set cell-name registry published by rewrite.ts (lazy require). */
-function eachRewriterMapCellNames(): ReadonlySet<string> | null {
+/** The per-file map/set cell-name registries published by rewrite.ts (lazy require). */
+function eachRewriterMapCellNames(): { maps: ReadonlySet<string> | null; sets: ReadonlySet<string> | null } {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const { rewriterMapCellNames } = require("./rewrite.ts") as { rewriterMapCellNames: () => ReadonlySet<string> | null };
-  return rewriterMapCellNames();
+  const { rewriterMapCellNames, rewriterSetCellNames } = require("./rewrite.ts") as {
+    rewriterMapCellNames: () => ReadonlySet<string> | null;
+    rewriterSetCellNames: () => ReadonlySet<string> | null;
+  };
+  return { maps: rewriterMapCellNames(), sets: rewriterSetCellNames() };
 }
 
-/** rewrite.ts §59.6 Pass 20, on the row text path (lazy require: emit-each ↔ rewrite import order). */
+/** rewrite.ts §59 Pass 20, on the row text path (lazy require: emit-each ↔ rewrite import order). */
 function eachMapBracketReads(code: string): string {
-  if (!code || !code.includes("[")) return code;
-  const names = eachRewriterMapCellNames() ?? _eachMapSetNames?.maps ?? null;
+  // A row needs a `[` for a bracket read and a `.` for a method / `.size`.
+  if (!code || (!code.includes("[") && !code.includes("."))) return code;
+  const published = eachRewriterMapCellNames();
+  const names = published.maps ?? _eachMapSetNames?.maps ?? null;
+  const setNames = published.sets ?? _eachMapSetNames?.sets ?? null;
   if (!names || names.size === 0) return code;
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { lowerMapCellBracketReads } = require("./map-bracket-read-lowering.ts") as {
-    lowerMapCellBracketReads: (c: string, n: ReadonlySet<string> | null) => string;
+    lowerMapCellBracketReads: (c: string, n: ReadonlySet<string> | null, s?: ReadonlySet<string> | null) => string;
   };
-  return lowerMapCellBracketReads(code, names);
+  return lowerMapCellBracketReads(code, names, setNames);
 }
 
 /** rewrite.ts `rewriteVariantTagReads`, required lazily (emit-each ↔ rewrite import order). */
