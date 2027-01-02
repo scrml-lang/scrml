@@ -119,7 +119,7 @@ import { splitBlocks } from "../block-splitter.js";
 import { tokenizeLogic, tokenizeError } from "../tokenizer.ts";
 import { buildAST } from "../ast-builder.js";
 import { parseExprToNode, deepEqualExprNode, captureTrailingContentWarnings, hasLostTrailingContent, parseStatements, esTreeToExprNode, guardCallArmsRaw } from "../expression-parser.ts";
-import { exprGuardArmBodies } from "../guard-arm-bodies.ts";
+import { exprGuardArmBodies, guardArmBodiesOf } from "../guard-arm-bodies.ts";
 import { buildImportGraph, resolveModulePathNative, isStdlibImport } from "../module-resolver.js";
 import { parseComponentBody } from "../component-expander.ts";
 import { sliceTemplateText } from "../interpolation-extent.ts";
@@ -136,6 +136,7 @@ import { fixLoops, LOOP_RULES } from "./fix-loops.js";
 import { writeScratchProject, errorSeverityCodes, scratchRefusalReason } from "./fix-verify-shared.js";
 import { bootParseFile, bootWhy } from "./fix-s66-boot.js";
 import { compileScrml } from "../api.js";
+import { parse as acornParse } from "acorn";
 // s489-fix-s66-fu3-r6: impl#1's own arm readers (`astArmBinders`) — the raw-arm lowering's split / parse, its arm
 // lexer, and the markup `<match>` arm parser
 import { parseMatchArm, splitMultiArmString } from "../codegen/emit-control-flow.ts";
@@ -2859,6 +2860,16 @@ function placedSplitArrows(raw, source) {
   return out;
 }
 
+/**
+ * Put impl#1's default tokenizers back in `buildAST`'s module (a `{}` override set installs each default and the
+ * build's end restores them). Exported for the §38w(18) pin.
+ */
+export function restoreBuildAstTokenizers() {
+  try {
+    captureTrailingContentWarnings(() => buildAST(splitBlocks("restore.scrml", ""), {}));
+  } catch { /* an empty build does not throw; if it did, there is nothing more to restore with */ }
+}
+
 function frontEndMemo(filePath, source) {
   const key = `${filePath}\u0000${source}`;
   if (FRONT_END_MEMO.has(key)) return FRONT_END_MEMO.get(key);
@@ -2882,6 +2893,10 @@ function frontEndMemo(filePath, source) {
     }).result;
   } catch {
     r = null;
+    // #2411 r2 NIT-1: impl#1's `buildAST` restores its default tokenizers only when the build RETURNS, so a
+    // throwing build left the recording wrapper installed (inert once `sink` is null, but installed for every
+    // later build in the process). An empty build given `{}` installs the defaults and restores them.
+    restoreBuildAstTokenizers();
   } finally {
     sink = null;
   }
@@ -2938,12 +2953,107 @@ function compiledReading(filePath, source, auxSources) {
       process.stdout.write = saved.out; process.stderr.write = saved.err;
     }
     const codes = [...(r.errors ?? []), ...(r.warnings ?? [])].map((d) => d?.code).filter((c) => typeof c === "string" && !SHAPE_LINT_CODES.has(c)).sort();
-    return { codes, errs: errorSeverityCodes(r) };
+    const errs = errorSeverityCodes(r);
+    // s490-fix-s66-grants-r5: every JS artifact of the compile (the program that runs — hostRebindSiteJs reads it),
+    // labelled by the source it came from relative to the scratch project (outputJsArtifacts). r14: read on its own —
+    // a throw there leaves `codes` / `errs` (base's reading, which base's verify reads) as they are, and is UNREAD
+    // (every locked-sequence reader of the JS refuses)
+    let art;
+    try { art = compileJsArtifacts(r, dir); } catch { art = { js: [], unread: ["(the compile's JS artifacts could not be read)"] }; }
+    return { codes, errs, js: art.js, unread: art.unread };
   } catch {
     return null;
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+/**
+ * s492-fix-s66-grants-r8 NIT: the output keys of impl#1's per-file output record (`CgFileOutput`, codegen/index.ts, plus
+ * nothing api.js adds), CLOSED: each is a JS artifact (`"js"` — a string, or a Map of strings for `workerBundles`) or
+ * text that holds no program code the browser or the server runs from this record (`"text"`: the source path, the page
+ * HTML — impl#1 wires every handler from `clientJs` — the CSS, the source maps). A key not listed here, or a JS key whose
+ * value is neither a string, absent, nor a Map of strings, is UNREAD: compiledReading reports it in `unread` and every
+ * reader of the JS refuses (fail closed). A unit test (§38x (38)) fails when `CgFileOutput` gains a key this list lacks.
+ * These are the PER-FILE records only; the compile result's own keys (top-level chunks, …) are RESULT_KEY_CLASSES (r9).
+ */
+export const OUTPUT_KEY_CLASSES = Object.freeze({
+  serverJs: "js", clientJs: "js", libraryJs: "js", toolJs: "js", testJs: "js", machineTestJs: "js", workerBundles: "js",
+  sourceFile: "text", html: "text", css: "text", clientJsMap: "text", serverJsMap: "text",
+});
+
+/**
+ * Every JS artifact of a compile's `outputs` (Map: source path → output record): `{ js: [{ label, code, key }], unread }`.
+ * `key` is the output key the artifact came from (`serverJs`, `clientJs`, `workerBundles`, …) — the structured field a
+ * reader classifies by (r7 LOW-3); `label` (the source path relative to `dir`, the key, a worker's name) is for messages
+ * only — a file path may spell `(serverJs`. `unread`: `"<path> (<key>)"` for each key OUTPUT_KEY_CLASSES does not
+ * classify, or a JS key holding a value of no known shape (r8 NIT — fail closed).
+ */
+export function outputJsArtifacts(outputs, dir = "") {
+  const js = [];
+  const unread = [];
+  for (const [fp, out] of outputs ?? []) {
+    const rel = dir ? relative(dir, String(fp)) : String(fp);
+    for (const [k, v] of Object.entries(out ?? {})) {
+      const cls = Object.hasOwn(OUTPUT_KEY_CLASSES, k) ? OUTPUT_KEY_CLASSES[k] : null;
+      if (cls === "text") continue;
+      if (cls === null) { unread.push(`${rel} (${k})`); continue; }
+      if (v === null || v === undefined) continue;
+      if (typeof v === "string") { js.push({ label: `${rel} (${k})`, code: v, key: k }); continue; }
+      if (v instanceof Map && [...v.values()].every((x) => typeof x === "string")) {
+        for (const [name, x] of v) js.push({ label: `${rel} (${k}) ${name}`, code: x, key: k });
+        continue;
+      }
+      unread.push(`${rel} (${k})`);
+    }
+  }
+  return { js, unread };
+}
+
+/**
+ * s492-fix-s66-grants-r9 (the r8 review's NIT-1): the keys of impl#1's compile RESULT (`compileScrml`'s return, api.js),
+ * CLOSED like OUTPUT_KEY_CLASSES — r8 called its reading closed but read only `outputs`, and with `<program mcp>` (which
+ * turns on `emitPerRoute`) program code also ships in the top-level per-route chunks. Each key is:
+ *   `outputs`        the per-file records (outputJsArtifacts);
+ *   `chunks`         per-route chunk descriptors — each one's `payloadJs` is CLIENT JS (program code: cell setup, mounts,
+ *                    server-fn fetch stubs);
+ *   `runtimeSource`  the shared runtime — NOT read: `assembleRuntime` joins impl#1's fixed runtime chunks by name (the
+ *                    tree-shake picks which, never their text), so it holds no program text; a program function it calls
+ *                    it reaches through a value the program's own (read) artifacts hand it;
+ *   `chunksBootJs`   the chunk activation script — NOT read, for the same reason: `buildChunksBootJs` (emit-html.ts) is a
+ *                    fixed template whose only program-derived part is DATA (`window._SCRML_CHUNKS = <manifest JSON>` —
+ *                    route → role → chunk URL); it calls no program function, and the chunk it injects is read (`chunks`).
+ *                    §38x (39) pins it: two programs' boot scripts differ only in that JSON. (Read as program JS it would
+ *                    refuse every `<program mcp>` tape for the runtime's own `window._SCRML_CHUNKS =` write — a host
+ *                    rebind the program does not make.);
+ *   `meta`           everything else: diagnostics, paths, flags, JSON projections (batch plan, manifests, graphs, token
+ *                    set), the result's own helper functions — no JS that runs.
+ * An unlisted key is UNREAD (fail closed, as for an output key): a compile whose result gains one refuses every tape.
+ */
+const RESULT_META_KEYS = ["errors", "warnings", "lintDiagnostics", "fileCount", "artifactsWritten", "outputDir", "durationMs", "runtimeFilename", "chunksBootFilename", "hashedAssets", "serverModules", "sqliteDatabases", "dbAuthoritative", "clientAssets", "gatheredFiles", "clientHelperSources", "batchPlan", "batchPlanJson", "reachabilityRecord", "reachabilityRecordJson", "engineGraphJson", "blockAnalyses", "tokenSetJson", "authGraph", "chunksManifest", "chunksManifestJson", "mcpAutoActivated", "mcpMode", "mcpEmitPerRouteAutoFlipped", "redact", "redactSource"];
+export const RESULT_KEY_CLASSES = Object.freeze({
+  outputs: "outputs", chunks: "chunks", chunksBootJs: "runtime", runtimeSource: "runtime",
+  ...Object.fromEntries(RESULT_META_KEYS.map((k) => [k, "meta"])),
+});
+
+/**
+ * Every JS artifact of a compile RESULT `r` (RESULT_KEY_CLASSES): the per-file outputs' (outputJsArtifacts) and each
+ * chunk's `payloadJs` (key `chunks`, client-side) — `{ js, unread }`. A key the classes lack, or `chunks` of no known
+ * shape (not a Map; a chunk without a string `payloadJs`), is UNREAD.
+ */
+export function compileJsArtifacts(r, dir = "") {
+  const { js, unread } = outputJsArtifacts(r?.outputs, dir);
+  for (const [k, v] of Object.entries(r ?? {})) {
+    const cls = Object.hasOwn(RESULT_KEY_CLASSES, k) ? RESULT_KEY_CLASSES[k] : null;
+    if (cls === null) { unread.push(`(compile result ${k})`); continue; }
+    if (cls !== "chunks" || v === null || v === undefined) continue;
+    if (!(v instanceof Map)) { unread.push(`(compile result ${k})`); continue; }
+    for (const [ck, c] of v) {
+      if (c && typeof c.payloadJs === "string") js.push({ label: `(chunks) ${c.filename ?? ck}`, code: c.payloadJs, key: k });
+      else unread.push(`(compile result ${k}) ${ck}`);
+    }
+  }
+  return { js, unread };
 }
 
 /** The codes alone (compiledReading), or null. */
@@ -3508,6 +3618,42 @@ function codeMentions(obj) {
 }
 
 /**
+ * The `@name` occurrences a parsed reading HOLDS, per name (s490-fix-s66-grants-r2): as code (codeMentions — an
+ * identifier, a write node's target, a guard arm's), and in a text the walks read themselves (a literal's `raw` —
+ * its text, a template's interpolations; an escape hatch's `raw`, which they parse; an ESTree literal / template
+ * piece; a markup text / string-literal / comment / `?{}` query). Another node's raw string inside the reading is
+ * NOT counted — it is a text of its own (a copy of a reading counted here, or a text no reading holds). A raw text
+ * whose every occurrence of a name one reading holds is read in full, for that name, by that reading.
+ */
+function readingCounts(obj) {
+  const out = codeMentions(obj);
+  const add = (s) => { for (const nm of mentionsIn(String(s ?? ""))) out.set(nm, (out.get(nm) ?? 0) + 1); };
+  const seen = new WeakSet();
+  const visit = (n) => {
+    if (!n || typeof n !== "object" || seen.has(n)) return;
+    seen.add(n);
+    if (Array.isArray(n)) { for (const x of n) visit(x); return; }
+    if (n.kind === "lit" || n.kind === "escape-hatch") add(n.raw);
+    else if (n.kind === "text" || n.kind === "string-literal" || n.kind === "comment") add(n.value);
+    else if (n.kind === "sql") add(n.query);
+    else if (n.type === "Literal" && typeof n.value === "string") add(n.raw ?? n.value);
+    else if (n.type === "TemplateElement") add(n.value?.raw);
+    for (const [k, v] of Object.entries(n)) if (k !== "span" && v && typeof v === "object") visit(v);
+  };
+  visit(obj);
+  return out;
+}
+
+/** The names of a raw text some occurrence of which no reading in `readings` holds (readingCounts; the max over readings). */
+function unheldNames(text, readings) {
+  const want = new Map();
+  for (const nm of mentionsIn(String(text ?? ""))) want.set(nm, (want.get(nm) ?? 0) + 1);
+  if (want.size === 0) return [];
+  const counts = readings.map(readingCounts);
+  return [...want].filter(([nm, k]) => !counts.some((c) => (c.get(nm) ?? 0) >= k)).map(([nm]) => nm);
+}
+
+/**
  * impl#1's raw-string → parsed-reading pairs: the node keys holding a parse of THAT raw string (and
  * nothing else). From ast-builder.js — its own pairing `BODY_TOP_TRAIL_STRING_FIELD` (`expr` →
  * `exprNode`, `condition` → `condExpr`, `iterable` → `iterExpr`, `init` → `initExpr`, `value` →
@@ -3527,6 +3673,57 @@ const KIND_READINGS_OF = { "function-decl": { raw: ["body"] } };
 function readingsOf(n, key) {
   const keys = KIND_READINGS_OF[n.kind]?.[key] ?? READINGS_OF[key] ?? [];
   return keys.map((rk) => n[rk]).filter((c) => c && typeof c === "object");
+}
+
+/** impl#1's `when` body nodes: `when … changes { }` (when-effect), `when message …` (when-message, when-worker-<event>). */
+const WHEN_BODY_KINDS = /^when-(?:effect|message|worker-[\w-]+)$/;
+
+/**
+ * Every raw text impl#1 holds on a node, paired with the parsed readings of it (s490-fix-s66-grants-r2 1(a) — the
+ * enumeration, measured over every `.scrml` in the repo: each node kind / key whose string holds an `@name`).
+ * READINGS_OF / KIND_READINGS_OF (a parse of the same text), and: a `when` body (`bodyRaw` → `bodyExpr`, its FIRST
+ * statement only — the use walk reads `bodyRaw` itself); a guard arm's `handler` → `handlerExpr`; a mutation's
+ * `args` → `argExprs`; a `variable-ref`'s `name` → `exprNode`; a component definition's `raw` → `defChildren`; an
+ * `<each>` / `<match>` / engine body (`bodyRaw` / `armsRaw` / `rulesRaw`) → its parsed children; an engine's
+ * derived text → `derivedExprNode`; an `if=` on each / match / engine (`ifRaw`) → `ifCond`; a markup shorthand /
+ * re-parsed arm body → `children`; an exported function's `export-decl` `raw` → the `function-decl` impl#1
+ * synthesizes beside it from the same text (`fnAt`: start:end|raw → that node). A text with no pair here — an
+ * engine's `openerEffect`, a channel watch arm's `bodyRaw`, a match block's `onExprRaw`, an `html-fragment`'s
+ * `content`, a refinement type's text, any kind impl#1 adds later — has no reading: a mention there is one no walk
+ * reads (the use walk refuses it; the write backstop counts its events on their own).
+ */
+const TEXT_READINGS_EXTRA = {
+  "*": { handler: ["handlerExpr"], args: ["argExprs", "argsExpr"], name: ["exprNode"] },
+  "component-def": { raw: ["defChildren"] },
+  "each-block": { bodyRaw: ["bodyChildren", "templateChildren"], ifRaw: ["ifCond"] },
+  "match-block": { armsRaw: ["armBodyChildren"], ifRaw: ["ifCond"] },
+  "engine-decl": { rulesRaw: ["bodyChildren"], derivedExprText: ["derivedExprNode"], ifRaw: ["ifCond"] },
+  markup: { shorthandBodyRaw: ["children"], _reparseEachArmBodyRaw: ["children"] },
+};
+function textReadingsOf(n, key, fnAt) {
+  const out = readingsOf(n, key);
+  const extra = WHEN_BODY_KINDS.test(n.kind ?? "") && key === "bodyRaw" ? ["bodyExpr"] : (TEXT_READINGS_EXTRA[n.kind]?.[key] ?? TEXT_READINGS_EXTRA["*"][key] ?? []);
+  for (const rk of extra) if (n[rk] && typeof n[rk] === "object" && !out.includes(n[rk])) out.push(n[rk]);
+  if (n.kind === "export-decl" && key === "raw" && n.span && fnAt) {
+    const f = fnAt.get(`${n.span.start}:${n.span.end}|${n.raw}`);
+    if (f) out.push(f);
+  }
+  return out;
+}
+
+/** function-decl nodes of a tree by `start:end|raw` (an exported function's synthesized twin of its `export-decl`). */
+function functionDeclsAt(root) {
+  const out = new Map();
+  const seen = new WeakSet();
+  const visit = (n) => {
+    if (!n || typeof n !== "object" || seen.has(n)) return;
+    seen.add(n);
+    if (Array.isArray(n)) { for (const x of n) visit(x); return; }
+    if (n.kind === "function-decl" && n.span && typeof n.raw === "string") out.set(`${n.span.start}:${n.span.end}|${n.raw}`, n);
+    for (const [k, v] of Object.entries(n)) if (k !== "span" && v && typeof v === "object") visit(v);
+  };
+  visit(root);
+  return out;
 }
 
 /**
@@ -5312,6 +5509,53 @@ function lexicalMentions(src, name) {
 }
 
 /**
+ * The locked-sequence readers' mentions (r14: lexicalMentions above stays base's, unchanged — the int decision reads
+ * it): lexicalMentions, except that a spread `...@name` IS one (s490-fix-s66-grants-r2 1(c): skipping every
+ * `.`-preceded mention dropped it, so a span's mention count fell short by one per spread and a statement impl#1's
+ * reading never saw could hide behind it).
+ */
+export function tapeLexicalMentions(src, name) {
+  const s = String(src ?? "");
+  const re = new RegExp(`@${name.replace(/\$/g, "\\$")}(?![\\w$])`, "g");
+  const member = (at) => s[at - 1] === "." && s.slice(Math.max(0, at - 3), at) !== "...";
+  return [...s.matchAll(re)].map((m) => m.index).filter((at) => !(at > 0 && (isIdChar(s[at - 1]) || member(at))) && !inLineComment(s, at));
+}
+
+/**
+ * tapeLexicalMentions of EVERY name in one scan: Map name → its offsets (the same offsets, in order, as
+ * `tapeLexicalMentions(src, name)` — an `@` followed by the longest identifier is exactly where `@name(?![\w$])` matches).
+ */
+export function lexicalMentionsByName(src) {
+  const s = String(src ?? "");
+  const member = (at) => s[at - 1] === "." && s.slice(Math.max(0, at - 3), at) !== "...";
+  const out = new Map();
+  // inLineComment, once per LINE: the offset of the line's first `//` outside a quote (inLineComment's own scan, run to
+  // the line's end) — a mention is in a comment exactly when it stands after it. The matches come in order: linear.
+  let lineEnd = -1;
+  let commentAt = Infinity;
+  for (const m of s.matchAll(/@([A-Za-z_$][\w$]*)/g)) {
+    const at = m.index;
+    if (at > lineEnd) {
+      const start = s.lastIndexOf("\n", at - 1) + 1;
+      lineEnd = s.indexOf("\n", at);
+      if (lineEnd < 0) lineEnd = s.length;
+      commentAt = Infinity;
+      let q = null;
+      for (let i = start; i < lineEnd; i++) {
+        const ch = s[i];
+        if (q) { if (ch === "\\") i++; else if (ch === q) q = null; continue; }
+        if (ch === '"' || ch === "'" || ch === "`") q = ch;
+        else if (ch === "/" && s[i + 1] === "/" && s[i - 1] !== ":") { commentAt = i; break; }
+      }
+    }
+    if ((at > 0 && (isIdChar(s[at - 1]) || member(at))) || commentAt < at) continue;
+    if (!out.has(m[1])) out.set(m[1], []);
+    out.get(m[1]).push(at);
+  }
+  return out;
+}
+
+/**
  * Text that could be a §49 loop head impl#1 does not read — `for (cond)` (no `;`, no `of` / `in`) or a
  * body-first `for { … }` (S469 loops; what the loop rules write). impl#1 builds SOMETHING for it, but not
  * the loop, so the uses of a cell in such a file are not mechanical (a coarse superset: a false hit only
@@ -5396,6 +5640,2389 @@ export function decideIntCells(cells) {
     for (const m of g) out.set(m, { type: isInt.has(m) ? "int" : "number" });
   }
   return out;
+}
+
+// ---------------------------------------------------------------------------
+// Locked-sequence refusals — s490-fix-s66-grants; r14 (ruling:user-voice-scrml.md-S492-2447-refuse-only).
+//
+// impl#1 runs a legacy tape cell as an all-permissions JS array (§6.5). Base `scrml fix --s66` refuses every
+// WRITTEN legacy tape cell (its grants are CTX) and rewrites a never-written (or derived) one to a locked opener
+// with no grants (`<xs:T[]=…/>`). That lock is meaning-preserving only where EVERY use of the cell is seen and the
+// §66 tape behaves there as the JS array did — a use can write the tape with no write the lock decision reads
+// (`` t`${@xs}` `` whose tag pops, `JSON.stringify(@xs, rep)`, an `<each>` element mutated through an alias). So the
+// uses are read from impl#1's own tree of every project file (tapeUseEvents), a mention the tree does not account
+// for refuses (tapeCoverageMiss), and the readers below ONLY REFUSE: #2447 infers no grants, and for every input
+// its outcome is base's or a refusal (fixS66RefuseOnly). Grant inference for a written tape is a later PR on a closed
+// allow-list of JS forms (g-fix-s66-grants-compiled-js-reading-s492). A mention is classified by where the tape's
+// VALUE goes:
+//   write   a write (`@x = …`, `reset(@x)`, `@x.pop()` / `@x.shift()` as a statement, …) — a locked cell that this
+//           walk reads a write of is refused (the lock decision read none);
+//   safe    the value is used up where it stands (displayed, compared, tested, a `.length`, a
+//           non-mutating method whose result holds no element of it);
+//   elem    an element leaves the tape (an `<each>` / `for … of` binder, `...@x`, a callback's
+//           parameter, `map` / `filter` / `slice` results) — harmless when the element type is a scalar
+//           (a JS primitive cannot be shared), and otherwise refused wherever the project may mutate a value in
+//           place (inPlaceMutationSite, a text superset; cellReachSiteJs, the compiled JS);
+//   index   `@x[i]` — a map read in a used-up position; on a tape it is refused (out of range JS reads
+//           `undefined`, §66.12.8 traps);
+//   unsafe  everything else (the tape itself flows into a local, an argument, a return, another cell, an
+//           attribute; a JS mutating method, an index / `.length` / field write, `bind:`, a callback that
+//           receives the tape, …) — refused, with the reason.
+// ---------------------------------------------------------------------------
+
+/**
+ * Does the text before a `@x.pop()` end a statement (s490-fix-s66-grants-r2 4)? Nothing, or `;` `{` `}` `)` `else`
+ * `do` before it; or a line break after a token that cannot be continued — not an operator, `,` `.` `(` `[` `?` `:`,
+ * nor a keyword that takes an operand (`return`, `typeof`, `new`, `in`, `of` …: `return⏎@x.pop()` is one statement
+ * or two by ASI — in doubt, not a boundary).
+ */
+function stmtBoundaryBefore(before) {
+  const t = before.replace(/\s+$/, "");
+  if (t === "" || /(?:[;{})]|(?<![\w$])(?:else|do))$/.test(t)) return true;
+  return /\n[ \t\r]*$/.test(before) && !/(?:[-+*/%=<>&|^!~?:,.([]|(?<![\w$])(?:return|typeof|new|in|of|instanceof|await|yield|void|delete|case|throw|is|not))$/.test(t);
+}
+/** Does the text after a `@x.pop()` start a new statement? `;` `}` `)`, the end, or a line break before a token that cannot continue the expression. */
+function stmtBoundaryAfter(after) {
+  const t = after.replace(/^\s+/, "");
+  if (t === "" || /^[;})]/.test(t)) return true;
+  return /^[ \t\r]*\n/.test(after) && !/^(?:[-+*/%=<>&|^?:,.([`!~]|(?:in|of|instanceof|is|not)(?![\w$]))/.test(t);
+}
+
+/** Element types whose values are JS primitives in impl#1 (an element cannot be shared). */
+const TAPE_SCALAR_ELEMS = new Set(["string", "int", "integer", "number", "bool", "boolean"]);
+/** Non-mutating tape methods whose result is a primitive (never the tape or an element of it). */
+const TAPE_PRIM_METHODS = new Set(["some", "every", "join", "includes", "indexOf", "lastIndexOf"]);
+/** Of those, the ones that compare elements: JS by reference, §45 by value — scalar elements only. */
+const TAPE_COMPARE_METHODS = new Set(["includes", "indexOf", "lastIndexOf"]);
+/** Non-mutating tape methods whose result (or callback parameter) holds the tape's elements. */
+const TAPE_ELEM_METHODS = new Set(["map", "filter", "forEach", "concat", "slice", "reduce", "reduceRight"]);
+/** Callback methods → the most parameters the callback may take before one of them is the tape itself. */
+const TAPE_CALLBACK_PARAMS = new Map([["map", 2], ["filter", 2], ["forEach", 2], ["some", 2], ["every", 2], ["reduce", 3], ["reduceRight", 3]]);
+/*
+ * A host call's arguments HOLD the tape (s490-fix-s66-grants-r4 F-A — PA direction: constrain to the proven path). r3 read
+ * an argument of a named host call (`Math.max`, `console.log`, `String`, `alert` …) as used up, behind a scan for a
+ * declaration shadowing the name. Two review rounds each found a door through it (r2: a `JSON.stringify` replacer; r3:
+ * a REBINDING — `console.warn = (v) => v.pop()`, `Math.max = …`, `window.alert = …`, `self.Number = …`,
+ * `globalThis.console = …`, `Object.assign(console, …)`): a list of host calls that use the tape up is sound only if no
+ * program can rebind them, and a JS program can rebind any of them. So no host call is listed: every argument of every
+ * call this file does not classify as a tape method is held (an alias — the cell is refused where it leaves the
+ * analysis). What does not depend on a host binding stays: a `.length` / `.size` read, and the tape's own callback-free
+ * methods (TAPE_PRIM_METHODS) — those depend on `Array.prototype`, which `prototypeTouchSite` guards.
+ */
+/** Operators whose operands are used up (the result is a new value: a bool, a number, a string). */
+const TAPE_CONSUMING_BINARY = new Set(["==", "!=", "===", "!==", "<", "<=", ">", ">=", "+", "-", "*", "/", "%", "**",
+  "&", "|", "^", "<<", ">>", ">>>", "is", "is not", "instanceof", "in"]);
+/** A `for` head whose binder is a cell or a position / field of one (`@xs of …`, `const @xs in …`, `@xs[0] of …`): group 1 the cell. */
+export const FOR_CELL_BINDER = /^\s*(?:(?:const|let|var)\s+)?@([A-Za-z_$][\w$]*)(?![\w$])(?:\s*(?:\??\.\s*[A-Za-z_$][\w$]*|\[[^\]]*\]))*\s*(?:of|in)(?![\w$])/;
+const TAPE_CONSUMING_UNARY = new Set(["!", "-", "+", "~", "typeof", "void"]);
+/**
+ * Methods whose receiver — a value that is not one cell but may hold the tape (`[@xs]`, `c ? @xs : []`) — is used up:
+ * no callback, a primitive result holding no element of it (s490-fix-s66-grants-r2 2). Every other method (one that
+ * hands out an element — `at`, `find`, `slice`, `concat`, `flat`, `values` …; one that takes a callback — `map`,
+ * `forEach`, `reduce` …; one that compares the elements by reference — `includes`, `indexOf`, `lastIndexOf`: an
+ * element that IS the tape compares by reference in JS, by value under §45; any method not named here) holds it.
+ */
+const TAPE_RECEIVER_USED_UP = new Set(["join", "toString", "toUpperCase", "toLowerCase", "trim", "trimStart", "trimEnd",
+  "startsWith", "endsWith", "charAt", "charCodeAt", "padStart", "padEnd", "repeat", "substring", "toFixed", "toPrecision",
+  "localeCompare", "normalize", "search"]);
+
+const TC_CONSUMED = Object.freeze({ k: "consumed" });
+const TC_STMT = Object.freeze({ k: "stmt" });
+const TC_ITER = Object.freeze({ k: "iter" });
+const tcAlias = (where) => ({ k: "alias", where });
+const tcUsed = (tc) => tc.k === "consumed" || tc.k === "stmt";
+
+/**
+ * s490-fix-s66-grants-r5 (scalarLie): is an ExprNode in a tape's initializer a JS PRIMITIVE by construction — a literal
+ * (not an array / object literal: those are objects), a value of a primitive-producing operator (a comparison,
+ * arithmetic, `+`, `!` / `typeof` …), a template string, the tape's own `.length`? (An object a `string` tape holds can
+ * still be mutated through an `<each>` binder — impl#1 does not check a tape's element type.)
+ */
+function primitiveElement(e, n) {
+  if (!e || typeof e !== "object") return false;
+  switch (e.kind) {
+    case "lit": return true;
+    case "binary": return TAPE_CONSUMING_BINARY.has(e.op);
+    case "unary": return TAPE_CONSUMING_UNARY.has(e.op);
+    case "member": return e.property === "length" && !!e.object && e.object.kind === "ident" && e.object.name === `@${n}`;
+    default: return false;
+  }
+}
+/** An array literal whose elements are each a primitive by construction or the tape's own (`...@x`). */
+function primitiveArray(e, n, cellOf) {
+  return !!e && e.kind === "array" && Array.isArray(e.elements) && e.elements.every((z) => primitiveElement(z, n) || (z && z.kind === "spread" && cellOf(z.argument) === n));
+}
+
+/** A callback argument: a literal lambda (ExprNode or arrow escape hatch) and its parameter count, or null. */
+function tapeLambda(a) {
+  if (!a || typeof a !== "object") return null;
+  if (a.kind === "lambda" && Array.isArray(a.params)) return { params: a.params.length, node: a };
+  if (a.kind === "escape-hatch" && a.nativeKind === "ArrowFunctionExpression" && Array.isArray(a.params)) return { params: a.params.length, node: a };
+  return null;
+}
+
+/**
+ * Every mention of every cell in impl#1's tree of one file, classified for the locked-sequence refusals
+ * (see the section header): `{ name, cls, method?, why, span }`. `span` is the innermost
+ * non-expression node holding the mention whose span is a real extent of the file (as useEvents) — the
+ * coverage unit. Anything this walk does not name is `unsafe` BY CONSTRUCTION.
+ * cx: { filePath, source }
+ */
+export function tapeUseEvents(root, cx) {
+  const out = [];
+  const seen = new WeakSet();
+  const source = cx.source ?? "";
+  const fnAt = functionDeclsAt(root); // an `export-decl`'s raw text → the function-decl impl#1 synthesizes from it (textReadingsOf)
+  const spellMemo = new Map(); // a mutation node's owned text → { spelled, inExpr } (reactive-array-mutation)
+  const ev = (name, cls, x, extra = {}) => out.push({ name, cls, span: x.own, why: extra.why ?? "", ...extra });
+  const unsafeAll = (obj, why, x) => { for (const nm of deepMentions(obj)) ev(nm, "unsafe", x, { why }); };
+  const safeAll = (obj, why, x) => { for (const nm of deepMentions(obj)) ev(nm, "safe", x, { why }); };
+  const cellOf = (e) => (e && e.kind === "ident" && typeof e.name === "string" && /^@[A-Za-z_$][\w$]*$/.test(e.name) ? e.name.slice(1) : null);
+  const rootCell = (e) => { let c = e; while (c && (c.kind === "member" || c.kind === "index")) c = c.object; return cellOf(c); };
+
+  /** A callback argument of `.m(…)` on a tape: its body is read with `bodyTc`; anything else holds the tape. */
+  const callback = (a, m, bodyTc, x) => {
+    const lam = tapeLambda(a);
+    const max = TAPE_CALLBACK_PARAMS.get(m) ?? 2;
+    if (!lam) return { ok: false, why: `the callback of \`.${m}(…)\` is not a literal lambda (a function value receives the tape itself as its last argument)` };
+    if (lam.params > max) return { ok: false, why: `the callback of \`.${m}(…)\` takes ${lam.params} parameters (the last receives the tape itself)` };
+    lambda(lam.node, bodyTc, x);
+    return { ok: true };
+  };
+
+  /** A lambda value: an expression body flows where `bodyTc` says; a block body is statements. */
+  const lambda = (l, bodyTc, x) => {
+    const y = { ...x, inFn: true, ret: bodyTc };
+    if (l.kind === "lambda") {
+      const b = l.body;
+      if (b && b.kind === "expr" && b.value) return expr(b.value, bodyTc, y);
+      if (b && Array.isArray(b.stmts)) return visit(b.stmts, y, x.own, true);
+      return unsafeAll(l, "a lambda body impl#1 does not hold as an expression", x);
+    }
+    // an arrow escape hatch: its block body read with impl#1's statement parser
+    const r = parseRawStatements(l.bodyRaw ?? "");
+    if (r) return esStmts(r, y);
+    return unsafeAll(l.raw ?? l, "a lambda body impl#1's statement parser does not read", x);
+  };
+
+  /** `@n.m(args)` — a method call on the tape itself. */
+  const tapeMethod = (n, m, args, tc, x) => {
+    if (TAPE_PRIM_METHODS.has(m)) {
+      if (TAPE_CALLBACK_PARAMS.has(m)) {
+        const cb = callback(args[0], m, TC_CONSUMED, x);
+        if (!cb.ok) return ev(n, "unsafe", x, { why: cb.why });
+        // `.some(λ, thisArg)` / `.every(λ, thisArg)`: the callback's `this` — a method that takes a callback holds its other
+        // arguments (s490-fix-s66-grants-r3 1)
+        for (const a of args.slice(1)) expr(a, tcAlias(`an argument of \`.${m}(…)\` beside its callback`), x);
+      } else for (const a of args) expr(a, TC_CONSUMED, x); // `.join(sep)` / `.includes(v)` / `.indexOf(v, i)`: read, never kept
+      // a callback receives each element (it leaves the tape — `elem`); a compare holds none, but compares them
+      return ev(n, TAPE_CALLBACK_PARAMS.has(m) ? "elem" : TAPE_COMPARE_METHODS.has(m) ? "compare" : "safe", x, { method: m, why: `\`.${m}(…)\`` });
+    }
+    if (TAPE_ELEM_METHODS.has(m)) {
+      if (TAPE_CALLBACK_PARAMS.has(m)) {
+        if ((m === "reduce" || m === "reduceRight") && args.length !== 2) return ev(n, "unsafe", x, { why: `\`.${m}(…)\` without an initial value (JS throws on an empty tape)` });
+        const cb = callback(args[0], m, m === "filter" || m === "forEach" ? TC_CONSUMED : tcAlias(`the result of \`.${m}(…)\``), x);
+        if (!cb.ok) return ev(n, "unsafe", x, { why: cb.why });
+        for (const a of args.slice(1)) expr(a, tcAlias(`an argument of \`.${m}(…)\``), x);
+      } else if (m === "slice") {
+        // §66.12.8 rule 7: a negative position is refused / traps; JS counts from the end
+        if (!args.every((a) => a && a.kind === "lit" && a.litType === "number" && /^\d+$/.test(String(a.raw ?? a.value)))) {
+          return ev(n, "unsafe", x, { why: "`.slice(…)` with a position that is not a non-negative integer literal (§66.12.8 rule 7: no negative positions; JS counts from the end)" });
+        }
+      } else for (const a of args) expr(a, tcAlias(`an argument of \`.${m}(…)\``), x);
+      return ev(n, "elem", x, { method: m, why: `the result / callback of \`.${m}(…)\`` });
+    }
+    if ((m === "pop" || m === "shift") && args.length === 0) {
+      if (tc.k === "stmt") return ev(n, "write", x, { why: `\`.${m}()\`` });
+      return ev(n, "unsafe", x, { why: `the result of \`.${m}()\` is used (JS \`undefined\` on an empty tape, §66 \`not\`)` });
+    }
+    for (const a of args) expr(a, tcAlias(`an argument of \`.${m}(…)\``), x);
+    const js = { push: "`.append(x)`", unshift: "`.prepend(x)`", splice: "`.remove(i)` / `.insert(i, x)`" }[m];
+    if (js) return ev(n, "unsafe", x, { why: `\`.${m}(…)\` (E-TAPE-JS-METHOD under §66 — its spelling is ${js}, a rename this rule does not write)` });
+    return ev(n, "unsafe", x, { why: `\`.${m}(…)\` (a method whose §66.12 class is not mechanical)` });
+  };
+
+  /** `@n = value` (op `=`), mirroring the bootstrap's classifier (analyze.scrml seqEditShapeKey). */
+  const tapeWrite = (n, op, value, x) => {
+    if (op !== "=") { ev(n, "unsafe", x, { why: `a \`${op}\` write` }); return expr(value, TC_CONSUMED, x); }
+    if (!value || typeof value !== "object") return ev(n, "unsafe", x, { why: "a write whose value impl#1's tree does not hold" });
+    const els = value.kind === "array" && Array.isArray(value.elements) ? value.elements : null;
+    if (els && els.length >= 2 && els.filter((z) => z && z.kind === "spread").length === 1) {
+      const first = els[0]?.kind === "spread" && cellOf(els[0].argument) === n;
+      const last = els[els.length - 1]?.kind === "spread" && cellOf(els[els.length - 1].argument) === n;
+      if (first || last) {
+        const added = first ? els.slice(1) : els.slice(0, -1);
+        ev(n, "write", x, { why: first ? "`@x = [...@x, e]`" : "`@x = [e, ...@x]`" });
+        ev(n, "safe", x, { why: "the tape read by its own edit shape" });
+        for (const z of added) expr(z, tcAlias("an element written into a tape"), x);
+        return;
+      }
+    }
+    const c = value.kind === "call" && value.callee && value.callee.kind === "member" && !value.callee.optional && !value.optional ? value.callee : null;
+    if (c && cellOf(c.object) === n && guardCallArmsRaw(value) === null) {
+      const m = c.property;
+      const args = Array.isArray(value.args) ? value.args : [];
+      if ((m === "filter" || m === "map") && args.length === 1) {
+        const cb = callback(args[0], m, m === "filter" ? TC_CONSUMED : tcAlias("the result of `.map(…)`"), x);
+        if (!cb.ok) return ev(n, "unsafe", x, { why: cb.why });
+        ev(n, "write", x, { why: `\`@x = @x.${m}(…)\`` });
+        return ev(n, "elem", x, { why: `the callback of \`@x = @x.${m}(…)\`` });
+      }
+      if (m === "reverse" && args.length === 0) {
+        ev(n, "write", x, { why: "`@x = @x.reverse()`" });
+        return ev(n, "safe", x, { why: "the tape read by its own edit shape" });
+      }
+      // `slice` (SPEC §66.12.6 rule 4: a front shrink; the bootstrap: a `replace`), `sort` (§66.12.6 natural
+      // order vs JS string order), … — the class is not mechanical
+      ev(n, "unsafe", x, { why: `\`@x = @x.${m}(…)\` (its §66.11.2 class is not mechanical: SPEC §66.12.6 rule 4 and the bootstrap's classifier differ, or §66 and JS disagree on its result)` });
+      return expr(value, TC_CONSUMED, x);
+    }
+    ev(n, "write", x, { why: "a whole-value write (§66.11.2: unclassified → `replace`)" });
+    return expr(value, tcAlias("a value written into a tape cell"), x);
+  };
+
+  const expr = (e, tc, x) => {
+    if (!e || typeof e !== "object") return;
+    if (Array.isArray(e)) { for (const z of e) expr(z, tc, x); return; }
+    const where = tc.where ?? "a position this rule does not read";
+    switch (e.kind) {
+      case "ident": {
+        const n = cellOf(e);
+        if (!n) return;
+        if (tcUsed(tc)) return ev(n, "safe", x, { why: "a used-up read" });
+        if (tc.k === "iter") return ev(n, "elem", x, { why: "an iteration's binder" });
+        return ev(n, "unsafe", x, { why: `the tape itself flows into ${where}` });
+      }
+      case "lit":
+        if (e.litType === "template" && e.hasInterpolation) return template(e.raw, x, false);
+        return safeAll(e.raw ?? "", "text in a string literal", x);
+      case "member": {
+        const n = cellOf(e.object);
+        if (n) {
+          if (e.property === "length" || e.property === "size") return ev(n, "safe", x, { why: `\`.${e.property}\`` });
+          return ev(n, "unsafe", x, { why: `the property \`.${e.property}\` of the tape` });
+        }
+        // a property of a value that may HOLD the tape (`[@xs][0].foo`, `(c ? @xs : @ys).foo`): its `.length` / `.size`
+        // is a number; any other property may be the tape's own or hand out an element — held (s490-fix-s66-grants-r2 2)
+        return expr(e.object, tcUsed(tc) && (e.property === "length" || e.property === "size") ? TC_CONSUMED : tcAlias(`the receiver of \`.${e.property}\` (${where})`), x);
+      }
+      case "index": {
+        expr(e.index, TC_CONSUMED, x);
+        const n = cellOf(e.object);
+        if (n) return ev(n, "index", x, { used: tcUsed(tc), why: "`@x[i]`" });
+        // a position of a value that may HOLD the tape hands out an element — the tape itself (`[@xs][0]`), or one of
+        // its elements as an index read (`(c ? @xs : @ys)[i]`: out of range JS reads `undefined`; §66.12.8 traps)
+        return expr(e.object, tcAlias(`a value read by position (${where})`), x);
+      }
+      case "call": {
+        const args = Array.isArray(e.args) ? e.args : [];
+        if (guardCallArmsRaw(e) !== null && e.callee && e.callee.kind === "member") {
+          // `operand !{ … }`: the operand's value, or an arm's, goes where the guarded value goes
+          expr(e.callee.object, tc, x);
+          for (const b of exprGuardArmBodies(e)) {
+            if (Array.isArray(b)) visit(b, { ...x, ret: tcAlias("a `!{}` arm's `return`") }, x.own, true);
+            else expr(b, tc, x);
+          }
+          return;
+        }
+        const c = e.callee;
+        if (c && c.kind === "member" && typeof c.property === "string") {
+          const n = cellOf(c.object);
+          if (n) return tapeMethod(n, c.property, args, tc, x);
+          // a named object's method (`Math.max(@xs)`, `console.log(@xs)`, `JSON.stringify(@xs)`): its arguments are held —
+          // a host binding can be rebound by any program (s490-fix-s66-grants-r4 F-A: the note above TAPE_CONSUMING_BINARY)
+          if (c.object && c.object.kind === "ident" && typeof c.object.name === "string" && !c.object.name.startsWith("@")) {
+            return expr(args, tcAlias(`an argument of \`${c.object.name}.${c.property}(…)\``), x);
+          }
+          // a value that may HOLD the tape as an element (`[@xs].map(q => q.pop())`, `(c ? @xs : []).filter(…)`, `[[@xs]].flat()`):
+          // a method that hands out an element, takes a callback, or is not known holds it (s490-fix-s66-grants-r2 2 — r1
+          // read every PURE_METHODS receiver as used up, and the element the callback received was the tape itself); only a
+          // method with no callback whose result is a primitive uses it up (TAPE_RECEIVER_USED_UP)
+          expr(c.object, TAPE_RECEIVER_USED_UP.has(c.property) ? TC_CONSUMED : tcAlias(`the receiver of \`.${c.property}(…)\``), x);
+          return expr(args, tcAlias(`an argument of \`.${c.property}(…)\``), x);
+        }
+        if (c && c.kind === "ident" && typeof c.name === "string" && !c.name.startsWith("@")) {
+          if (c.name === "reset" && args.length === 1 && cellOf(args[0])) return ev(cellOf(args[0]), "write", x, { why: "`reset(@x)`" });
+          // any named function — a host one (`String`, `alert`, `parseInt` …) included — holds its arguments: a host
+          // binding can be rebound by any program (`window.alert = (v) => v.pop()`; s490-fix-s66-grants-r4 F-A)
+          return expr(args, tcAlias(`an argument of \`${c.name}(…)\``), x);
+        }
+        expr(c, tcAlias("a callee"), x);
+        return expr(args, tcAlias("an argument of a call"), x);
+      }
+      case "binary":
+        // `v instanceof C` calls `C[Symbol.hasInstance](v)` — a method any program can (re)define, `Math[Symbol.hasInstance]
+        // = (v) => v.pop()`: the left operand is handed to it, held (s490-fix-s66-grants-r4 (d)); the right is the receiver
+        // of that lookup (on a tape: `Array.prototype`), held too
+        if (e.op === "instanceof") { expr(e.left, tcAlias("the left operand of `instanceof` (handed to the right one's `Symbol.hasInstance`)"), x); return expr(e.right, tcAlias("the right operand of `instanceof`"), x); }
+        if (TAPE_CONSUMING_BINARY.has(e.op)) { expr(e.left, TC_CONSUMED, x); return expr(e.right, TC_CONSUMED, x); }
+        if (e.op === "&&" || e.op === "||" || e.op === "??") { const s = tcUsed(tc) ? TC_CONSUMED : tcAlias(where); expr(e.left, s, x); return expr(e.right, s, x); }
+        return unsafeAll(e, `an operand of \`${e.op}\``, x);
+      case "unary":
+        if (TAPE_CONSUMING_UNARY.has(e.op)) return expr(e.argument, TC_CONSUMED, x);
+        return unsafeAll(e, `the operand of \`${e.op}\``, x);
+      case "ternary":
+        expr(e.condition, TC_CONSUMED, x);
+        expr(e.consequent, tc, x);
+        return expr(e.alternate, tc, x);
+      case "array": {
+        const s = tcUsed(tc) ? TC_CONSUMED : tcAlias(`an element of an array literal (${where})`);
+        for (const z of Array.isArray(e.elements) ? e.elements : []) {
+          if (z && z.kind === "spread") { const n = cellOf(z.argument); if (n) ev(n, "elem", x, { why: "`...@x`" }); else expr(z.argument, s, x); }
+          else expr(z, s, x);
+        }
+        return;
+      }
+      case "object":
+        for (const p of Array.isArray(e.props) ? e.props : []) {
+          if (p && p.kind === "prop" && !p.computed) expr(p.value, tcUsed(tc) ? TC_CONSUMED : tcAlias(`the field \`${p.key}\` of an object literal`), x);
+          else unsafeAll(p, "a computed / spread member of an object literal", x);
+        }
+        return;
+      case "spread": {
+        const n = cellOf(e.argument);
+        if (n) return ev(n, "elem", x, { why: "`...@x`" });
+        return expr(e.argument, tcAlias(where), x);
+      }
+      case "assign": {
+        const t = e.target ?? e.left;
+        const v = e.value ?? e.right;
+        const n = cellOf(t);
+        if (n) return tapeWrite(n, e.op, v, x);
+        const r = rootCell(t);
+        if (r) { ev(r, "unsafe", x, { why: "a write into a position / field of the tape (`@x[i] = v`, `@x.length = n`, `@x[i].f = v`)" }); return expr(v, tcAlias("a value written into a field / position"), x); }
+        expr(t, tcAlias("an assignment target"), x);
+        return expr(v, tcAlias("a value written into a name / field / position"), x);
+      }
+      case "lambda":
+        return lambda(e, tcAlias("a lambda's result"), x);
+      case "escape-hatch":
+        return escape(e, tc, x);
+      case "reset-expr": {
+        const n = cellOf(e.target);
+        if (n) return ev(n, "write", x, { why: "`reset(@x)`" });
+        return unsafeAll(e, "a `reset(…)` target that is not one cell", x);
+      }
+      case "sql-ref":
+      case "input-state-ref":
+        return safeAll(e, "a bound parameter / input state read", x);
+      default:
+        return unsafeAll(e, `an expression of kind '${e.kind}'`, x);
+    }
+  };
+
+  /** `${…}` segments of a template literal (or a quoted attribute value): each interpolation is used up. */
+  const template = (raw, x, bare) => {
+    for (const seg of sliceTemplateText(String(raw ?? ""), { bare }).segments) {
+      if (seg.kind !== "expr") { safeAll(seg.text, "text in a template", x); continue; }
+      let e = null;
+      try { e = captureTrailingContentWarnings(() => parseExprToNode(seg.text, cx.filePath, 0)).result; } catch { e = null; }
+      if (e && typeof e === "object" && e.kind !== "escape-hatch" && !hasLostTrailingContent(e)) expr(e, TC_CONSUMED, x);
+      else unsafeAll(seg.text, "an interpolation impl#1's parser does not read", x);
+    }
+  };
+
+  const parseRawStatements = (s) => {
+    try {
+      const r = parseStatements(s);
+      return r && r.ast && !r.error ? r.ast : null;
+    } catch { return null; }
+  };
+
+  /** An escape hatch: an arrow's block body as statements, other text as one expression. */
+  const escape = (e, tc, x) => {
+    if (e.nativeKind === "ArrowFunctionExpression" && typeof e.bodyRaw === "string") return lambda(e, tcAlias("a lambda's result"), x);
+    const raw = typeof e.raw === "string" ? e.raw : "";
+    const r = raw ? parseRawStatements(raw) : null;
+    const body = r?.body ?? [];
+    if (r && body.length === 1 && body[0].type === "ExpressionStatement") return esExpr(body[0].expression, tc, x, raw);
+    // statements whose value is unused (a handler's text): each read on its own (useEvents' escapeUses)
+    if (r && tc.k === "stmt") return esStmts(r, { ...x, inFn: true, ret: tcAlias("a `return` in a handler") });
+    return unsafeAll(raw || e, "an expression impl#1 keeps as raw text (an escape hatch)", x);
+  };
+
+  const esExpr = (n, tc, x, raw) => {
+    let e = null;
+    try { e = esTreeToExprNode(n, cx.filePath, 0, raw); } catch { e = null; }
+    if (e && typeof e === "object" && e.kind !== "escape-hatch") return expr(e, tc, x);
+    for (const nm of esMentions(n)) ev(nm, "unsafe", x, { why: "an expression impl#1's converter does not read" });
+  };
+
+  /** ESTree statements (impl#1's ScrmlParser output) of a lambda / handler body. */
+  const esStmts = (root, x) => {
+    const S = (s) => {
+      if (!s || typeof s !== "object") return;
+      switch (s.type) {
+        case "Program":
+        case "BlockStatement":
+          for (const z of s.body ?? []) S(z);
+          return;
+        case "ExpressionStatement":
+          return esExpr(s.expression, TC_STMT, x);
+        case "IfStatement":
+          esExpr(s.test, TC_CONSUMED, x); S(s.consequent); S(s.alternate);
+          return;
+        case "VariableDeclaration":
+          for (const d of s.declarations ?? []) if (d.init) esExpr(d.init, tcAlias("a local"), x);
+          for (const d of s.declarations ?? []) for (const nm of esMentions(d.id)) ev(nm, "unsafe", x, { why: "a declaration pattern" });
+          return;
+        case "ForOfStatement":
+        case "ForInStatement":
+          for (const nm of esMentions(s.left)) ev(nm, "unsafe", x, { why: "a `for` binder that names a cell" });
+          esExpr(s.right, TC_ITER, x); S(s.body);
+          return;
+        case "WhileStatement":
+        case "DoWhileStatement":
+          esExpr(s.test, TC_CONSUMED, x); S(s.body);
+          return;
+        case "ForStatement":
+          if (s.init) { if (s.init.type === "VariableDeclaration") S(s.init); else esExpr(s.init, TC_STMT, x); }
+          if (s.test) esExpr(s.test, TC_CONSUMED, x);
+          if (s.update) esExpr(s.update, TC_STMT, x);
+          S(s.body);
+          return;
+        case "ReturnStatement":
+          if (s.argument) esExpr(s.argument, x.ret ?? tcAlias("a `return`"), x);
+          return;
+        case "EmptyStatement":
+        case "BreakStatement":
+        case "ContinueStatement":
+          return;
+        default:
+          for (const nm of esMentions(s)) ev(nm, "unsafe", x, { why: `a \`${s.type}\` this rule does not read` });
+      }
+    };
+    S(root);
+  };
+
+  /** A markup element's attributes: `if=` tests; `on*=` runs its value as statements; anything else holds it. */
+  const attrs = (n, x) => {
+    const component = typeof n.tag === "string" && /^[A-Z]/.test(n.tag);
+    for (const a of Array.isArray(n.attrs) ? n.attrs : []) {
+      if (!a || typeof a.name !== "string") { unsafeAll(a, "an attribute this rule does not read", x); continue; }
+      const v = a.value;
+      if (!v || typeof v !== "object") continue;
+      if (v.kind === "string-literal") {
+        // a QUOTED handler (`onclick="@xs.pop()"`): its text may run as code (impl#1: E-ATTR-QUOTED-HANDLER; a
+        // browser runs an inline handler's text) — a mention there is one this rule does not read (s490-fix-s66-grants-r1 LOW-3)
+        if ((/^on[a-z]/.test(a.name) || a.name.startsWith("on:")) && mentionsIn(String(v.value ?? "")).length > 0) unsafeAll(v.value, `the quoted handler \`${a.name}="…"\` (its text may run as code; this rule does not read it)`, x);
+        else if (typeof v.value === "string" && v.value.includes("${")) template(v.value, x, true);
+        else safeAll(v.value ?? "", "an attribute's literal text", x);
+        continue;
+      }
+      if (component || a.name.startsWith("bind:") || a.name === "ref") { unsafeAll(v, component ? `the attribute \`${a.name}\` of a component` : `\`${a.name}=\``, x); continue; }
+      const test = a.name === "if" || a.name === "else-if" || a.name === "show";
+      const handler = /^on[a-z]/.test(a.name) || a.name.startsWith("on:");
+      if (!test && !handler) { unsafeAll(v, `the attribute \`${a.name}=\``, x); continue; }
+      if (v.kind === "call-ref") {
+        for (const z of Array.isArray(v.argExprNodes) ? v.argExprNodes : []) expr(z, tcAlias(`an argument of \`${v.name}(…)\``), x);
+        if (typeof v.args === "string" && mentionsIn(v.args).length > 0 && !Array.isArray(v.argExprNodes)) unsafeAll(v.args, "an argument impl#1 keeps unparsed", x);
+        continue;
+      }
+      // the reading impl#1 compiles: a handler's statement list when it has one, else the expression
+      if (handler && v.handlerBlock && Array.isArray(v.handlerBlock.stmts)) { visit(v.handlerBlock.stmts, { ...x, inFn: true, ret: tcAlias("a handler's `return`") }, x.own, true); continue; }
+      if (v.exprNode && typeof v.exprNode === "object") { expr(v.exprNode, test ? TC_CONSUMED : TC_STMT, x); continue; }
+      unsafeAll(v, `the attribute \`${a.name}=\` (no reading impl#1 holds)`, x);
+    }
+  };
+
+  /**
+   * Statement / markup nodes. `fixed`: a re-parsed subtree whose spans are relative — the owner's span
+   * is kept for every mention in it.
+   */
+  const visit = (n, x, own, fixed = false) => {
+    if (!n || typeof n !== "object" || seen.has(n)) return;
+    seen.add(n);
+    if (Array.isArray(n)) { for (const z of n) visit(z, x, own, fixed); return; }
+    const isNode = typeof n.kind === "string";
+    if (isNode && EXPR_KINDS.has(n.kind)) return expr(n, tcAlias(`an expression held by ${x.where ?? "a node"}`), { ...x, own });
+    let me = own;
+    if (!fixed) {
+      const sp = n.span;
+      const real = sp && typeof sp.start === "number" && typeof sp.end === "number" && sp.start <= sp.end && sp.end <= source.length;
+      const inside = real && (!own || (sp.start >= own.start && sp.end <= own.end));
+      const ownText = real && (n.kind === "markup" ? source.startsWith(`<${n.tag}`, sp.start)
+        : typeof n.raw === "string" && n.raw.trim() !== "" && source.slice(sp.start, sp.end).includes(n.raw.trim()));
+      if (inside || ownText) me = { start: sp.start, end: sp.end };
+    }
+    const xm = { ...x, own: me, where: isNode ? `a \`${n.kind}\`` : x.where };
+    const done = new Set(["span"]);
+    const E = (key, tc) => { done.add(key); if (n[key] && typeof n[key] === "object") expr(n[key], tc, xm); };
+    let inner = xm;
+    if (isNode) {
+      switch (n.kind) {
+        case "comment":
+          return safeAll(n.value ?? "", "a comment", xm); // impl#1 reads no comment as code
+        case "text": {
+          // text impl#1's tree holds as prose may still be code a later stage reads (a `<db>` body's
+          // function, held as a text node): read as writeEvents reads it — impl#1's statement parser;
+          // text it cannot parse fails closed (writeEvents: a write of unknown kind)
+          const v = typeof n.value === "string" ? n.value : "";
+          if (mentionsIn(v).length === 0) return;
+          const r = parseRawStatements(v);
+          if (r) return esStmts(r, { ...xm, inFn: true, ret: tcAlias("a `return` in text impl#1 holds as prose") });
+          return unsafeAll(v, "a mention in text impl#1 holds as prose (writeEvents reads such text as code where it parses; here it does not)", xm);
+        }
+        case "string-literal":
+          if (typeof n.value === "string" && n.value.includes("${")) return template(n.value, xm, true);
+          return safeAll(n.value ?? "", "literal text", xm);
+        case "sql":
+          if (typeof n.query === "string") template(n.query, { ...xm }, true);
+          done.add("query");
+          break;
+        case "state-decl":
+          done.add("initExpr");
+          if (isCellDecl(n)) { if (n.initExpr) expr(n.initExpr, tcAlias(`the initializer of \`<${n.name}>\``), xm); }
+          else if (typeof n.name === "string") tapeWrite(n.name, "=", n.initExpr, xm); // `@x = v` (impl#1 builds a write as a state-decl)
+          break;
+        case "guarded-expr": {
+          done.add("arms");
+          done.add("guardedNode");
+          visit(n.guardedNode, xm, me, fixed);
+          const armTc = n.guardedNode?.kind === "bare-expr" ? TC_STMT : n.guardedNode?.kind === "state-decl" ? tcAlias("a value written into a tape cell") : tcAlias("a `!{}` arm's value");
+          for (const a of Array.isArray(n.arms) ? n.arms : []) if (a && a.handlerExpr) expr(a.handlerExpr, armTc, xm);
+          for (const b of guardArmBodiesOf(n)) visit(b, { ...xm, inFn: true, ret: tcAlias("a `!{}` arm's `return`") }, me, true);
+          // an arm's value written into a cell (`@x = f() !{ _ :> [] }`): the guarded write is a `replace`
+          if (n.guardedNode?.kind === "state-decl" && !isCellDecl(n.guardedNode) && typeof n.guardedNode.name === "string") {
+            for (const a of Array.isArray(n.arms) ? n.arms : []) if (a && a.handlerExpr && a.handlerExpr.kind !== "escape-hatch") ev(n.guardedNode.name, "write", xm, { why: "a `!{}` arm's value", phantom: true });
+          }
+          break;
+        }
+        case "bare-expr":
+        case "expr":
+          E("exprNode", x.inFn ? TC_STMT : TC_CONSUMED);
+          break;
+        case "variable-ref":
+          E("exprNode", tcAlias("a variable reference"));
+          break;
+        case "markup":
+          done.add("attrs");
+          attrs(n, xm);
+          inner = { ...xm, inFn: false }; // a `${…}` in markup is displayed, even inside a function's `lift`
+          break;
+        case "if-stmt":
+        case "while-stmt":
+        case "if-expr":
+          E("condExpr", TC_CONSUMED);
+          break;
+        case "for-stmt":
+          // a head whose BINDER is a cell, or a position / field of one (`for (@xs of [["z"]])`), writes it on every
+          // iteration — impl#1 misreads the head (a §49 condition over `@xs`) and no write event names it: refused
+          // (s490-fix-s66-grants-r3 4)
+          for (const h of [n.iterable, n.variable]) {
+            const b = typeof h === "string" ? h.match(FOR_CELL_BINDER) : null;
+            if (b) ev(b[1], "unsafe", xm, { why: "a `for` head whose binder is the cell (a write on every iteration)" });
+          }
+          if (n.cStyleParts && typeof n.cStyleParts === "object") {
+            done.add("iterExpr");
+            done.add("cStyleParts");
+            expr(n.cStyleParts.initExpr, tcAlias("a `for` head's initializer"), xm);
+            expr(n.cStyleParts.condExpr, TC_CONSUMED, xm);
+            expr(n.cStyleParts.updateExpr, TC_STMT, xm);
+          } else E("iterExpr", TC_ITER);
+          break;
+        case "each-block": {
+          done.add("inExprRaw");
+          const raw = typeof n.inExprRaw === "string" ? n.inExprRaw : "";
+          if (mentionsIn(raw).length > 0) {
+            let e = null;
+            try { e = captureTrailingContentWarnings(() => parseExprToNode(raw, cx.filePath, 0)).result; } catch { e = null; }
+            if (e && typeof e === "object" && e.kind !== "escape-hatch" && !hasLostTrailingContent(e)) expr(e, TC_ITER, xm);
+            else unsafeAll(raw, "an `<each in=…>` impl#1's parser does not read", xm);
+          }
+          break;
+        }
+        case "function-decl":
+          inner = { ...xm, inFn: true, ret: tcAlias("a function's `return`") };
+          break;
+        case "return-stmt":
+          E("exprNode", x.ret ?? tcAlias("a `return`"));
+          break;
+        case "let-decl":
+        case "const-decl":
+        case "tilde-decl":
+          E("initExpr", tcAlias("a local"));
+          break;
+        case "match-stmt":
+        case "match-expr":
+        case "switch-stmt":
+          E("headerExpr", TC_CONSUMED);
+          break;
+        case "reactive-array-mutation": {
+          done.add("target");
+          done.add("argExprs");
+          const t = String(n.target ?? "").replace(/^@/, "");
+          const args = Array.isArray(n.argExprs) ? n.argExprs : [];
+          const m = String(n.method ?? "");
+          // impl#1 builds the same node from `@x["pop"]()` — a computed call, refused here: the text the node owns
+          // (its own span when real, else its owner's) must spell `@x.m(` and hold no `@x[` / `@x?.[`
+          const sp = !fixed && n.span && typeof n.span.start === "number" && n.span.start < n.span.end && n.span.end <= source.length ? n.span : me;
+          const text = sp ? source.slice(sp.start, sp.end) : "";
+          const esc = (z) => z.replace(/\$/g, "\\$");
+          // (one reading per owned text, cell and method — every mutation node a braced handler holds owns the same text: s490-fix-s66-grants-r2, linear)
+          const mk = sp ? `${sp.start}:${sp.end}|${t}|${m}` : null;
+          const memo = mk !== null ? spellMemo.get(mk) : undefined;
+          const spelled = memo ? memo.spelled : !!sp && new RegExp(`@${esc(t)}\\s*\\.\\s*${esc(m)}\\s*\\(`).test(text) && !new RegExp(`@${esc(t)}\\s*(?:\\?\\.)?\\s*\\[`).test(text);
+          // impl#1 builds the node as a STATEMENT where the text continues an expression around it — `const v = c ?
+          // @xs.pop() : "z"` is read as a `?` propagation, then `@xs.pop()` on its own (measured): the §66 reading
+          // (a ternary — the result used) differs. Every `@x.m(…)` the owned text spells must stand as a statement:
+          // preceded by `;` `{` `}` `)` `else` `do`, followed by `;` `}` `)` — or a line break where neither side continues
+          // an expression across it (s490-fix-s66-grants-r2 4: `const v = "a" +⏎@xs.pop()` and `@xs.pop()⏎.length` are
+          // one expression; a line break is a boundary only when the token before it cannot be continued and the token
+          // after it cannot continue — in doubt, not a statement)
+          const inExpr = memo ? memo.inExpr : !!sp && [...text.matchAll(new RegExp(`@${esc(t)}\\s*\\.\\s*${esc(m)}\\s*\\(\\s*\\)`, "g"))].some((q) => {
+            const before = sp.start + q.index > 0 ? source.slice(Math.max(0, sp.start + q.index - 200), sp.start + q.index) : "";
+            const i = q.index + q[0].length;
+            const rest = text.slice(i, i + 400);
+            if (rest.trim() === "" && i + 400 < text.length) return true; // a run of white space this window cannot see past — in doubt
+            const after = rest.trim() === "" ? rest + source.slice(sp.end, sp.end + 200) : rest;
+            return !stmtBoundaryBefore(before) || !stmtBoundaryAfter(after);
+          });
+          if (mk !== null && !memo) spellMemo.set(mk, { spelled, inExpr });
+          if (!/^[A-Za-z_$][\w$]*$/.test(t)) unsafeAll(n, "a mutation of a target that is not one cell", xm);
+          else if (!spelled) ev(t, "unsafe", xm, { why: `a \`.${m}(…)\` impl#1 builds from a spelling this rule does not read as one (\`@${t}["${m}"]()\`, or text it cannot place)` });
+          else if (inExpr && (m === "pop" || m === "shift")) ev(t, "unsafe", xm, { why: `a \`.${m}()\` impl#1 reads as a statement where the text continues an expression around it (\`c ? @${t}.${m}() : v\` — impl#1 reads a \`?\` propagation; §66 a ternary)` });
+          // a statement of a function / handler body; a `${@x.pop()}` in markup is the same node, displayed
+          else tapeMethod(t, m, args, x.inFn ? TC_STMT : TC_CONSUMED, xm);
+          break;
+        }
+        case "reactive-nested-assign": {
+          done.add("target");
+          const t = String(n.target ?? "").replace(/^@/, "").split(/[.[]/)[0];
+          if (t) ev(t, "unsafe", xm, { why: "a write into a position / field of the tape (`@x[i] = v`, `@x.length = n`, `@x[i].f = v`)" });
+          E("valueExpr", tcAlias("a value written into a field"));
+          break;
+        }
+        case "when-effect":
+          done.add("dependencies");
+          for (const d of Array.isArray(n.dependencies) ? n.dependencies : []) if (typeof d === "string") ev(d.replace(/^@/, ""), "unsafe", xm, { why: "a `when … changes` dependency", dep: true });
+          break;
+        default:
+          break;
+      }
+      // a `when … changes { … }` / `when message … { … }` / worker-event body (s490-fix-s66-grants-r2 1(a)): impl#1
+      // RUNS its whole `bodyRaw` (emit-logic `rewriteBlockBody(node.bodyRaw)`, emit-worker), while `bodyExpr` holds
+      // only the first statement — the body is read in full with impl#1's statement parser (the proven reader of a
+      // handler's text); a body it does not read, or reads without every mention, refuses every cell it names
+      if (WHEN_BODY_KINDS.test(n.kind) && typeof n.bodyRaw === "string") {
+        done.add("bodyRaw");
+        done.add("bodyExpr");
+        if (mentionsIn(n.bodyRaw).length > 0) {
+          const r = parseRawStatements(n.bodyRaw);
+          const unheld = r ? unheldNames(n.bodyRaw, [r]) : [...new Set(mentionsIn(n.bodyRaw))];
+          if (r) esStmts(r, { ...xm, inFn: true, ret: tcAlias("a `return` in a `when` body") });
+          for (const nm of unheld) ev(nm, "unsafe", xm, { why: `a \`${n.kind}\` body impl#1's statement parser does not read in full` });
+        }
+      }
+    }
+    // A raw text impl#1 holds on the node (s490-fix-s66-grants-r2 1(a) — see TAPE_TEXT_READINGS): read where a parsed
+    // reading the walk reads holds every occurrence of the name; any other mention there refuses the cell (a text
+    // impl#1 may run that this walk does not read — an engine's opener effect, a channel watch arm, a match subject …)
+    for (const [k, v] of Object.entries(n)) {
+      if (done.has(k) || typeof v !== "string" || !v.includes("@")) continue;
+      for (const nm of unheldNames(v, textReadingsOf(n, k, fnAt))) {
+        ev(nm, "unsafe", xm, { why: `the text \`${isNode ? n.kind : "…"}.${k}\` impl#1 holds raw, which no reading this rule walks holds in full` });
+      }
+    }
+    for (const [k, v] of Object.entries(n)) {
+      if (done.has(k) || !v || typeof v !== "object") continue;
+      if (typeof v.kind === "string" && EXPR_KINDS.has(v.kind)) expr(v, tcAlias(`\`${isNode ? n.kind : "…"}.${k}\``), inner);
+      else visit(v, inner, me, fixed);
+    }
+  };
+  visit(root, { inFn: false, ret: null, own: null, where: "the file" }, null);
+  return out;
+}
+
+/**
+ * The first mention of `@name` in a file that the classified events do not account for, or -1.
+ * Coverage unit: each lexical mention (lexicalMentions — `//` comments excluded) is assigned to the
+ * innermost event span holding it (the latest start, then the earliest end); each span needs at least as many
+ * events as mentions it was assigned.
+ */
+function tapeCoverageMiss(source, name, events, mentions = tapeLexicalMentions(source, name)) {
+  const spans = new Map(); // "start:end" → { start, end, n }
+  for (const e of events) {
+    if (e.name !== name || !e.span || e.phantom) continue;
+    const k = `${e.span.start}:${e.span.end}`;
+    const s = spans.get(k) ?? { start: e.span.start, end: e.span.end, n: 0, at: [] };
+    s.n++;
+    spans.set(k, s);
+  }
+  // the innermost span first — the LATEST start, then the earliest end (impl#1's statement spans can overrun into the
+  // next statement's first token, so "smallest" misplaces a mention at a sibling's start); each takes the mentions
+  // inside it no earlier-processed span took (a skip list over the sorted mentions: every mention is assigned once
+  // — linear but for the sorts and one binary search per span)
+  const list = [...spans.values()].sort((a, b) => b.start - a.start || a.end - b.end);
+  const ms = [...mentions].sort((a, b) => a - b);
+  const next = ms.map((_, i) => i);
+  const find = (i) => {
+    let r = i;
+    while (r < ms.length && next[r] !== r) r = next[r];
+    while (i < ms.length && next[i] !== i) { const k = next[i]; next[i] = r; i = k; }
+    return r;
+  };
+  let miss = Infinity;
+  for (const z of list) {
+    let lo = 0;
+    let hi = ms.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (ms[mid] < z.start) lo = mid + 1; else hi = mid; }
+    for (let i = find(lo); i < ms.length && ms[i] < z.end; i = find(i + 1)) {
+      z.at.push(ms[i]);
+      next[i] = i + 1;
+    }
+    if (z.at.length > z.n) miss = Math.min(miss, z.at[z.n]);
+  }
+  for (let i = find(0); i < ms.length; i = find(i + 1)) { miss = Math.min(miss, ms[i]); break; }
+  return miss === Infinity ? -1 : miss;
+}
+
+/**
+ * Text that could be an in-place mutation of a value (an object, an array) anywhere in a source — a
+ * coarse SUPERSET (comments and strings included): a write into a field / position (`a.b = v`, `a[i] += v`,
+ * `a.b++`), a destructuring write into one (`[t.done] = …`, `({ a: t.text } = …)`), a `for` head whose
+ * binder is one (`for (t.f of …)`), `delete`, ANY call — a method call (save a `?{}` query's terminal), a bare
+ * call `f(…)`, a call of a result `g()(…)` (s490-fix-s66-grants-r5 F1: no name says what a program bound to it) —, a
+ * computed call (`t.tags["push"](…)`),
+ * `bind:` / `ref=`, a `^{}` / `_{}` block. Used ONLY as an additional reason to refuse (an element shared
+ * with another holder could be mutated through it). Returns the offset of the first such site, or -1.
+ * Linear: one forward pass over the brackets (s490-fix-s66-grants-r1 LOW-2 — the backward matching scan it
+ * replaces was quadratic on nested `[ … ] =` text).
+ */
+/**
+ * s490-fix-s66-grants-r4 (prototype pollution): the offset of the first text in a source that may redefine what a tape's
+ * own methods and coercions run, or -1. `@xs.join(",")`, `@xs.includes(v)`, `` `${@xs}` ``, `@xs + ""`, `[@xs].join()` are
+ * read as used up because `Array.prototype` neither keeps nor hands out the tape — a program that writes into a prototype
+ * (`Array.prototype.join = function () { this.pop() }`, `Object.setPrototypeOf(…)`, `Object.defineProperty(…)`,
+ * `Reflect.set(…)`, `x.__proto__.join = …`) makes that false. A text SUPERSET of those spellings: any `prototype`
+ * (any case — `.prototype`, `["prototype"]`, `getPrototypeOf`, `setPrototypeOf`) or `__proto__`, any `defineProperty` /
+ * `defineProperties` / `Reflect` word — in code, a string or prose alike. A false hit only refuses more.
+ * s490-fix-s66-grants-r5: an extra layer under hostRebindSiteJs (the class rule — a key built at run time,
+ * `Array["proto" + "type"]`, is its computed-key refusal). The text is read twice: as written and with its escapes
+ * DECODED (`"\x70rototype"`, `"prototype"`, `"\u{70}rototype"`, `"\160rototype"`, `&#112;rototype` — r4 review
+ * F3), so an escaped spelling is the same word; and `constructor` joins the words (`[].constructor` hands out
+ * `Array` from any value, naming no global).
+ */
+const PROTOTYPE_TOUCH = /prototype|__proto__/i;
+const PROTOTYPE_TOUCH_WORD = /\bdefinePropert(?:y|ies)\b|\bReflect\b|constructor/;
+export function prototypeTouchSite(src) {
+  const s = String(src ?? "");
+  const first = (t) => {
+    const a = t.search(PROTOTYPE_TOUCH);
+    const b = t.search(PROTOTYPE_TOUCH_WORD);
+    return a < 0 ? b : b < 0 ? a : Math.min(a, b);
+  };
+  const raw = first(s);
+  const dec = decodeAllEscapes(s);
+  if (dec === null) return raw;
+  const d = first(dec.text);
+  const at = d < 0 ? -1 : dec.at[d];
+  return raw < 0 ? at : at < 0 ? raw : Math.min(raw, at);
+}
+/**
+ * A text with every escape a JS string / template / identifier or an HTML character reference can spell DECODED —
+ * `\xHH`, `\uHHHH`, `\u{H…}`, a legacy octal `\NNN`, `\<c>` → `<c>`, `&#N;` / `&#xH;` — and, for each character of
+ * the decoded text, the offset in `s` of the escape it came from (`at`). A superset: escapes are decoded wherever they
+ * stand (a comment, prose), a false hit only refuses more. null when `s` holds no `\` and no `&#` (nothing to decode).
+ * Linear.
+ */
+function decodeAllEscapes(s) {
+  if (s.indexOf("\\") < 0 && s.indexOf("&#") < 0) return null;
+  const out = [];
+  const at = [];
+  const push = (cp, from) => {
+    const str = Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "�";
+    for (const ch of str) { out.push(ch); at.push(from); }
+  };
+  for (let i = 0; i < s.length;) {
+    const c = s[i];
+    if (c === "\\" && i + 1 < s.length) {
+      const n = s[i + 1];
+      let m;
+      if (n === "x" && (m = /^[0-9a-fA-F]{2}/.exec(s.slice(i + 2, i + 4)))) { push(parseInt(m[0], 16), i); i += 4; continue; }
+      if (n === "u" && s[i + 2] === "{" && (m = /^\{([0-9a-fA-F]{1,8})\}/.exec(s.slice(i + 2, i + 13)))) { push(parseInt(m[1], 16), i); i += 2 + m[0].length; continue; }
+      if (n === "u" && (m = /^[0-9a-fA-F]{4}/.exec(s.slice(i + 2, i + 6)))) { push(parseInt(m[0], 16), i); i += 6; continue; }
+      if ((m = /^[0-7]{1,3}/.exec(s.slice(i + 1, i + 4)))) { push(parseInt(m[0], 8), i); i += 1 + m[0].length; continue; }
+      out.push(n); at.push(i); i += 2; continue;
+    }
+    if (c === "&" && s[i + 1] === "#") {
+      const m = /^&#(?:[xX]([0-9a-fA-F]{1,8})|([0-9]{1,10}));?/.exec(s.slice(i, i + 14));
+      if (m) { push(m[1] !== undefined ? parseInt(m[1], 16) : parseInt(m[2], 10), i); i += m[0].length; continue; }
+    }
+    out.push(c); at.push(i); i++;
+  }
+  return { text: out.join(""), at };
+}
+
+/**
+ * s490-fix-s66-grants-r5 (r4 review F2 — PA direction: close the host-rebinding CLASS by allow-list). A tape's used-up
+ * reads (`@xs.join(",")`, `` `${@xs}` ``, `.length`) and impl#1's own runtime (`Array.isArray(v)`, `JSON.stringify(v)`,
+ * …) call host bindings with the tape; a program that rebinds ANY host name or member (`Array.isArray = …`,
+ * `Math.max = …`, `window.f = …`, `X[k] = …`, `const A = Array; A.isArray = …`, `Object.assign(Array, …)`) changes
+ * what those calls run. Five reviews found five such doors through lists of names; this rule lists none. It reads the
+ * program impl#1 COMPILED (every JS artifact of the file's compile — client, server, library, worker — the code that
+ * runs, after every raw text impl#1 holds has been lowered), with exact JS scoping (acorn), and admits a program only
+ * when every one of these holds:
+ *   (a) every write — `=`, a compound `op=`, `++` / `--`, `delete`, a `for (… in / of …)` target, a destructuring
+ *       target — is rooted at a binding the program DECLARES (a `const` / `let` / `var` / function / class / parameter /
+ *       catch / import binding in scope). An undeclared name (`Array.isArray = …`, `globalThis.x = …`, `console.warn =
+ *       …`, `isArray = …`), `this`, a call's result, a literal: refused;
+ *   (b) every computed member access `o[k]` whose key is not a plain literal (a string or number literal written with
+ *       no escape) is rooted at a declared binding (`Array["proto" + "type"]` refused; `xs[i]` on a local admitted);
+ *   (c) the value of an undeclared name never enters the program's own values: it may stand only as the root of a
+ *       callee (`Math.max(…)`, `console.log(…)`, `new Date()`, `document.getElementById(…)` — non-computed steps) or
+ *       under `typeof`. `const A = Array`, `f(window)`, `Object.assign(Array, …)`, `x = Math.PI`: refused;
+ *   (d) no code from text: a call of `eval` / `Function`, `setTimeout` / `setInterval` with no function literal first,
+ *       a dynamic `import(…)` of a specifier that is not a plain string literal, a `with` statement: refused.
+ * The runtime's own names (`_scrml_*`) are declared by impl#1's runtime — a program cannot spell one (impl#1:
+ * E-NAME-COLLIDES-RESERVED-PREFIX, and the tape rule requires a compile with ZERO errors); `undefined` / `NaN` /
+ * `Infinity` are immutable. Returns null (admitted) or `{ at, why }` (the offset in `code` and what it is).
+ * ⚠ INTERIM (g-fix-s66-prototype-scan-runtime-keys-s490): an object a HOST CALL returns, navigated to the global object
+ * through declared bindings (`const el = document.getElementById("a"); el.ownerDocument.defaultView.Array.isArray = …`),
+ * and code built at run time into an HTML / URL sink (`el.innerHTML = s`) are not refused by this rule.
+ */
+const JS_IMMUTABLE_GLOBALS = new Set(["undefined", "NaN", "Infinity"]);
+const RUNTIME_NAME = /^_scrml_/;
+const CODE_FROM_TEXT_CALLEES = new Set(["eval", "Function"]);
+const TIMER_CALLEES = new Set(["setTimeout", "setInterval", "setImmediate"]);
+const JS_SKIP_KEYS = new Set(["type", "start", "end", "loc", "range"]);
+export function hostRebindSiteJs(code) {
+  const { ast, error: e } = parseEmittedJs(code);
+  if (!ast) return { at: typeof e?.pos === "number" ? e.pos : 0, why: "JS the tool cannot parse (its writes are unread)" };
+  // ---- pass 1: scopes and their declared names (hoisting: a name is in scope anywhere in its scope) ----
+  const scopeOf = new Map(); // scope-creating node → { parent, fn, names }
+  const mk = (parent, fn) => ({ parent, fn, names: new Set() });
+  const fnScope = (sc) => { let s = sc; while (s && !s.fn) s = s.parent; return s; };
+  const declarePattern = (p, sc) => {
+    if (!p) return;
+    switch (p.type) {
+      case "Identifier": sc.names.add(p.name); return;
+      case "ObjectPattern": for (const q of p.properties) declarePattern(q.type === "RestElement" ? q.argument : q.value, sc); return;
+      case "ArrayPattern": for (const q of p.elements) declarePattern(q, sc); return;
+      case "AssignmentPattern": declarePattern(p.left, sc); return;
+      case "RestElement": declarePattern(p.argument, sc); return;
+      default: return;
+    }
+  };
+  const children = (n) => {
+    const out = [];
+    for (const k of Object.keys(n)) {
+      if (JS_SKIP_KEYS.has(k)) continue;
+      const v = n[k];
+      if (Array.isArray(v)) { for (const x of v) if (x && typeof x.type === "string") out.push([k, x]); } else if (v && typeof v.type === "string") out.push([k, v]);
+    }
+    return out;
+  };
+  // iterative (a deep program must not overflow the tool's stack): [node, scope]
+  const stack1 = [[ast, null]];
+  while (stack1.length) {
+    const [n, outer] = stack1.pop();
+    let sc = outer;
+    switch (n.type) {
+      case "Program": sc = mk(null, true); scopeOf.set(n, sc); break;
+      case "FunctionDeclaration":
+        if (n.id) outer.names.add(n.id.name);
+        sc = mk(outer, true); scopeOf.set(n, sc);
+        sc.names.add("arguments");
+        for (const p of n.params) declarePattern(p, sc);
+        break;
+      case "FunctionExpression": case "ArrowFunctionExpression":
+        sc = mk(outer, true); scopeOf.set(n, sc);
+        if (n.id) sc.names.add(n.id.name);
+        if (n.type === "FunctionExpression") sc.names.add("arguments");
+        for (const p of n.params) declarePattern(p, sc);
+        break;
+      case "ClassDeclaration": if (n.id) outer.names.add(n.id.name); sc = mk(outer, false); scopeOf.set(n, sc); break;
+      case "ClassExpression": sc = mk(outer, false); scopeOf.set(n, sc); if (n.id) sc.names.add(n.id.name); break;
+      case "StaticBlock": sc = mk(outer, true); scopeOf.set(n, sc); break;
+      case "CatchClause": sc = mk(outer, false); scopeOf.set(n, sc); declarePattern(n.param, sc); break;
+      case "BlockStatement": case "ForStatement": case "ForInStatement": case "ForOfStatement": case "SwitchStatement":
+        sc = mk(outer, false); scopeOf.set(n, sc); break;
+      case "VariableDeclaration":
+        for (const d of n.declarations) declarePattern(d.id, n.kind === "var" ? fnScope(outer) : outer);
+        break;
+      case "ImportDeclaration":
+        for (const s of n.specifiers) if (s.local) fnScope(outer).names.add(s.local.name);
+        break;
+      default: break;
+    }
+    for (const [, c] of children(n)) stack1.push([c, sc]);
+  }
+  // the names in scope at the walk's position: each scope's names counted in on entry and out on exit (pass 2 below), so a
+  // lookup is O(1) however deep the scopes nest (linear in the program, not in program × depth)
+  const inScope = new Map();
+  const enter = (sc) => { for (const nm of sc.names) inScope.set(nm, (inScope.get(nm) ?? 0) + 1); };
+  const leave = (sc) => { for (const nm of sc.names) inScope.set(nm, inScope.get(nm) - 1); };
+  const resolves = (name) => (inScope.get(name) ?? 0) > 0;
+  const plainKey = (p) => p && p.type === "Literal" && (typeof p.value === "string" || typeof p.value === "number") && typeof p.raw === "string" && !p.raw.includes("\\");
+  const unwrapChain = (e) => (e && e.type === "ChainExpression" ? e.expression : e);
+  // the root of a member path (`a.b[c].d` → `a`), or the non-member node that ends it
+  const memberRoot = (e) => { let x = unwrapChain(e); while (x && x.type === "MemberExpression") x = unwrapChain(x.object); return x; };
+  // a member path's root a write / computed access may stand on: a declared binding, the runtime's own name, or what a
+  // call of the runtime's own function returns (`_scrml_cs_reactive_get("users").sortedBy = …` — a cell's value: impl#1's
+  // lowering of `@users.sortedBy = …`)
+  const rootDeclared = (root, sc) => {
+    const r = root && root.type === "CallExpression" ? unwrapChain(root.callee) : root;
+    if (root && root.type === "CallExpression" && !(r && r.type === "Identifier" && RUNTIME_NAME.test(r.name))) return false;
+    return !!r && r.type === "Identifier" && (resolves(r.name, sc) || RUNTIME_NAME.test(r.name));
+  };
+  // ---- pass 2: references, writes, computed accesses — with each node's parent chain (iterative) ----
+  let hit = null;
+  const fail = (node, why) => { if (!hit || node.start < hit.at) hit = { at: node.start, why }; };
+  const checkTarget = (t, sc) => {
+    if (!t) return;
+    switch (t.type) {
+      case "Identifier":
+        if (!resolves(t.name, sc) && !RUNTIME_NAME.test(t.name)) fail(t, `a write of \`${t.name}\`, a name the program does not declare`);
+        return;
+      case "MemberExpression": case "ChainExpression": {
+        const r = memberRoot(t);
+        if (!rootDeclared(r, sc)) fail(t, `a write into ${r?.type === "Identifier" ? `\`${r.name}\`, a name the program does not declare` : r?.type === "ThisExpression" ? "`this`" : "a value no declared binding holds"}`);
+        return;
+      }
+      case "ObjectPattern": for (const q of t.properties) checkTarget(q.type === "RestElement" ? q.argument : q.value, sc); return;
+      case "ArrayPattern": for (const q of t.elements) checkTarget(q, sc); return;
+      case "AssignmentPattern": checkTarget(t.left, sc); return;
+      case "RestElement": checkTarget(t.argument, sc); return;
+      default: fail(t, "a write into a value no declared binding holds"); return;
+    }
+  };
+  // [node, scope, parent, key, grandparent-chain] — the chain is the list of [node, key] above, kept as a linked list
+  const stack2 = [[ast, null, null]];
+  while (stack2.length) {
+    const top = stack2.pop();
+    if (top.length === 1) { leave(top[0]); continue; } // a scope's exit marker
+    const [n, outer, up] = top; // up: { node, key, up } — the parent link
+    const own = scopeOf.get(n);
+    const sc = own ?? outer;
+    if (own) { enter(own); stack2.push([own]); } // exited once every child is walked
+    switch (n.type) {
+      case "WithStatement": fail(n, "a `with` statement (its names resolve at run time)"); break;
+      // a dynamic `import(…)` of a specifier built at run time; a plain string literal names a module, as a static import
+      // does (impl#1's server driver load: `import("pg")`)
+      case "ImportExpression": if (!plainKey(n.source) || typeof n.source.value !== "string") fail(n, "a dynamic `import(…)` of a specifier built at run time (code from text)"); break;
+      case "AssignmentExpression": checkTarget(n.left, sc); break;
+      case "UpdateExpression": checkTarget(n.argument, sc); break;
+      case "UnaryExpression": if (n.operator === "delete") checkTarget(n.argument, sc); break;
+      case "ForInStatement": case "ForOfStatement": if (n.left.type !== "VariableDeclaration") checkTarget(n.left, sc); break;
+      case "MemberExpression":
+        if (n.computed && !plainKey(n.property)) {
+          // the root through calls too (`f()[k]` stands on `f`): a host value entering it is (c)'s refusal
+          let r = unwrapChain(n.object);
+          for (;;) {
+            if (r && r.type === "MemberExpression") r = unwrapChain(r.object);
+            else if (r && r.type === "CallExpression") r = unwrapChain(r.callee);
+            else break;
+          }
+          if (!rootDeclared(r, sc)) fail(n, `a computed member access \`[…]\` with a key built at run time on ${r?.type === "Identifier" ? `\`${r.name}\`, a name the program does not declare` : "a value no declared binding holds"}`);
+        }
+        break;
+      case "CallExpression": case "NewExpression": {
+        const c = unwrapChain(n.callee);
+        if (c && c.type === "Identifier" && !resolves(c.name, sc)) {
+          if (CODE_FROM_TEXT_CALLEES.has(c.name)) fail(n, `a call of \`${c.name}\` (code from text)`);
+          if (TIMER_CALLEES.has(c.name)) {
+            const a0 = n.arguments[0];
+            if (!a0 || (a0.type !== "FunctionExpression" && a0.type !== "ArrowFunctionExpression")) fail(n, `\`${c.name}\` with no function literal first (a string argument is code from text)`);
+          }
+        }
+        break;
+      }
+      case "Identifier": {
+        if (!up) break;
+        const p = up.node, k = up.key;
+        // not a reference: a property name, an object key, a label, a declaration's / import's / export's own name
+        if ((p.type === "MemberExpression" && k === "property" && !p.computed)
+          || ((p.type === "Property" || p.type === "MethodDefinition" || p.type === "PropertyDefinition") && k === "key" && !p.computed)
+          || ((p.type === "LabeledStatement" || p.type === "BreakStatement" || p.type === "ContinueStatement") && k === "label")
+          || p.type === "ImportSpecifier" || p.type === "ImportDefaultSpecifier" || p.type === "ImportNamespaceSpecifier" || p.type === "ExportSpecifier"
+          || p.type === "MetaProperty"
+          || ((p.type === "FunctionDeclaration" || p.type === "FunctionExpression" || p.type === "ClassDeclaration" || p.type === "ClassExpression") && k === "id")) break;
+        if (resolves(n.name, sc) || RUNTIME_NAME.test(n.name) || JS_IMMUTABLE_GLOBALS.has(n.name)) break;
+        // a declaration pattern's own name is declared in its scope (pass 1), so it resolved above; an assignment
+        // target is checked by checkTarget. Here: the VALUE of an undeclared name — admitted only as a callee root
+        if (p.type === "UnaryExpression" && p.operator === "typeof") break;
+        let cur = n, link = up;
+        while (link && ((link.node.type === "MemberExpression" && link.key === "object" && (!link.node.computed || plainKey(link.node.property))) || link.node.type === "ChainExpression")) { cur = link.node; link = link.up; }
+        if (link && (((link.node.type === "CallExpression" || link.node.type === "NewExpression") && link.key === "callee") || (link.node.type === "TaggedTemplateExpression" && link.key === "tag"))) break;
+        // an assignment / update / delete target is (a)'s finding, not this one
+        if (link && ((link.node.type === "AssignmentExpression" && link.key === "left") || link.node.type === "UpdateExpression" || (link.node.type === "UnaryExpression" && link.node.operator === "delete"))) break;
+        // the runtime's own binding of a host value (`var _scrml_g = globalThis;` — a program cannot declare a `_scrml_` name)
+        if (cur === n && p.type === "VariableDeclarator" && k === "init" && p.id?.type === "Identifier" && RUNTIME_NAME.test(p.id.name)) break;
+        fail(n, `the value of \`${n.name}\`, a name the program does not declare (a host binding), enters the program's values${cur !== n ? " (a member read of it)" : ""}`);
+        break;
+      }
+      case "ThisExpression": {
+        // `this` outside a method is the global object (a sloppy function, the top level): only as a callee root
+        let link = up;
+        while (link && ((link.node.type === "MemberExpression" && link.key === "object" && (!link.node.computed || plainKey(link.node.property))) || link.node.type === "ChainExpression")) link = link.up;
+        if (link && (link.node.type === "CallExpression" || link.node.type === "NewExpression") && link.key === "callee") break;
+        if (link && ((link.node.type === "AssignmentExpression" && link.key === "left") || link.node.type === "UpdateExpression" || (link.node.type === "UnaryExpression" && link.node.operator === "delete"))) break;
+        // forwarded as the receiver of `f.call(this, …)` / `f.apply(this, …)` — the callee's own uses of `this` are read
+        // where they stand (impl#1's handler wrappers: `}).call(this, _scrml_event)`, `handler.apply(this, args)`)
+        if (up && up.node.type === "CallExpression" && up.key === "arguments" && up.node.arguments[0] === n) {
+          const c = unwrapChain(up.node.callee);
+          if (c && c.type === "MemberExpression" && !c.computed && c.property.type === "Identifier" && (c.property.name === "call" || c.property.name === "apply")) break;
+        }
+        fail(n, "the value of `this` (the global object outside a method) enters the program's values");
+        break;
+      }
+      default: break;
+    }
+    for (const [k, c] of children(n)) stack2.push([c, sc, { node: n, key: k, up }]);
+  }
+  return hit;
+}
+/**
+ * s492-fix-s66-grants-r10 (#2447 r9 review HIGH-1, MED-2 — the class, fail closed, ⚠ INTERIM): the first identifier in
+ * a text that is spelled with a non-ASCII character or a `\u` escape — `{ at, spelling }` — or null.
+ *
+ * Why: the tape rule's text reads (inPlaceMutationSite's INPLACE_* superset, and every other scan of source or emitted
+ * text in this file) and impl#1's own logic tokenizer (tokenGapUnit: it DROPS every
+ * non-ASCII code unit and every `\`) read identifiers as ASCII. `t.éx = "z"` / `t.texta = "z"` / `t.ñ++` is no
+ * in-place write to them, and `H.éload(t)` reads as a plain call of `load` — each a wrong grant (rep ip1–ip7, sv1–sv11).
+ * Rather than make each of those reads Unicode- and escape-aware (and prove none is missed), the locked-sequence readers
+ * refuse a project whose text holds such a spelling at all (lockedTapeRefusal), and inPlaceMutationSite fails closed on
+ * it too. With no such spelling, every identifier in the text is `[A-Za-z_$][A-Za-z0-9_$]*` and the ASCII classes read
+ * it exactly. (r14: every one of these readers only refuses — ruling:user-voice-scrml.md-S492-2447-refuse-only.)
+ *
+ * Read on the RAW text — code, comment, string and markup prose alike (no mask: a non-code mask's misreads can hide
+ * code). A maximal run of identifier parts — `[\p{ID_Continue}$‌‍]` or a `\u` escape that
+ * spells one — is such a spelling when it holds a non-ASCII character or an escape, unless it is ONLY non-ASCII
+ * characters none of which can start an identifier (a variation selector or ZWJ inside an emoji, a `·` between spaces):
+ * every JS identifier starts with `$`, `_`, an ASCII letter, a `\u` escape or a non-ASCII ID_Start character, so a run
+ * holding one is never excepted. An escape that spells no identifier part (`" "`, `"❯"`, a lone surrogate) is
+ * no part of an identifier in JS — such a text is a string or not JS — and ends the run. A false hit (accented prose,
+ * `"A"`) only refuses. Linear.
+ */
+const ID_SPELLING_PART = /[\p{ID_Continue}$‌‍]/u;
+const ID_SPELLING_RUN = /(?:[\p{ID_Continue}$‌‍]|\\u\{[0-9a-fA-F]+\}|\\u[0-9a-fA-F]{4})+/gu;
+export function unreadIdSpelling(text) {
+  const s = String(text ?? "");
+  if (!/[^\x00-\x7f]|\\u/.test(s)) return null;
+  for (const m of s.matchAll(ID_SPELLING_RUN)) {
+    const r = m[0];
+    if (!/[^\x00-\x7f]|\\u/.test(r)) continue;
+    // the run's segments: split at an escape that spells no identifier part
+    let start = 0, ascii = false, wide = false, esc = false, idStart = false;
+    const seg = (end) => {
+      if ((wide || esc) && (ascii || esc || idStart)) return { at: m.index + start, spelling: r.slice(start, end) };
+      return null;
+    };
+    for (let i = 0; i < r.length;) {
+      const e = r[i] === "\\" ? /^\\u(?:\{([0-9a-fA-F]+)\}|([0-9a-fA-F]{4}))/.exec(r.slice(i, i + 16)) : null;
+      if (e) {
+        const cp = parseInt(e[1] ?? e[2], 16);
+        const ch = cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
+        // (a lone surrogate is no ID_Continue code point under the `u` flag: it ends the run)
+        if (ch !== "" && ID_SPELLING_PART.test(ch)) { esc = true; i += e[0].length; continue; }
+        const hit = seg(i);
+        if (hit) return hit;
+        i += e[0].length;
+        start = i; ascii = wide = esc = idStart = false;
+        continue;
+      }
+      const cp = r.codePointAt(i);
+      const ch = String.fromCodePoint(cp);
+      if (cp < 0x80) ascii = true;
+      else { wide = true; if (/\p{ID_Start}/u.test(ch)) idStart = true; }
+      i += ch.length;
+    }
+    const hit = seg(r.length);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+/** r14: a `/* … *\/` comment glued to a code token on its own line — `x./**\/y`, `x/**\/(`, `/**\/= v` (inPlaceMutationSite). */
+const INPLACE_COMMENT_GLUE = /[\w$)\].@][ \t]*\/\*|\*\/[ \t]*[\w$(\[.=@]/g;
+/** r14: a coercion hook defined or stored (inPlaceMutationSite): a key, a method, an assignment target; or `Symbol`. */
+const INPLACE_COERCION_HOOK = /(?<![\w$])(?:toString|valueOf|toJSON|toLocaleString|then)\s*(?::|\((?=[^()]*\)\s*\{)|=(?![=>]))|\bSymbol\b/g;
+const INPLACE_WRITE = /[\w$)\]]\s*\??\.\s*[A-Za-z_$][\w$]*\s*(?:(?:\*\*|<<|>>>|>>|&&|\|\||\?\?|[-+*/%&|^])?=(?![=>])|\+\+|--)|(?:\+\+|--)\s*@?[A-Za-z_$][\w$]*\s*(?:\??\.|\[)|\bdelete\b|\bbind:|\bref\s*=|[\^_]=?\{/g;
+/** An assignment operator or `++` / `--`, at a position (sticky — tested right after a closing bracket). */
+const INPLACE_ASSIGN_AFTER = /\s*(?:(?:\*\*|<<|>>>|>>|&&|\|\||\?\?|[-+*/%&|^])?=(?![=>])|\+\+|--)/y;
+/** A call's `(` (or `?.(`), at a position (sticky — tested right after a closing `]`: a computed call `a[k](…)`). */
+const INPLACE_CALL_AFTER = /\s*(?:\?\.\s*)?\(/y;
+/** Words that end before a `[` without making it a position (`const [a] = …`, `for (let [k, v] of …)`, `return [x]`). */
+const INPLACE_NOT_VALUE = "const|let|var|of|in|return|typeof|instanceof|case|do|else|new|void|yield|await|throw|delete";
+/** A member path's step: a value (not one of those words) followed by `.name` / `?.name` / `[` — the target of an in-place write. */
+const INPLACE_MEMBER_STEP = new RegExp(`(?:[)\\]]|(?<![\\w$])(?!(?:${INPLACE_NOT_VALUE})\\b)[\\w$]+)\\s*(?:\\??\\.\\s*[A-Za-z_$]|\\?\\.\\s*\\[|\\[)`, "g");
+const INPLACE_NOT_VALUE_WORD = new RegExp(`^(?:${INPLACE_NOT_VALUE})$`);
+/** A `for (… of / in …)` head: group 1 is its binder text (`;` / `(` / `)` bound the head — linear). */
+const INPLACE_FOR_HEAD = /\bfor\s*(?:await\s*)?\(([^;()]*?)\b(?:of|in)\b/g;
+const INPLACE_CALL = /([\w$)\]}@])\s*\??\.\s*([A-Za-z_$][\w$]*)\s*\(/g;
+/** s490-fix-s66-grants-r5 F1: a BARE call `f(…)` / `f?.(…)` (group 1 the name; a declaration's or a keyword's `(` is no call) or a call of a call's / a group's result `)(…)`. */
+const INPLACE_BARE_CALL = /(?<![\w$.@])([A-Za-z_$][\w$]*)\s*(?:\?\.\s*)?\(|\)\s*(?:\?\.\s*)?\(/g;
+const INPLACE_CALL_NOT_CALLEE = new Set(["if", "for", "while", "switch", "catch", "with", "function", "fn", "return", "typeof", "void", "delete", "await", "yield", "in", "of", "instanceof", "case", "do", "else", "throw", "new", "class", "extends", "const", "let", "var"]);
+const QUERY_TERMINALS = new Set(["all", "get", "run", "first", "prepare"]);
+/** acorn's options for impl#1's emitted JS (hostRebindSiteJs, cellReachSiteJs): a script, else a module. */
+const JS_PARSE_BASE = { ecmaVersion: "latest", allowReturnOutsideFunction: true, allowHashBang: true, allowAwaitOutsideFunction: true, allowImportExportEverywhere: true };
+/** `code` parsed by acorn as a script, else as a module: `{ ast }` or `{ error }` (acorn's error, for its offset). */
+function parseEmittedJs(code) {
+  try { return { ast: acornParse(code, { ...JS_PARSE_BASE, sourceType: "script" }) }; } catch {
+    try { return { ast: acornParse(code, { ...JS_PARSE_BASE, sourceType: "module" }) }; } catch (error) { return { error }; }
+  }
+}
+
+/**
+ * The SOURCE-TEXT reading of a possible in-place mutation (r4–r10): the first offset of a text superset of in-place
+ * writes and calls (INPLACE_*), or -1. s492-fix-s66-grants-r11 (ruling:user-voice-scrml.md-S492-2447-read-compiled-js):
+ * this reading only ADDS refusals — the locked-sequence readers (lockedTapeRefusal) read it first, then cellReachSiteJs
+ * over the compiled program. r14 (ruling:user-voice-scrml.md-S492-2447-refuse-only): no call is exempt (the r6
+ * server-call exemption is not built in #2447), and either reading only refuses.
+ */
+export function inPlaceMutationSite(src) {
+  const s = String(src ?? "");
+  let first = -1;
+  const take = (at) => { if (first < 0 || at < first) first = at; };
+  // r10 (HIGH-1): an identifier spelled with a non-ASCII character or a `\u` escape is unread by the ASCII scans below
+  // (`t.éx = …`, `t.texta = …`, `t.ñ++`) — the text may hold a write they cannot see: a possible site (fail closed)
+  const spelled = unreadIdSpelling(s);
+  if (spelled) take(spelled.at);
+  // r14 (the r13 review's k1 / k6 / k9c on a DERIVED tape base locks): a block comment glued to a code token on its line
+  // (`b./**/text = "z"`, `bb/**/(t)`, `w./**/bind/**/(0, 0)`) hides the token boundary every scan below reads — a possible
+  // site (fail closed; the compiled JS, which has no comments, is read too, but its reader misses shapes of its own)
+  for (const m of s.matchAll(INPLACE_COMMENT_GLUE)) { take(m.index); break; }
+  // r14 (the r13 review's MED-1, k2c / k4 / k10 on a derived tape): a coercion hook — `toString` / `valueOf` / `toJSON` /
+  // `then` as an object key, a method or an assignment target, or any `Symbol` — runs program or builtin code when an
+  // element is displayed, compared, serialized or awaited, with no call in the text (`{ toString: [].push }` then
+  // `${t}`): a possible site
+  for (const m of s.matchAll(INPLACE_COERCION_HOOK)) { take(m.index); break; }
+  for (const m of s.matchAll(INPLACE_WRITE)) { take(m.index); break; }
+  // member-path steps, as a prefix count: does the text between two offsets hold one? (O(1) per question)
+  const steps = new Int32Array(s.length + 1);
+  for (const m of s.matchAll(INPLACE_MEMBER_STEP)) steps[m.index + 1]++;
+  const solid = new Int32Array(s.length + 1); // non-blank characters, as a prefix count
+  const last = new Int32Array(s.length + 1); // last[i]: the offset of the last non-blank character before i, or -1
+  last[0] = -1;
+  for (let i = 0; i < s.length; i++) {
+    steps[i + 1] += steps[i];
+    const blank = /\s/.test(s[i]);
+    solid[i + 1] = solid[i] + (blank ? 0 : 1);
+    last[i + 1] = blank ? last[i] : i;
+  }
+  // does a value end right before offset i (blanks allowed: `a [0] = v` is an index write) — a name that is not
+  // one of INPLACE_NOT_VALUE, a `)`, a `]`?
+  const valueBefore = (i) => {
+    const p = last[i];
+    if (p < 0 || !/[\w$)\]]/.test(s[p])) return false;
+    if (!/[\w$]/.test(s[p])) return true;
+    let q = p;
+    while (q > 0 && /[\w$]/.test(s[q - 1])) q--;
+    return !INPLACE_NOT_VALUE_WORD.test(s.slice(q, p + 1));
+  };
+  const holdsPath = (from, to) => to > from && steps[to] - steps[from] > 0; // a step STARTING in [from, to)
+  const at = (re, i) => { re.lastIndex = i; return re.test(s); };
+  // one forward pass, a stack per bracket kind. At a closing bracket followed by an assignment / `++` / `--`:
+  //   `]` whose `[` follows a value (a name, `)`, `]`) and holds something — an index write `a[i] = v`,
+  //       `a[b[c]] += v` (an empty `[]` is a type, `T[] = …`);
+  //   `]` / `}` whose bracket opens a type or a destructuring (`[string:int] = …`, `[a, b] = …`,
+  //       `({ a } = o)`) — a write into a field / position only when its text holds a member path
+  //       (`[t.done] = …`, `({ a: t.text } = …)`, `[a[0]] = …`);
+  //   an unmatched `]` (the text does not say what it closes).
+  // At a `]` followed by `(`: a computed call on a value (`t.tags["push"](…)`, `a[k]?.(…)`).
+  const sq = [];
+  const cu = [];
+  for (let i = 0; i < s.length && (first < 0 || i < first); i++) {
+    const c = s[i];
+    if (c === "[") { sq.push(i); continue; }
+    if (c === "{") { cu.push(i); continue; }
+    if (c !== "]" && c !== "}") continue;
+    const open = (c === "]" ? sq : cu).pop();
+    const assign = at(INPLACE_ASSIGN_AFTER, i + 1);
+    if (c === "}") {
+      if (assign && open !== undefined && holdsPath(open + 1, i)) take(i);
+      continue;
+    }
+    if (open === undefined) { if (assign) take(i); continue; }
+    const filled = solid[i] - solid[open + 1] > 0;
+    if (assign && filled && (valueBefore(open) || holdsPath(open + 1, i))) take(i);
+    // a computed call on a value (`a[k](…)`, `a ["push"](…)`) — a superset: prose such as `see [docs](url)` reads as one
+    else if (filled && at(INPLACE_CALL_AFTER, i + 1) && valueBefore(open)) take(i);
+  }
+  // a `for` head whose binder is a member path: `for (t.f of …)` writes the field each iteration
+  for (const m of s.matchAll(INPLACE_FOR_HEAD)) {
+    if (holdsPath(m.index + m[0].indexOf("(") + 1, m.index + m[0].length - 2)) { take(m.index); break; }
+  }
+  // s490-fix-s66-grants-r5 F1 (r4 review v1–v3, mutant O7): ANY call is a possible in-place write of what it is handed — a
+  // method's NAME (`map`, `join` — PURE_METHODS) and a receiver's NAME (`Math`, `console`, `JSON`, `Number`, `String`) say
+  // nothing about the function a program bound to it (`const Math = Object; Math.assign(p, …)`, `const A = Object.assign;
+  // A(p, …)`, `{ map: (a) => a.push(1) }.map(xs)`). Only a `?{}` query's terminal (`}.all()` — impl#1 syntax, no JS
+  // binding) is no call of program code.
+  for (const m of s.matchAll(INPLACE_CALL)) {
+    if (m[1] === "}" && QUERY_TERMINALS.has(m[2])) continue;
+    take(m.index);
+    break;
+  }
+  for (const m of s.matchAll(INPLACE_BARE_CALL)) {
+    const nm = m[1];
+    if (nm !== undefined) {
+      if (INPLACE_CALL_NOT_CALLEE.has(nm)) continue;
+      // a declaration's name: `function f(` / `fn f(`
+      if (/(?:^|[^\w$])(?:function|fn)\s*\*?\s*$/.test(s.slice(Math.max(0, m.index - 12), m.index))) continue;
+    }
+    take(m.index);
+    break;
+  }
+  return first;
+}
+
+// ---------------------------------------------------------------------------
+// s492-fix-s66-grants-r11: in-place writes read from impl#1's COMPILED JS (cellReachSiteJs)
+// ---------------------------------------------------------------------------
+
+/**
+ * s492-fix-s66-grants-r11 (ruling:user-voice-scrml.md-S492-2447-read-compiled-js — "#2447 r11 re-scopes the in-place-write
+ * and server-call readers of `scrml fix --s66` grant inference to an acorn reading of impl#1's emitted JS; an unmappable
+ * write/call refuses; text scans may only ADD refusals, never admit"). r4–r10 read in-place writes from the SOURCE TEXT
+ * (inPlaceMutationSite), and every round's review found a spelling the text reading misjudged (`(t.text) = "z"`,
+ * `t./**\/text = "z"`, `t.éx = "z"`). This reader never looks at the source: it reads the program impl#1 COMPILED — every
+ * client-side JS artifact (client, library, tool, test, worker bundles, every per-route chunk's `payloadJs`) and every
+ * host module of the import closure — parsed by acorn (parentheses, comments and escapes are gone: `(t.text) = "z"`,
+ * `t./**\/text = "z"` and `t.text = "z"` are one AssignmentExpression), and answers ONE question: may any in-place site
+ * of that program reach a CELL VALUE (a tape, one of its elements, anything reachable from one)? Returns null (no site
+ * can) or the first site that may — `{ label, at, why }` (artifact label, offset in its code, what it is).
+ *
+ * IN-PLACE SITES (each refuses when its target may reach a cell value): an assignment (`=`, every compound and logical
+ * `op=`) / `++` / `--` / `delete` whose target is a member (`o.p`, `o[k]`, `o?.p` …) or a destructuring pattern holding
+ * one; a `for (… in / of …)` whose left is one; a METHOD CALL `o.m(…)` / `o[k](…)` / `o?.m(…)` (the method may write its
+ * receiver — `push`, `sort`, a program method); any call that hands a possibly-cell value to HOST code or to a runtime
+ * function the reader does not model (it may write what it is handed: `Object.assign(t, …)`, `Reflect.set(t, …)`,
+ * `new Proxy(t, …)`); a runtime function the reader does not model at all (it may write a cell's value itself). A call of
+ * PROGRAM code is not itself a site: the callee's body is in the program read, and its own sites are judged with what the
+ * call hands it (below). s492-fix-s66-grants-r12 (#2447 r11 review HIGH-1): a call counts as one of program code ONLY
+ * when its callee is PROVABLY a program function the flow created and nothing else may be in its class — a builtin read
+ * off any receiver as a value (`[].push`, `w.call`, `{}.__defineGetter__`, `"".concat`), a host value, an inherited
+ * builtin or a value nothing program-made reached makes it a call that may run a BUILTIN: it is widened (callee,
+ * receiver, arguments, what they hold and the result become one class) and is a site when that class may reach a cell
+ * value — a method call, a plain call, a tagged template (a member tag's `this` is its receiver) and a `new` alike. This
+ * callee-provenance rule lists no builtin names; see the fixed point at the end for where a builtin can come from.
+ *
+ * WHICH VALUES MAY REACH A CELL VALUE — a whole-program, flow-insensitive value-flow analysis over the acorn trees
+ * (Steensgaard-style unification; linear up to the inverse Ackermann factor). Every value a program holds belongs to a
+ * CLASS (union-find); an assignment, an argument passed, a value returned, a property stored or read, an element spread,
+ * a destructured binder all UNIFY the two sides' classes (field-insensitive: an object and everything stored in it are one
+ * class — `o.p = t` makes `o` reach `t`, and `o.x.y = 1` is then judged against `t`). Each class carries: `cell` (may
+ * reach a cell value), `host` (may hold a host object — the DOM, an event, a host function: the host may call a program
+ * function it holds with anything it holds, so a host class's call signature is itself), `lam` (the call signature of
+ * the program functions in it: params / return / `this` — a call through a value unifies the arguments with the params
+ * and the result with the return; Steensgaard's lambda type), `res` (a promise's resolution). Identifiers are resolved
+ * by exact JS scoping (var / let / const / function — with Annex B's var alias of a block function — / class / param /
+ * catch / import / `arguments`, a named function expression's own name); top-level script declarations form one global
+ * scope shared by every script artifact. Where cell values come from: impl#1's runtime (`_scrml_reactive_get`, the
+ * `<each>` callbacks' element parameters, `_scrml_resolve_item`, …) and a value handed to a cell (`_scrml_reactive_set`
+ * — that value and everything unified with it then reach a cell: a written value another holder keeps is caught
+ * here, not by a separate "shareable" reading). impl#1's runtime is NOT in the program read (compileJsArtifacts: it is
+ * a fixed text); each runtime function the compiled program calls is read through CR_RUNTIME, a hand model per function
+ * (what it returns, which argument becomes a cell value, which is DOM it may write, which callback it calls with what),
+ * and a runtime function or value without a model REFUSES. Host code is read as the host: a host function may connect
+ * (and write) anything it is handed with anything reachable from its receiver and the global object, except the closed
+ * CR_HOST_READ list of builtins that only read their arguments (`String`, `JSON.stringify`, `Math.*` …).
+ *
+ * r14 (ruling:user-voice-scrml.md-S492-2447-refuse-only): a REFUSAL source only — a site it finds refuses a locked
+ * sequence cell; finding none decides nothing (base's outcome stands). No call is exempt: the server-call exemption
+ * (ruling:user-voice-scrml.md-S492-server-call-result-fresh) is not built in #2447 (g-fix-s66-server-call-fresh-unbuilt-s492);
+ * a fetch stub's call is a plain value flow (its result unified with the stub's return).
+ *
+ * FAIL CLOSED: an artifact acorn cannot parse; an ESTree node kind the reader does not model; a `with`, a reference to
+ * `eval` / `Function` (direct or not), a dynamic `import()` of a built specifier; a runtime name without a model; a
+ * computed member read with a key built at run time on a host object (impl#1's runtime keeps cell values on DOM nodes
+ * under `_scrml_*` keys — a literal `_scrml_*` / `__scrml*` key reads as a cell value); a stack overflow in the walk.
+ * SERVER artifacts (`serverJs`) must parse but are not in the value flow: they run in the server process, and the only
+ * channel between them and a client cell is the wire (serialized copies, §12).
+ *
+ * WHAT STILL RESTS ON IMPL#1 (honest scope): (1) the runtime models (CR_RUNTIME) — each is read from
+ * compiler/src/runtime-template.js (impl#1 is frozen; a §38x pin fails if a modelled function leaves the template); (2)
+ * that the emitted JS is the program that runs (the compile is impl#1's own, zero errors — tapeProgramRefusal); (3) that
+ * no builtin the program's values reach is rebound (hostRebindSiteJs over the same artifacts, prototypeTouchSite over
+ * the text). It does NOT rest on any text reading of the source. s492-fix-s66-grants-r13: (4) the host allow-list
+ * CR_HOST_RESULT_SAFE, by method name (the host's objects are one class: a host call whose result is used is admitted
+ * only for a name checked to hand back no prototype, accessor or constructor).
+ */
+const CR_GLOBAL_NAMES = new Set(["_scrml_g", "globalThis", "window", "self"]);
+/**
+ * Host builtins (by static path from the global object) that only READ their arguments — they mutate none, keep none,
+ * and return a primitive (`n`) or a fresh value holding none of them (`f`). A coercion may call a program method of an
+ * argument (`toString`, `toJSON`) — with `this` the argument itself, which a method's `this` already is in the flow.
+ */
+const CR_HOST_READ = new Map([
+  ...["String", "Number", "Boolean", "parseInt", "parseFloat", "isNaN", "isFinite", "encodeURIComponent", "decodeURIComponent",
+    "encodeURI", "decodeURI", "JSON.stringify", "Array.isArray", "Number.isInteger", "Number.isFinite", "Number.isNaN",
+    "Number.isSafeInteger", "Number.parseInt", "Number.parseFloat", "Object.is", "Date.now", "performance.now",
+    "console.log", "console.warn", "console.error", "console.info", "console.debug",
+    "Math.abs", "Math.max", "Math.min", "Math.floor", "Math.ceil", "Math.round", "Math.trunc", "Math.sign", "Math.sqrt",
+    "Math.pow", "Math.random", "Math.log", "Math.exp", "Math.hypot", "Math.cbrt", "Math.log10", "Math.log2"].map((p) => [p, "n"]),
+  ["JSON.parse", "f"], ["Object.keys", "f"],
+]);
+/**
+ * impl#1's runtime functions the compiled program calls, each read from compiler/src/runtime-template.js. A model is
+ * `args>ret`: one code per argument position (the last repeats for the rest) — `r` read only (neither written nor kept
+ * where the program can reach it again, other than a cell read already in the flow), `c` becomes (part of) a cell
+ * value, `h` a host object (DOM) the function may write or keep, `f<P><R>` a callback it calls with parameters P and
+ * whose return goes to R (`c` cell values, `h` host objects, `n` nothing); `ret`: `n` nothing / a primitive, `c` a cell
+ * value, `h` a host object, `d` a fresh value (a disposer), `0`…`9` that argument (unified), `p0` a fresh promise whose
+ * resolution is argument 0's resolution.
+ */
+const CR_RUNTIME = new Map(Object.entries({
+  _scrml_reactive_get: "r>c", // the cell's value
+  _scrml_reactive_set: "r c>1", // the value becomes the cell's
+  _scrml_init_set: "r fnc>n", // the initializer, called by reset: its return becomes the cell's value
+  _scrml_deep_reactive: "r>0", // a Proxy over the value (created, not written: runtime-template.js _scrml_deep_reactive)
+  _scrml_find_each_anchor: "h r>h",
+  _scrml_each_clear: "h>n",
+  _scrml_reconcile_list: "h c fcc fch>n", // items read (kept in the container's _scrml_item_by_key map); key / create callbacks get elements
+  _scrml_resolve_item: "h r>c", // an element of the list (container._scrml_item_by_key)
+  _scrml_effect: "fnn r>d",
+  _scrml_effect_static: "fnn r>d",
+  _scrml_mount_track: "fnn>0",
+  _scrml_region_track: "h fnn>1",
+  _scrml_register_rehydrator: "fhn>n",
+  _scrml_bind_rewire: "h>n",
+  _scrml_build_admit: "r>n",
+  _scrml_build_owns: "h r>n",
+  _scrml_render_value: "h r>n", // a Node value is inserted into `el` — a Node in a cell value is already a host value in the flow
+  _scrml_server_attempt: "r>p0", // the call's resolution, or a fresh `Transport` envelope holding only primitives
+  _scrml_error_boundary_log: "r r>n",
+  _scrml_chunk_mount: "r>n", // `_SCRML_MOUNTS[id] = tag` (a `<program mcp>` chunk's mount table: strings)
+  _scrml_prefetch_tier1: "r>n", // a `<link rel=prefetch>` for a chunk URL (a string)
+  _scrml_structural_eq: "r>n", // §45 equality: walks both values, writes neither (its `seen` pairs are its own)
+  _scrml_mount_wire: "h r fhn>n", // marks the mounted DOM range, calls `rewire(scopeNode)`
+  _scrml_create_scope: ">h", // a scope id / record (holding DOM, never a cell value)
+  _scrml_mount_template: "r r h>h", // clones a <template> before the marker: the mounted root node
+  _scrml_unmount_scope: "h r>n",
+  _scrml_find_if_marker: "r h>h",
+  _scrml_arm_scope: "h fnn>d", // opens a scope on the mount, runs `wire()` in it; returns the teardown
+  _scrml_each_append: "h h>n", // inserts a node at the mount (both DOM)
+  _scrml_lift: "h>n", // an element, or a factory called with no argument returning one, appended to the lift target (DOM)
+  _scrml_reactive_subscribe: "r fcn>d", // `fn(value)` on each write of the cell
+  _scrml_derived_declare: "r fnc>n", // `fn()` computes the derived cell's value
+  _scrml_derived_subscribe: "r>n", // two cell names
+  _scrml_derived_get: "r>c", // the derived cell's value
+  _scrml_register_cleanup: "fhn r>n", // `fn` runs on scope teardown, or as a `beforeunload` listener (an Event)
+  _scrml_reset: "r>n", // re-initializes the cell from its initializer (a whole-value write)
+}));
+/** Runtime identifiers read as VALUES (not called): `h` the global object, `n` a primitive flag, `e` the `<each>` renderer registry, `m` the module registry. */
+const CR_RUNTIME_VALUES = new Map(Object.entries({ _scrml_g: "h", _scrml_chunk_loading: "n", _scrml_each_renderers: "e", _scrml_modules: "m", _scrml_lift_target: "h" }));
+const CR_SCRML_KEY = /^_+scrml/i;
+/** A host's functions that run code from text (a string argument): read off a host object other than as the callee of a
+ * call with a function literal first (a timer's), each refuses. */
+const CR_CODE_KEYS = new Set(["eval", "Function", "execScript", "setTimeout", "setInterval", "setImmediate"]);
+/** Keys whose value is an inherited builtin on every object: its constructor (through which `Function` is reached) and its prototype. */
+const CR_INHERITED_KEYS = new Set(["constructor", "__proto__", "prototype"]);
+/** The error tags impl#1's fetch-stub template writes on a rejection (`_scrml_server_attempt` reads each only as a primitive). */
+const CR_ERROR_TAG_KEYS = new Set(["__scrml_status", "__scrml_unreachable", "__scrml_malformed"]);
+/** A call signature's slots: the parameters at positions 0…CR_POS-1, one slot (CR_POS) for every later position, the
+ * return value (CR_RET), `this` (CR_THIS). */
+const CR_POS = 4, CR_RET = 5, CR_THIS = 6, CR_SIG = 7;
+/** Function.prototype's own keys whose value is a builtin function (s492-fix-s66-grants-r12: read off a function where it
+ * flows, it is not program code). */
+const CR_FUNCTION_PROTO = new Set(["call", "apply", "bind", "toString", "arguments", "caller"]);
+/** Object.prototype's methods — every object's, a plain program object's only builtins (a function's add Function.prototype's). */
+const CR_OBJECT_PROTO = new Set(["constructor", "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable", "toLocaleString", "toString", "valueOf", "__defineGetter__", "__defineSetter__", "__lookupGetter__", "__lookupSetter__"]);
+/** s492-fix-s66-grants-r13 (the r12 review's HIGH-1): the Object.prototype methods whose effect and result are PROVEN
+ * (ECMA-262 §20.1.3), so a method call of one on a plain program object is not widened: `valueOf` returns its receiver
+ * (modelled: the result is the receiver); `hasOwnProperty` / `isPrototypeOf` / `propertyIsEnumerable` return a boolean,
+ * `toString` a string, `toLocaleString` `this.toString()` (an own program method — read through like every method call —
+ * or Object.prototype's string). None of them writes, keeps or hands on what it is given (a key's coercion calls a
+ * program method with `this` the key, which a method's `this` already is in the flow). Every OTHER Object.prototype method
+ * is widened like any builtin: `constructor` is a constructor (`Function` on a function), `__lookupGetter__` /
+ * `__lookupSetter__` return an accessor (the `__proto__` ones read or change a prototype), `__defineGetter__` /
+ * `__defineSetter__` install their argument (returning undefined: their install of a PROGRAM function is modelled
+ * exactly; any other argument widens the call). */
+const CR_OBJECT_PROTO_PROVEN = new Set(["valueOf", "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable", "toString", "toLocaleString"]);
+/** s492-fix-s66-grants-r13: keys whose inherited value hands out a prototype's accessor (`__lookupGetter__("__proto__")`
+ * is the getter that returns a prototype object; `__lookupSetter__("__proto__")` the setter that replaces one). Read as a
+ * value, or called as a method, the value / result is marked `ctor`: calling it, a method call on it and a write into
+ * it refuse, as for `constructor` / `__proto__` / `prototype` (CR_INHERITED_KEYS). */
+const CR_EXPOSER_KEYS = new Set(["__lookupGetter__", "__lookupSetter__"]);
+/**
+ * s492-fix-s66-grants-r13: host functions whose RESULT may flow into the program (cellReachSiteJs: a call of host code
+ * whose result is used is refused unless its name is here). Each name was checked against every host interface that
+ * has a method of that name, Reflect's and Object's statics and Function.prototype: it returns a primitive, a fresh
+ * object / promise / iterator / node, a DOM node or collection, or a value the program itself handed the host (an
+ * argument, an element, a stored entry). NOT here, by that check: `get` (Reflect.get), `apply` / `call` / `bind` /
+ * `construct` (they run any function), `getPrototypeOf`, `getOwnPropertyDescriptor(s)`, `create`, `values` / `entries`
+ * on an unknown receiver — and every name not yet checked.
+ */
+const CR_HOST_RESULT_SAFE = new Set([
+  // DOM: nodes, collections, strings, rectangles
+  "getAttribute", "getAttributeNS", "hasAttribute", "createElement", "createElementNS", "createTextNode", "createComment",
+  "createDocumentFragment", "querySelector", "querySelectorAll", "getElementById", "getElementsByClassName",
+  "getElementsByTagName", "getElementsByName", "closest", "matches", "contains", "cloneNode", "appendChild", "insertBefore",
+  "removeChild", "replaceChild", "getBoundingClientRect", "getClientRects", "hasChildNodes",
+  "getComputedStyle", "getPropertyValue", "checkValidity", "reportValidity", "item", "namedItem",
+  // fetch / Response / promises (a promise whose resolution is a host value or what a program callback returned)
+  "fetch", "then", "catch", "finally", "json", "text", "arrayBuffer", "blob", "formData", "clone",
+  // storage, crypto, strings, numbers
+  "getItem", "key", "randomUUID", "getRandomValues", "match", "matchAll", "toFixed", "toPrecision", "toISOString",
+  "toLocaleDateString", "toLocaleTimeString", "toLocaleString", "toString", "toUpperCase", "toLowerCase", "trim", "split",
+  "replace", "replaceAll", "slice", "substring", "padStart", "padEnd", "startsWith", "endsWith", "includes", "indexOf",
+  "lastIndexOf", "charAt", "charCodeAt", "codePointAt", "normalize", "repeat", "getTime", "has", "now",
+  // Object.assign / freeze / defineProperty return their first argument (a value the program handed the host)
+  "assign", "freeze", "isFrozen", "hasOwn", "is", "keys", "getOwnPropertyNames",
+  // arrays the host made or holds: a fresh array of elements it holds, an element, a number, a string
+  "map", "filter", "find", "findLast", "findIndex", "findLastIndex", "some", "every", "join", "concat", "at", "flat",
+  "reduce", "reverse", "sort", "push", "pop", "shift", "unshift", "splice", "from", "of", "isArray",
+  // Map / Set / URLSearchParams / Headers, read by key with no reflection (Map.get is excluded with Reflect.get)
+  "forEach",
+]);
+
+export function cellReachSiteJs(js, hostFiles = []) {
+  // ---- the store: union-find classes of values. Per class: `ct` the class of what its objects hold (their properties,
+  // elements, entries — one class for all of them), `lam` the call signature of the program functions in it (CR_SIG
+  // slots: the parameters by position — 0…3, then one slot for every later one — the return value, `this`), `res` a
+  // promise's resolution; flags `cell` (its objects may be a cell value or part of one), `host` (may hold a host object
+  // — a host class holds itself and calls with itself: its `ct` and every `lam` slot are the class), `np` (may hold an
+  // object that is not a plain program object: an array, a promise, a regex, a host, runtime or cell object — one whose
+  // builtin methods may keep or hand out what they are given), `fnv` (may hold a program function value) ----
+  // s492-fix-s66-grants-r12: three more flags — `nfn` (may hold a callable that is NOT a program function the flow
+  // created: a builtin read off a receiver, a primitive's method), `pu` (its objects' prototype may be any value: a
+  // `__proto__` / `prototype` / run-time-keyed store into them, a `new` instance), `ck` (holds a value stored under a
+  // key built at run time — a symbol-keyed protocol method such as an iterator among them)
+  const parent = [], cell = [], host = [], np = [], fnv = [], ctor = [], nfn = [], pu = [], ck = [], ct = [], lam = [], res = [];
+  const lams = [];
+  const genObjs = []; // s492-fix-s66-grants-r13: each generator function's iterator object (its `throw(v)` hands `v` to the body's `catch`)
+  const mk = (c = 0, h = 0, n = 0) => { const i = parent.length; parent.push(i); cell.push(c); host.push(h); np.push(n | h | c); fnv.push(0); ctor.push(0); nfn.push(0); pu.push(0); ck.push(0); ct.push(-1); lam.push(-1); res.push(-1); return i; };
+  const find = (i) => { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
+  const work = [];
+  const GLOBAL_ROOT = 0; // the first class made (GLOBAL) stays its class's root: union keeps the smaller index
+  const cur = [0, 0]; // the artifact and offset being read (for the message when a cell value first reaches the host)
+  let hostCellAt = null, rejectCellAt = null;
+  let REJECT = -1; // (set below: every thrown value / rejection reason)
+  const selfRefs = (x) => {
+    // a host / cell class holds and calls with itself
+    if (ct[x] < 0) ct[x] = x; else work.push(x, ct[x]);
+    if (lam[x] < 0) { lams.push(new Array(CR_SIG).fill(x)); lam[x] = lams.length - 1; } else { for (const s of lams[lam[x]]) work.push(x, s); }
+  };
+  const drain = () => {
+    while (work.length) {
+      let y = find(work.pop()), x = find(work.pop());
+      if (x === y) continue;
+      if (y < x) { const t = x; x = y; y = t; }
+      parent[y] = x;
+      const selfBefore = host[x] || cell[x];
+      cell[x] |= cell[y]; host[x] |= host[y]; np[x] |= np[y]; fnv[x] |= fnv[y]; ctor[x] |= ctor[y]; nfn[x] |= nfn[y]; pu[x] |= pu[y]; ck[x] |= ck[y];
+      if (ct[y] >= 0) { if (ct[x] < 0) ct[x] = ct[y]; else work.push(ct[x], ct[y]); }
+      if (lam[y] >= 0) {
+        if (lam[x] < 0) lam[x] = lam[y];
+        else if (lam[x] !== lam[y]) { const L = lams[lam[x]], M = lams[lam[y]]; for (let k = 0; k < CR_SIG; k++) work.push(L[k], M[k]); }
+      }
+      if (res[y] >= 0) { if (res[x] < 0) res[x] = res[y]; else work.push(res[x], res[y]); }
+      if ((host[x] || cell[x]) && !selfBefore) selfRefs(x);
+      if (x === GLOBAL_ROOT && cell[x] && hostCellAt === null) hostCellAt = cur.slice();
+      if (rejectCellAt === null && cell[x] && REJECT >= 0 && find(REJECT) === x) rejectCellAt = cur.slice();
+    }
+  };
+  const union = (a, b) => {
+    if (a < 0) return b < 0 ? -1 : find(b);
+    if (b < 0) return find(a);
+    work.push(a, b);
+    drain();
+    return find(a);
+  };
+  const ctOf = (n) => { if (n < 0) return -1; const r = find(n); if (ct[r] < 0) ct[r] = mk(); return find(ct[find(n)]); };
+  const lamOf = (n) => {
+    const r = find(n);
+    if (lam[r] < 0) { const L = []; for (let k = 0; k < CR_SIG; k++) L.push(mk()); lams.push(L); lam[find(n)] = lams.length - 1; }
+    return lams[lam[find(n)]];
+  };
+  const resOf = (n) => { if (res[find(n)] < 0) { const x = mk(); res[find(n)] = x; } return find(res[find(n)]); };
+  const hostNode = () => { const h = mk(0, 1); selfRefs(h); drain(); return h; };
+  const fresh = (n = 0) => mk(0, 0, n);
+  const GLOBAL = hostNode(); // index 0: GLOBAL_ROOT
+  const CELLS = mk(1, 0); selfRefs(CELLS); drain();
+  REJECT = fresh(1); // every thrown value / rejection reason
+  nfn[REJECT] = 1; // s492-fix-s66-grants-r13: a caught value may be one a builtin or the host threw or rejected with
+  // s492-fix-s66-grants-r13: and it may BE an object the host or a builtin holds — a host promise's rejection (`new
+  // Promise((res, rej) => rej(h))`), an exception the host throws, a generator's `throw(h)` — which the flow cannot name:
+  // a caught value holds itself (what is written into one is read back off it), and a cell value thrown, rejected or
+  // written into a caught value refuses (rejectCellAt, judged at the end, as a cell value reaching the host's objects is)
+  ct[REJECT] = REJECT;
+  const MODULES = fresh(); // the program's own module registry / exports (a plain program object)
+  const REG_EACH = fresh(1); // the runtime's `<each>` renderer registry: it calls what it holds with no argument
+  lamOf(ctOf(REG_EACH));
+  // a parameter position's slot; every slot from a position on (a spread / rest covers them all)
+  const posSlot = (i) => Math.min(i, CR_POS);
+  const slotsFrom = (i) => { const out = []; for (let k = posSlot(i); k <= CR_POS; k++) out.push(k); return out; };
+  // hand argument values to a signature's parameters: `args` [{ v, spread }] from position `shift` of the call's list
+  const passArgs = (L, args, shift = 0) => {
+    let loose = false; // after a spread, positions are unknown
+    args.forEach((a, i) => {
+      const at = i - shift;
+      if (at < 0) return;
+      if (a.spread) loose = true;
+      for (const k of loose ? slotsFrom(at) : [posSlot(at)]) union(L[k], a.v);
+    });
+  };
+
+  // ---- parse every artifact ----
+  const progs = [];
+  for (const a of js ?? []) {
+    if (typeof a?.code !== "string") continue;
+    const { ast, error } = parseEmittedJs(a.code);
+    if (!ast) return { label: a.label, at: typeof error?.pos === "number" ? error.pos : 0, why: "JS the tool cannot parse (its in-place writes are unread)" };
+    if (a.key === "serverJs") continue; // the server process: it reaches a client cell only through the wire (serialized copies)
+    progs.push({ label: a.label, code: a.code, ast, module: ast.sourceType === "module" });
+  }
+  for (const h of hostFiles ?? []) {
+    const code = String(h.code ?? "");
+    const { ast, error } = parseEmittedJs(code);
+    if (!ast) return { label: h.label, at: typeof error?.pos === "number" ? error.pos : 0, why: "a host module the tool cannot parse (its in-place writes are unread)" };
+    progs.push({ label: h.label, code, ast, module: true });
+  }
+
+  let hit = null; // the earliest refusal: { pi, at, why }
+  const refuse = (pi, at, why) => { if (!hit || pi < hit.pi || (pi === hit.pi && at < hit.at)) hit = { pi, at, why }; };
+  // deferred sites, judged once the flow is complete: [pi, at, class, why, mode, other] — mode 0: refuse when the class
+  // may be (part of) a cell value; 1: when it may hold a host object; 2: when it may be a cell value AND `other` (a
+  // callee) may hold host code
+  const sites = [];
+  // s492-fix-s66-grants-r12 — deferred to the fixed point (each decided by flags that later unions may still set):
+  // `invokes` every call whose callee may not be program code the flow created ({ pi, at, kind, o, key, cv, args, r,
+  // discarded }: kind "method" `o.m(…)` / a member-tagged template, "call" `f(…)` / a tagged template, "new", "prim" a
+  // method of a primitive); `reads` every member read whose value flows ([receiver, key, value class]) — a builtin when
+  // the receiver is not a plain program object or the key names an inherited one; `iters` every value iterated (for-of,
+  // a spread, an array pattern, `yield*`) — the iteration protocol may call a program method it holds
+  const invokes = [];
+  const reads = [];
+  const iters = [];
+
+  // ---- pass 1: scopes, bindings, functions (iterative: a deep program does not overflow here) ----
+  const scopeOf = new Map(); // scope-creating node → { parent, fn, names: Map name → binding class }
+  const fnInfo = new Map(); // function node → { L, R, T, FV, arrow }
+  const argumentsOf = new Map(); // an `arguments` binding → its function's info (its contents are every argument)
+  const sharedGlobal = new Map(); // the top-level declarations of every SCRIPT artifact: one global scope
+  const childrenOf = (n) => {
+    const out = [];
+    for (const k of Object.keys(n)) {
+      if (JS_SKIP_KEYS.has(k)) continue;
+      const v = n[k];
+      if (Array.isArray(v)) { for (const x of v) if (x && typeof x.type === "string") out.push(x); } else if (v && typeof v.type === "string") out.push(v);
+    }
+    return out;
+  };
+  const mkFn = (n) => {
+    const L = [];
+    for (let k = 0; k <= CR_POS; k++) L.push(mk());
+    const R = mk(), T = mk(), FV = mk();
+    fnv[FV] = 1;
+    // an async function's call is a promise resolving to its return value; a generator's, an iterator holding its yields,
+    // its return value and the values sent into it
+    let Rl = R;
+    if (n.async && !n.generator) { Rl = fresh(1); res[Rl] = R; }
+    else if (n.generator) { Rl = fresh(1); ct[Rl] = R; if (n.async) res[Rl] = R; genObjs.push(Rl); }
+    // an arrow's `this` is its enclosing function's (T, unified in pass 2): the `this` a call hands it goes nowhere
+    const arrow = n.type === "ArrowFunctionExpression";
+    L.push(Rl, arrow ? mk() : T);
+    lams.push(L); lam[FV] = lams.length - 1;
+    const info = { L, R, T, FV, arrow };
+    fnInfo.set(n, info);
+    return info;
+  };
+  for (let pi = 0; pi < progs.length; pi++) {
+    const p = progs[pi];
+    const top = { parent: null, fn: true, names: p.module ? new Map() : sharedGlobal };
+    const declare = (sc, name, node = -1) => {
+      if (sc.names.has(name)) { if (node >= 0) union(sc.names.get(name), node); return sc.names.get(name); }
+      sc.names.set(name, node >= 0 ? node : mk());
+      return sc.names.get(name);
+    };
+    const fnScope = (sc) => { let s = sc; while (s && !s.fn) s = s.parent; return s; };
+    const declarePattern = (pt, sc) => {
+      if (!pt) return;
+      switch (pt.type) {
+        case "Identifier": declare(sc, pt.name); return;
+        case "ObjectPattern": for (const q of pt.properties) declarePattern(q.type === "RestElement" ? q.argument : q.value, sc); return;
+        case "ArrayPattern": for (const q of pt.elements) declarePattern(q, sc); return;
+        case "AssignmentPattern": declarePattern(pt.left, sc); return;
+        case "RestElement": declarePattern(pt.argument, sc); return;
+        default: return;
+      }
+    };
+    const stack = [[p.ast, null]];
+    while (stack.length) {
+      const [n, outer] = stack.pop();
+      let sc = outer;
+      switch (n.type) {
+        case "Program": sc = top; scopeOf.set(n, sc); break;
+        case "FunctionDeclaration": case "FunctionExpression": case "ArrowFunctionExpression": {
+          const info = mkFn(n);
+          if (n.type === "FunctionDeclaration" && n.id) {
+            declare(outer, n.id.name, info.FV);
+            // Annex B: a block-level function declaration is also a `var` of the enclosing function
+            const fs = fnScope(outer);
+            if (fs !== outer) declare(fs, n.id.name, info.FV);
+          }
+          sc = { parent: outer, fn: true, names: new Map() }; scopeOf.set(n, sc);
+          if (n.type === "FunctionExpression" && n.id) declare(sc, n.id.name, info.FV);
+          if (n.type !== "ArrowFunctionExpression") { const A = fresh(); pu[A] = 1; argumentsOf.set(A, info); declare(sc, "arguments", A); }
+          // a plain parameter is its position's slot; a pattern's / rest's binders are unified with its parts in pass 2
+          n.params.forEach((q, i) => { if (q.type === "Identifier") declare(sc, q.name, info.L[posSlot(i)]); else declarePattern(q, sc); });
+          break;
+        }
+        case "ClassDeclaration": if (n.id) declare(outer, n.id.name); sc = { parent: outer, fn: false, names: new Map() }; scopeOf.set(n, sc); break;
+        case "ClassExpression": sc = { parent: outer, fn: false, names: new Map() }; scopeOf.set(n, sc); if (n.id) declare(sc, n.id.name); break;
+        case "StaticBlock": sc = { parent: outer, fn: true, names: new Map() }; scopeOf.set(n, sc); break;
+        case "CatchClause": sc = { parent: outer, fn: false, names: new Map() }; scopeOf.set(n, sc); declarePattern(n.param, sc); break;
+        case "BlockStatement": case "ForStatement": case "ForInStatement": case "ForOfStatement": case "SwitchStatement":
+          sc = { parent: outer, fn: false, names: new Map() }; scopeOf.set(n, sc); break;
+        case "VariableDeclaration": for (const d of n.declarations) declarePattern(d.id, n.kind === "var" ? fnScope(outer) : outer); break;
+        case "ImportDeclaration": for (const s of n.specifiers) if (s.local) declare(fnScope(outer), s.local.name); break;
+        default: break;
+      }
+      for (const c of childrenOf(n)) stack.push([c, sc]);
+    }
+  }
+
+  // ---- pass 2: the value flow (recursive over each tree; a stack overflow refuses) ----
+  const argsUnified = new Set();
+  for (let pi = 0; pi < progs.length && !hit; pi++) {
+    const p = progs[pi];
+    const inScope = new Map(); // name → stack of binding classes (entered / left with each scope: an O(1) lookup)
+    const enter = (sc) => { for (const [nm, b] of sc.names) { let s = inScope.get(nm); if (!s) inScope.set(nm, (s = [])); s.push(b); } };
+    const leave = (sc) => { for (const nm of sc.names.keys()) inScope.get(nm).pop(); };
+    const lookup = (name) => { const s = inScope.get(name); if (s && s.length) return s[s.length - 1]; if (!p.module && sharedGlobal.has(name)) return sharedGlobal.get(name); return undefined; };
+    const fnStack = []; // the enclosing function contexts ({ T, R, arrow }), innermost last
+    const thisNode = () => {
+      for (let i = fnStack.length - 1; i >= 0; i--) if (!fnStack[i].arrow) return fnStack[i].T;
+      return p.module ? -1 : GLOBAL; // a script's top level: the global object; a module's: undefined
+    };
+    const site = (node, cls, why, mode = 0, other = -1) => { if (cls >= 0) sites.push([pi, node.start, cls, why, mode, other]); };
+    const unwrap = (e) => (e && e.type === "ChainExpression" ? e.expression : e);
+    const plainKey = (k) => k && k.type === "Literal" && (typeof k.value === "string" || typeof k.value === "number");
+    const keyOf = (m) => (m.computed ? (plainKey(m.property) ? String(m.property.value) : null) : m.property.name);
+    const scrmlKey = (m) => { const k = keyOf(m); return k !== null && CR_SCRML_KEY.test(k); };
+    // a `_scrml_*` / `__scrml*` key impl#1's runtime may read a value off and hand out as a cell value — every one but the
+    // stub template's error tags, which `_scrml_server_attempt` reads only as a number / string / boolean
+    const cellKey = (m) => scrmlKey(m) && !CR_ERROR_TAG_KEYS.has(keyOf(m));
+    // a static path from the global object (`_scrml_g.JSON.stringify`, `Math.max`, `window.String`, `String`): its dotted
+    // name, or null (a declared root, a computed step with a built key, a runtime root)
+    const hostPath = (e) => {
+      const steps = [];
+      let x = unwrap(e);
+      while (x && x.type === "MemberExpression") {
+        if (x.computed && !(plainKey(x.property) && typeof x.property.value === "string")) return null;
+        steps.unshift(x.computed ? x.property.value : x.property.name);
+        x = unwrap(x.object);
+      }
+      if (!x || x.type !== "Identifier" || lookup(x.name) !== undefined) return null;
+      if (CR_GLOBAL_NAMES.has(x.name)) return steps.join(".");
+      if (RUNTIME_NAME.test(x.name)) return null;
+      return [x.name, ...steps].join(".");
+    };
+    const identValue = (n) => {
+      const b = lookup(n.name);
+      if (b !== undefined) {
+        // `arguments`: every argument of its function (unified once, on first use)
+        if (argumentsOf.has(b) && !argsUnified.has(b)) { argsUnified.add(b); const L = argumentsOf.get(b).L; for (let k = 0; k <= CR_POS; k++) union(ctOf(b), L[k]); }
+        return b;
+      }
+      if (n.name === "undefined" || n.name === "NaN" || n.name === "Infinity") return -1;
+      if (n.name === "eval" || n.name === "Function") { refuse(pi, n.start, `a reference to \`${n.name}\` (code from text: its writes are unread)`); return GLOBAL; }
+      if (RUNTIME_NAME.test(n.name)) {
+        const k = CR_RUNTIME_VALUES.get(n.name);
+        if (k === "h") return GLOBAL;
+        if (k === "n") return -1;
+        if (k === "e") return REG_EACH;
+        if (k === "m") return MODULES;
+        refuse(pi, n.start, `impl#1's runtime value \`${n.name}\`, which the tool does not model (what it holds and what calls it are unread)`);
+        return CELLS;
+      }
+      return GLOBAL; // an undeclared name: the host's (hostRebindSiteJs admits one only as a callee root or under `typeof`)
+    };
+    // a member expression's object (read; a computed key is evaluated — a key built at run time on a host object may
+    // read a cell value impl#1's runtime keeps on a DOM node under a `_scrml_*` key: judged at the end)
+    const memberObject = (m) => {
+      const o = ev(m.object);
+      if (m.computed) {
+        ev(m.property);
+        if (!plainKey(m.property)) site(m, o, "a computed member access with a key built at run time on a host object (impl#1's runtime keeps cell values on DOM nodes under `_scrml_*` keys)", 1);
+      }
+      return o;
+    };
+    // `o.p` / `o[k]`: what the object holds; a `_scrml_*` key is impl#1's runtime's own (on a DOM node: a cell value)
+    // a value read under a key built at run time, or under `constructor` / `__proto__` / `prototype`, may be an INHERITED
+    // builtin (Object.prototype's methods, a constructor — `Function` among them: code from text): where the value flows
+    // (it is not only tested, and not the method of a call, which `call` reads) its class is marked `ctor`, and calling it,
+    // calling a method of it, or writing into it refuses (judged at the end)
+    // s492-fix-s66-grants-r12: a value read off a member may be a BUILTIN rather than what the object holds (`[].push`,
+    // `w.call`, `{}.__defineGetter__`, `"".concat`) — the read is recorded (`reads`) and its class marked `nfn` in the fixed
+    // point when the receiver may hold an object with builtins beyond Object.prototype's, or the key may name an inherited
+    // one; a read off a primitive is a fresh `nfn` class (a primitive's methods are builtins), save its `length`
+    const memberRead = (m, discarded) => {
+      const o = memberObject(m);
+      if (scrmlKey(m)) return CELLS;
+      if (CR_CODE_KEYS.has(keyOf(m))) site(m, o, `the host's \`${keyOf(m)}\` read as a value (it runs code from text)`, 1);
+      return discarded ? (o < 0 ? -1 : ctOf(o)) : propRead(o, keyOf(m));
+    };
+    // the value read off `o` under `key` (null: a key built at run time) where it flows — a member read, a destructured
+    // property
+    // s492-fix-s66-grants-r13: a key whose inherited value hands out a prototype's accessor (`__lookupGetter__` /
+    // `__lookupSetter__`, CR_EXPOSER_KEYS) marks the value `ctor`, as `constructor` / `__proto__` / `prototype` do
+    const inheritedKey = (key) => key === null || CR_INHERITED_KEYS.has(key) || CR_EXPOSER_KEYS.has(key);
+    const propRead = (o, key) => {
+      if (o < 0) {
+        if (key === "length") return -1;
+        const c = fresh(); nfn[c] = 1;
+        if (inheritedKey(key)) ctor[c] = 1;
+        return c;
+      }
+      const v = ctOf(o);
+      reads.push([o, key, v, 0]);
+      if (inheritedKey(key)) { const c = mk(); ctor[c] = 1; return union(v, c); }
+      return v;
+    };
+    // the elements an iteration (for-of, a spread, an array pattern, `yield*`) reads off `x`: what it holds — and, where
+    // it may hold a protocol method (an iterator under a run-time key), what that method's iterator hands out (the fixed
+    // point)
+    const iterOf = (x) => { if (x < 0) return -1; iters.push([x, 0]); return ctOf(x); };
+    // a store into a member: an in-place write of the object
+    // s492-fix-s66-grants-r12: a store under a key built at run time, or under `__proto__` / `prototype`, may set the
+    // object's prototype (or its instances') to the value — every read off it may then be the value's property or
+    // builtin (`pu`: what it holds joins what the value holds); a run-time key may be a symbol (`ck`: an iterator method)
+    const memberWrite = (m, v, why) => {
+      const o = memberObject(m);
+      site(m, o, why);
+      site(m, o, "a write into a value that may be an inherited builtin or a prototype object", 3);
+      if (o >= 0) {
+        union(ctOf(o), v);
+        const k = keyOf(m);
+        if (k === null || k === "__proto__" || k === "prototype") { pu[find(o)] = 1; ck[find(o)] = 1; if (v >= 0) union(ctOf(o), ctOf(v)); }
+      }
+      if (cellKey(m)) union(v, CELLS);
+    };
+    // unify a value into a pattern: a declaration's / parameter's binders, an assignment or for-of target
+    const bindPattern = (pt, v) => {
+      if (!pt) return;
+      switch (pt.type) {
+        case "Identifier": union(identValue(pt), v); return;
+        case "ObjectPattern":
+          for (const q of pt.properties) {
+            if (q.type === "RestElement") { const r = fresh(); union(ctOf(r), ctOf(v)); bindPattern(q.argument, v < 0 ? -1 : r); continue; }
+            if (q.computed) ev(q.key);
+            bindPattern(q.value, propRead(v, q.computed ? (plainKey(q.key) ? String(q.key.value) : null) : q.key.type === "Identifier" ? q.key.name : String(q.key.value)));
+          }
+          return;
+        case "ArrayPattern":
+          for (const q of pt.elements) {
+            if (q && q.type === "RestElement") { const r = fresh(1); union(ctOf(r), iterOf(v)); bindPattern(q.argument, v < 0 ? -1 : r); continue; }
+            bindPattern(q, iterOf(v));
+          }
+          return;
+        case "AssignmentPattern": bindPattern(pt.left, union(v, ev(pt.right))); return;
+        case "RestElement": bindPattern(pt.argument, v); return;
+        case "MemberExpression": memberWrite(pt, v, "a write into a member (a destructuring or `for … in / of` target)"); return;
+        default: refuse(pi, pt.start, `an assignment target the tool does not read (${pt.type})`); return;
+      }
+    };
+    const fnValue = (n) => {
+      const info = fnInfo.get(n);
+      const sc = scopeOf.get(n);
+      enter(sc);
+      fnStack.push(info);
+      if (info.arrow) union(info.T, thisNode());
+      n.params.forEach((q, i) => {
+        if (q.type === "Identifier") return;
+        // a rest parameter is an array of the arguments from its position on; a pattern destructures its position's
+        if (q.type === "RestElement") { const r = fresh(1); for (const k of slotsFrom(i)) union(ctOf(r), info.L[k]); bindPattern(q.argument, r); } else bindPattern(q, info.L[posSlot(i)]);
+      });
+      if (n.body.type === "BlockStatement") visit(n.body);
+      else union(info.R, ev(n.body));
+      fnStack.pop();
+      leave(sc);
+      return info.FV;
+    };
+    const classValue = (n) => {
+      // one class K for the class object and its instances (`this`); what they hold (methods, fields) is ct(K); calling
+      // the class runs its constructor (K's signature)
+      const K = mk();
+      fnv[K] = 1;
+      const sc = scopeOf.get(n);
+      enter(sc);
+      if (n.id && n.type === "ClassExpression") union(lookup(n.id.name), K);
+      if (n.superClass) union(K, ev(n.superClass));
+      const ctx = { T: K, R: ctOf(K), arrow: false };
+      for (const el of n.body.body) {
+        if (el.computed && el.key) { ev(el.key); if (!plainKey(el.key)) ck[find(K)] = 1; }
+        if (el.type === "MethodDefinition") {
+          const f = fnValue(el.value);
+          const info = fnInfo.get(el.value);
+          union(info.L[CR_THIS], K);
+          if (el.kind === "constructor") { union(K, f); union(info.R, K); } else union(ctOf(K), f);
+          if (el.kind === "get") union(info.R, ctOf(K));
+          if (el.kind === "set") union(info.L[0], ctOf(K));
+        } else if (el.type === "PropertyDefinition") {
+          fnStack.push(ctx);
+          if (el.value) union(ctOf(K), ev(el.value));
+          fnStack.pop();
+        } else if (el.type === "StaticBlock") {
+          const s2 = scopeOf.get(el); enter(s2);
+          fnStack.push(ctx);
+          for (const st of el.body) visit(st);
+          fnStack.pop();
+          leave(s2);
+        } else refuse(pi, el.start, `a class member the tool does not read (${el.type})`);
+      }
+      // s492-fix-s66-grants-r12 (r11 review LOW-1, A22): `new K()` with no explicit constructor still makes an instance
+      // of K — the class's own signature has `this` and the result K (a constructor above merged its signature in)
+      { const LK = lamOf(K); union(LK[CR_THIS], K); union(LK[CR_RET], K); }
+      leave(sc);
+      return find(K);
+    };
+    // the argument list's values: [{ v, spread }] (a spread hands its elements from its position on)
+    const argValues = (args) => args.map((a) => (a.type === "SpreadElement" ? { v: iterOf(ev(a.argument)), spread: true } : { v: ev(a), spread: false }));
+    // a call through a VALUE: its class's signature (a program function's parameters / return / `this`; a host class's
+    // every slot is the class itself)
+    const callThrough = (calleeCls, args, thisV) => {
+      if (calleeCls < 0) return -1;
+      const L = lamOf(calleeCls);
+      passArgs(L, args);
+      if (thisV !== undefined) union(L[CR_THIS], thisV);
+      return find(L[CR_RET]);
+    };
+    const runtimeCall = (n, name, args) => {
+      const model = CR_RUNTIME.get(name);
+      if (model === undefined) { refuse(pi, n.start, `a call of impl#1's runtime function \`${name}\`, which the tool does not model (it may write a cell's value in place)`); return CELLS; }
+      const [as, rt] = model.split(">");
+      const codes = as.split(" ");
+      const to = (k) => (k === "c" ? CELLS : k === "h" ? GLOBAL : -1);
+      let loose = false;
+      args.forEach((a, i) => {
+        if (a.spread) loose = true;
+        // a spread (or an argument after one) may stand at any later position: every later code applies
+        for (let j = i; j < (loose ? Math.max(codes.length, i + 1) : i + 1); j++) {
+          const c = codes[Math.min(j, codes.length - 1)];
+          if (a.v < 0) continue;
+          if (c === "c") union(a.v, CELLS);
+          else if (c === "h") site(n.arguments[i], union(a.v, GLOBAL), `impl#1's runtime \`${name}\` writes this argument (DOM)`);
+          else if (c[0] === "f") {
+            const L = lamOf(a.v); for (let k = 0; k <= CR_POS; k++) union(L[k], to(c[1])); union(L[CR_RET], to(c[2]));
+            // s492-fix-s66-grants-r13: the runtime calls it — `Function` there would run its arguments as code
+            site(n.arguments[i], a.v, `a value that may be an inherited builtin (a constructor — \`Function\`: code from text) handed to impl#1's runtime \`${name}\` as a callback`, 3);
+          }
+        }
+      });
+      const arg = (i) => (args[i] ? args[i].v : -1);
+      if (rt === "n") return -1;
+      if (rt === "c") return CELLS;
+      if (rt === "h") return GLOBAL;
+      if (rt === "d") { const d = fresh(1); nfn[d] = 1; return d; } // the runtime's own closure (s492-fix-s66-grants-r13: not program code)
+      if (rt === "p0") { const q = fresh(1); if (arg(0) >= 0) union(resOf(q), union(arg(0), resOf(arg(0)))); else resOf(q); return q; }
+      if (/^\d$/.test(rt)) return arg(Number(rt));
+      return CELLS;
+    };
+    // an expression whose value is a promise THIS expression creates (nobody else holds it yet): an async IIFE, or a
+    // promise method's result on one (r14: no server call is exempt)
+    const definitePromise = (e) => {
+      const x = unwrap(e);
+      if (!x || x.type !== "CallExpression") return false;
+      const c = unwrap(x.callee);
+      if ((c.type === "ArrowFunctionExpression" || c.type === "FunctionExpression") && c.async && !c.generator) return true;
+      if (c.type === "MemberExpression" && !c.computed && (c.property.name === "then" || c.property.name === "catch" || c.property.name === "finally")) return definitePromise(c.object);
+      return false;
+    };
+    // a METHOD call `o.m(…)` / `o[k](…)` / a member-tagged template `o.m\`…\``: `this` is the receiver `o` (`args`: the
+    // argument values, `argNodes` the nodes they came from — a site's position)
+    const methodCall = (n, c, o, args, argNodes, discarded) => {
+      const key = keyOf(c);
+      // a host's code-from-text function called as a method (`window.window.eval(s)`, `frame.setTimeout(s)`)
+      const fnFirst = argNodes[0] && (argNodes[0].type === "FunctionExpression" || argNodes[0].type === "ArrowFunctionExpression");
+      if (CR_CODE_KEYS.has(key) && !(TIMER_CALLEES.has(key) && fnFirst)) site(c, o, `the host's \`${key}\` called with code text`, 1);
+      // a promise's own methods, on a receiver that IS a promise this expression just made
+      if (!c.computed && (key === "then" || key === "catch" || key === "finally") && definitePromise(c.object)) {
+        const q = fresh(1);
+        const fns = args.map((a) => (a.v >= 0 ? lamOf(a.v) : null));
+        const onOk = key === "then" ? fns[0] : null;
+        const onErr = key === "then" ? fns[1] : key === "catch" ? fns[0] : null;
+        if (onOk) { for (let k = 0; k <= CR_POS; k++) union(onOk[k], resOf(o)); union(resOf(q), onOk[CR_RET]); }
+        if (onErr) { for (let k = 0; k <= CR_POS; k++) union(onErr[k], REJECT); union(resOf(q), onErr[CR_RET]); }
+        if (key === "finally" && fns[0]) union(resOf(q), fns[0][CR_RET]);
+        union(resOf(q), resOf(o));
+        return q;
+      }
+      // a method of a primitive (String.prototype …): a builtin — what it is handed is judged in the fixed point
+      // s492-fix-s66-grants-r13: its RESULT is a builtin's too (an array from `split`, whatever a `[Symbol.split]` /
+      // `[Symbol.replace]` method of an argument returned): a class of its own, widened with the call (never "nothing")
+      if (o < 0) {
+        const r = discarded ? -1 : fresh(1);
+        if (args.length || r >= 0) invokes.push({ pi, at: c.start, kind: "prim", o: -1, key, cv: -1, args, r, discarded });
+        if (r >= 0 && inheritedKey(key)) ctor[r] = 1;
+        return r;
+      }
+      // an in-place site: the method may write its receiver
+      site(c, o, "a method call on a value that may be a cell value (the method may write its receiver)");
+      // a method of a value that may be an inherited builtin (the `Function` constructor's `call` …): refused
+      site(c, o, "a method call on a value that may be an inherited builtin (a constructor — `Function`: code from text)", 3);
+      // a function invoked with an explicit `this` / argument list may be a builtin method (`[].push.call(t, …)`): it may
+      // write what it is handed
+      if (key === "call" || key === "apply" || key === "bind") args.forEach((a, i) => site(argNodes[i] ?? n, a.v, `a value that may be a cell value handed to \`.${key}\` (the function may be a builtin that writes it)`));
+      // a program method the receiver holds: `this` the receiver
+      const r = scrmlKey(c) ? CELLS : callThrough(ctOf(o), args, o);
+      // the method may be an inherited builtin itself (what the receiver holds was read under a run-time key)
+      site(c, ctOf(o), "a method that may be an inherited builtin (a constructor — `Function`: code from text)", 3);
+      // s492-fix-s66-grants-r13: a method called under `constructor` (or a key built at run time, which may be
+      // "constructor") on a value that may be a function, a host / builtin value or an object of unknown prototype is
+      // `Function` itself (a function's inherited `constructor`): code from text — judged at the end (mode 4)
+      if (key === null || key === "constructor") site(c, o, "a method call under `constructor` (or a run-time key) on a value that may be a function or a builtin (its inherited `constructor` is `Function`: code from text)", 4);
+      // a builtin method — decided once the flow is complete (the receiver's flags, the callee's provenance): the fixed point
+      invokes.push({ pi, at: c.start, kind: "method", o, key, cv: ctOf(o), args, r, discarded });
+      // a computed method may be an inherited one (`o[k](x)` with `k` "constructor"): its result may be a builtin; so may
+      // the result of `__lookupGetter__` / `__lookupSetter__` (a prototype's accessor — s492-fix-s66-grants-r13)
+      if (inheritedKey(key) && !discarded && r >= 0) { const c2 = mk(); ctor[c2] = 1; return union(r, c2); }
+      return r;
+    };
+    const call = (n, discarded) => {
+      const c = unwrap(n.callee);
+      // a runtime function (an undeclared `_scrml_*` name)
+      if (c.type === "Identifier" && lookup(c.name) === undefined && RUNTIME_NAME.test(c.name) && !CR_RUNTIME_VALUES.has(c.name)) return runtimeCall(n, c.name, argValues(n.arguments));
+      // a host builtin by static path that only reads its arguments
+      const hp = c.type === "MemberExpression" || c.type === "Identifier" ? hostPath(c) : null;
+      if (hp !== null) {
+        if (hp === "eval" || hp === "Function") { refuse(pi, n.start, `a call of \`${hp}\` (code from text)`); return GLOBAL; }
+        // a timer handed something other than a function runs it as code text
+        if (TIMER_CALLEES.has(hp) && !(n.arguments[0] && (n.arguments[0].type === "FunctionExpression" || n.arguments[0].type === "ArrowFunctionExpression"))) { refuse(pi, n.start, `\`${hp}\` with no function first (a string argument is code from text)`); return GLOBAL; }
+        const kind = CR_HOST_READ.get(hp);
+        // (JSON.stringify / JSON.parse with a replacer / reviver call it with the value's parts: the generic host call below)
+        if (kind !== undefined && !((hp === "JSON.stringify" || hp === "JSON.parse") && n.arguments.length > 1)) {
+          argValues(n.arguments);
+          return kind === "n" ? -1 : hostNode();
+        }
+      }
+      if (c.type === "MemberExpression") {
+        const o = memberObject(c);
+        return methodCall(n, c, o, argValues(n.arguments), n.arguments, discarded);
+      }
+      // any other callee — `f(x)` on a binding, `(0, f)(x)`, `f()()`, an IIFE: a call through its value (`this` undefined /
+      // the global object); a host function value may write what it is handed (judged at the end)
+      const cv = ev(n.callee);
+      const args = argValues(n.arguments);
+      const r = callThrough(cv, args, p.module ? -1 : GLOBAL);
+      args.forEach((a, i) => site(n.arguments[i], a.v, "a value that may be a cell value handed to a function value that may be host code", 2, cv));
+      site(n, cv, "a call of a value that may be an inherited builtin (a constructor — `Function`: code from text)", 3);
+      if (cv >= 0) invokes.push({ pi, at: n.start, kind: "call", o: -1, key: hp !== null ? hp.split(".").pop() : undefined, cv, args, r, discarded });
+      return r;
+    };
+    const ev = (e, discarded = false) => {
+      if (!e) return -1;
+      cur[0] = pi; cur[1] = e.start;
+      switch (e.type) {
+        case "Identifier": return identValue(e);
+        case "Literal": return e.regex ? fresh(1) : -1;
+        case "TemplateLiteral": for (const x of e.expressions) ev(x, true); return -1;
+        case "TaggedTemplateExpression": {
+          // s492-fix-s66-grants-r12: a tagged template IS a call — a member tag (`o.m\`…\``) a method call with `this` the
+          // receiver (the r11 review's h1t: `o.m\`${t}\`` with `m` Array.prototype.push pushes into `o`)
+          const tg = unwrap(e.tag);
+          const quasi = () => [{ v: fresh(1), spread: false }, ...e.quasi.expressions.map((x) => ({ v: ev(x), spread: false }))];
+          if (tg.type === "MemberExpression") { const o = memberObject(tg); return methodCall(e, tg, o, quasi(), [e.quasi, ...e.quasi.expressions], discarded); }
+          const tv = ev(e.tag);
+          const args = quasi();
+          const r = callThrough(tv, args, p.module ? -1 : GLOBAL);
+          site(e, tv, "a template tag that may be an inherited builtin (a constructor — `Function`: code from text)", 3);
+          for (let i = 1; i < args.length; i++) site(e, args[i].v, "a value that may be a cell value handed to a template tag that may be host code", 2, tv);
+          if (tv >= 0) invokes.push({ pi, at: e.start, kind: "call", o: -1, key: undefined, cv: tv, args, r, discarded });
+          return r;
+        }
+        case "ThisExpression": case "Super": return thisNode();
+        case "ArrayExpression": { const a = fresh(1); for (const x of e.elements) if (x) union(ctOf(a), x.type === "SpreadElement" ? iterOf(ev(x.argument)) : ev(x)); return find(a); }
+        case "ObjectExpression": {
+          const o = fresh();
+          for (const pr of e.properties) {
+            if (pr.type === "SpreadElement") { union(ctOf(o), ctOf(ev(pr.argument))); continue; }
+            if (pr.computed) { ev(pr.key); if (!plainKey(pr.key)) ck[find(o)] = 1; }
+            const v = ev(pr.value);
+            // `{ __proto__: v }` sets the object's prototype: reads off it may be v's properties or builtins
+            if (!pr.computed && !pr.shorthand && pr.kind === "init" && !pr.method && (pr.key.name === "__proto__" || pr.key.value === "__proto__")) {
+              pu[find(o)] = 1;
+              if (v >= 0) union(ctOf(o), ctOf(v));
+            }
+            // a method / accessor runs with `this` the object; a getter's result is read off it, a setter gets what is stored
+            if (fnInfo.has(pr.value)) {
+              const info = fnInfo.get(pr.value);
+              union(info.L[CR_THIS], o);
+              if (pr.kind === "get") union(info.R, ctOf(o));
+              if (pr.kind === "set") union(info.L[0], ctOf(o));
+            }
+            union(ctOf(o), v);
+          }
+          return find(o);
+        }
+        case "FunctionExpression": case "ArrowFunctionExpression": return fnValue(e);
+        case "ClassExpression": return classValue(e);
+        case "UnaryExpression": {
+          if (e.operator === "typeof" && e.argument.type === "Identifier" && lookup(e.argument.name) === undefined) return -1;
+          const t = unwrap(e.argument);
+          if (e.operator === "delete" && t.type === "MemberExpression") { site(t, memberObject(t), "a `delete` of a member"); return -1; }
+          ev(e.argument, true);
+          return -1;
+        }
+        case "UpdateExpression": {
+          const t = unwrap(e.argument);
+          if (t.type === "MemberExpression") site(t, memberObject(t), `a \`${e.operator}\` of a member`);
+          else ev(t);
+          return -1;
+        }
+        // an operator's operands are read (a primitive results; a coercion calls a program method with `this` the operand,
+        // which a method's `this` already is in the flow); a `&&` / `||` / `??` / `?:` results in one of its operands —
+        // unless its value is itself only tested or discarded
+        case "BinaryExpression": ev(e.left, true); ev(e.right, true); return -1;
+        case "LogicalExpression": { const l = ev(e.left, discarded), r = ev(e.right, discarded); return discarded ? -1 : union(l, r); }
+        case "ConditionalExpression": { ev(e.test, true); const a = ev(e.consequent, discarded), b = ev(e.alternate, discarded); return discarded ? -1 : union(a, b); }
+        case "SequenceExpression": { let v = -1; e.expressions.forEach((x, i) => { v = ev(x, discarded || i < e.expressions.length - 1); }); return v; }
+        case "AssignmentExpression": {
+          const v = ev(e.right);
+          // `=` and the logical assignments store the right side's value; the arithmetic / bitwise ones a primitive
+          const keeps = e.operator === "=" || e.operator === "&&=" || e.operator === "||=" || e.operator === "??=";
+          const t = e.left;
+          if (t.type === "MemberExpression") { memberWrite(t, keeps ? v : -1, `a write into a member (\`${e.operator}\`)`); return keeps ? v : -1; }
+          if (t.type === "Identifier") { const b = identValue(t); return keeps ? union(b, v) : -1; }
+          bindPattern(t, v);
+          return v;
+        }
+        case "MemberExpression": return memberRead(e, discarded);
+        case "ChainExpression": return ev(e.expression, discarded);
+        case "CallExpression": return call(e, discarded);
+        case "NewExpression": {
+          const hp = hostPath(e.callee);
+          if (hp === "Function") { refuse(pi, e.start, "`new Function(…)` (code from text)"); return GLOBAL; }
+          const ncal = unwrap(e.callee);
+          if (ncal.type === "MemberExpression" && keyOf(ncal) === "Function") site(ncal, memberObject(ncal), "the host's `Function` constructed (code from text)", 1);
+          const cv = ev(e.callee);
+          const args = argValues(e.arguments);
+          if (hp !== null) {
+            // a host constructor: a fresh host object that may keep (and call) what it is handed
+            let r = hostNode();
+            for (const a of args) r = union(r, a.v);
+            args.forEach((a, i) => site(e.arguments[i], a.v, "a value that may be a cell value handed to a host constructor"));
+            return r;
+          }
+          // a program class / function (or a host one held in a value): the instance is `this` and may be the result
+          // s492-fix-s66-grants-r12: the instance's prototype is the constructor's `prototype` property — what the
+          // constructor holds joins what the instance holds, and a constructor whose prototype may be any value (`pu`: a
+          // `prototype` / run-time-keyed store into it) makes instances whose prototype may be any value (the fixed point)
+          const inst = mk();
+          if (cv >= 0) union(ctOf(inst), ctOf(cv));
+          const r = callThrough(cv, args, inst);
+          site(e, cv, "a `new` of a value that may be an inherited builtin (a constructor — `Function`: code from text)", 3);
+          args.forEach((a, i) => site(e.arguments[i], a.v, "a value that may be a cell value handed to a constructor that may be host code", 2, cv));
+          const made = union(inst, r);
+          if (cv >= 0) invokes.push({ pi, at: e.start, kind: "new", o: -1, key: undefined, cv, args, r: made, discarded, inst });
+          return made;
+        }
+        case "YieldExpression": { const v = ev(e.argument); const f = fnStack[fnStack.length - 1]; const y = e.delegate ? union(v, iterOf(v)) : v; return f ? union(f.R, y) : y; }
+        case "AwaitExpression": { const v = ev(e.argument); if (v < 0) return -1; return definitePromise(e.argument) ? resOf(v) : union(v, resOf(v)); }
+        case "ImportExpression": refuse(pi, e.start, "a dynamic `import(…)` (the module it loads is not read)"); return CELLS;
+        // s492-fix-s66-grants-r12 (r11 review LOW-1, A31): `new.target` is the constructor — the innermost non-arrow
+        // function itself (a class's constructor is merged with its class), not its `this`
+        case "MetaProperty": {
+          if (e.meta.name !== "new") return hostNode();
+          for (let i = fnStack.length - 1; i >= 0; i--) if (!fnStack[i].arrow) return fnStack[i].FV ?? fnStack[i].T;
+          return -1;
+        }
+        default: refuse(pi, e.start, `an expression kind the tool does not read (${e.type})`); return CELLS;
+      }
+    };
+    const visit = (s) => {
+      if (!s) return;
+      const sc = scopeOf.get(s);
+      const own = sc && (s.type === "Program" || s.type === "BlockStatement" || s.type === "ForStatement" || s.type === "ForInStatement" || s.type === "ForOfStatement" || s.type === "SwitchStatement");
+      if (own) enter(sc);
+      switch (s.type) {
+        case "Program": case "BlockStatement": for (const x of s.body) visit(x); break;
+        case "ExpressionStatement": ev(s.expression, true); break;
+        case "EmptyStatement": case "DebuggerStatement": case "BreakStatement": case "ContinueStatement": break;
+        case "VariableDeclaration": for (const d of s.declarations) bindPattern(d.id, d.init ? ev(d.init) : -1); break;
+        case "FunctionDeclaration": fnValue(s); break;
+        case "ClassDeclaration": { const K = classValue(s); if (s.id) union(lookup(s.id.name), K); break; }
+        case "ReturnStatement": { const v = ev(s.argument); const f = fnStack[fnStack.length - 1]; if (f) union(f.R, v); break; }
+        case "ThrowStatement": union(REJECT, ev(s.argument)); break;
+        case "IfStatement": ev(s.test, true); visit(s.consequent); visit(s.alternate); break;
+        case "WhileStatement": case "DoWhileStatement": ev(s.test, true); visit(s.body); break;
+        case "ForStatement":
+          if (s.init) { if (s.init.type === "VariableDeclaration") visit(s.init); else ev(s.init, true); }
+          ev(s.test, true); ev(s.update, true); visit(s.body);
+          break;
+        case "ForInStatement": case "ForOfStatement": {
+          const rv = ev(s.right);
+          // for-of: each element (what the iterable holds; `for await`, their resolutions too); for-in: keys (strings)
+          let v = s.type === "ForOfStatement" ? iterOf(rv) : -1;
+          if (s.await && v >= 0) v = union(v, resOf(v));
+          if (s.left.type === "VariableDeclaration") { for (const d of s.left.declarations) bindPattern(d.id, v); }
+          else bindPattern(unwrap(s.left), v);
+          visit(s.body);
+          break;
+        }
+        case "LabeledStatement": visit(s.body); break;
+        case "SwitchStatement": ev(s.discriminant, true); for (const c of s.cases) { ev(c.test, true); for (const x of c.consequent) visit(x); } break;
+        case "TryStatement":
+          visit(s.block);
+          if (s.handler) { const hs = scopeOf.get(s.handler); enter(hs); if (s.handler.param) bindPattern(s.handler.param, REJECT); visit(s.handler.body); leave(hs); }
+          visit(s.finalizer);
+          break;
+        case "WithStatement": refuse(pi, s.start, "a `with` statement (its names resolve at run time)"); break;
+        // another module's code is not in the program this reads (a host module of the closure is read as its own program;
+        // what it exports is held by the module registry)
+        case "ImportDeclaration": case "ExportAllDeclaration":
+          refuse(pi, s.start, "a module import (the imported module's code is not in the program the tool reads)");
+          break;
+        case "ExportNamedDeclaration":
+          if (s.source) { refuse(pi, s.start, "a re-export from another module (its code is not in the program the tool reads)"); break; }
+          if (s.declaration) { visit(s.declaration); for (const nm of declaredNames(s.declaration)) union(ctOf(MODULES), lookup(nm)); }
+          for (const sp of s.specifiers ?? []) if (sp.local?.type === "Identifier") union(ctOf(MODULES), identValue(sp.local));
+          break;
+        case "ExportDefaultDeclaration": {
+          const d = s.declaration;
+          const v = d.type === "FunctionDeclaration" ? fnValue(d) : d.type === "ClassDeclaration" ? classValue(d) : ev(d);
+          if ((d.type === "FunctionDeclaration" || d.type === "ClassDeclaration") && d.id) union(lookup(d.id.name), v);
+          union(ctOf(MODULES), v);
+          break;
+        }
+        default: refuse(pi, s.start, `a statement kind the tool does not read (${s.type})`);
+      }
+      if (own) leave(sc);
+    };
+    const declaredNames = (d) => {
+      const out = [];
+      const pat = (pt) => {
+        if (!pt) return;
+        if (pt.type === "Identifier") out.push(pt.name);
+        else if (pt.type === "ObjectPattern") for (const q of pt.properties) pat(q.type === "RestElement" ? q.argument : q.value);
+        else if (pt.type === "ArrayPattern") for (const q of pt.elements) pat(q);
+        else if (pt.type === "AssignmentPattern") pat(pt.left);
+        else if (pt.type === "RestElement") pat(pt.argument);
+      };
+      if (d.type === "VariableDeclaration") for (const x of d.declarations) pat(x.id);
+      else if (d.id) out.push(d.id.name);
+      return out;
+    };
+    try {
+      visit(p.ast);
+    } catch (err) {
+      if (err instanceof RangeError) { refuse(pi, 0, "a program nested past the tool's stack (its in-place writes are unread)"); break; }
+      throw err;
+    }
+  }
+  if (hit) return { label: progs[hit.pi].label, at: hit.at, why: hit.why };
+
+  // ---- s492-fix-s66-grants-r12 (the r11 review's HIGH-1): CALLEE PROVENANCE, to a fixed point. A call is read THROUGH
+  // (its callee's body judged with what the call hands it — the pass above) and is nothing more ONLY when its callee is
+  // PROVABLY program code: its class holds a program function the flow created (`fnv`) and nothing else — no builtin
+  // read off a receiver (`nfn`), no host value (`host`), no inherited builtin (`ctor`). Any other call may run a BUILTIN
+  // (or the host, or code the flow cannot see), and a builtin may keep, hand on or write what it is handed — `push`
+  // stores its arguments into its `this`, `concat` returns them, `__defineGetter__` installs one, `call` / `apply` /
+  // `bind` pass them on. Such a call is WIDENED: its callee, its receiver (a method call's `this`), its arguments, what
+  // each of them holds and its result become one self-holding class whose functions are called with it (so whatever the
+  // builtin did with them, the flow has it), and the call is an IN-PLACE SITE refused when that class may reach a cell
+  // value. Where a builtin can come from, each decided here (union-find classes only merge, so a flag once set holds):
+  //   (reads) a value read off a member where it flows: a BUILTIN of the receiver when the receiver may hold an object
+  //        with builtins past Object.prototype's — an array, promise, regex, host / runtime / cell object (`np`), one
+  //        whose prototype may be any value (`pu`), a builtin or host function itself — or the key may name an
+  //        inherited one (a run-time key, Object.prototype's names, `constructor` / `__proto__` / `prototype`, or on a
+  //        function Function.prototype's): the value's class is marked `nfn`. A read off a primitive is a fresh `nfn`
+  //        class (pass 2), save its `length`;
+  //   (method calls) `o.m(…)`: the receiver is one of the above, or what it holds is not provably program code — save
+  //        the builtins modelled exactly below (Object.prototype's under one of its names or a run-time key;
+  //        Function.prototype's `call` / `apply` / `bind` on a program function);
+  //   (calls, tagged templates, `new`) the callee value is not provably program code — a class with no program function
+  //        in it (a parameter nothing program-made reached, a primitive's method) is not;
+  //   (iteration) a value iterated that holds a program function stored under a run-time key (or has an unknown
+  //        prototype) may run it as its iterator: the value, what it holds and that function's signature become one
+  //        class (what the iterator yields is then among the elements) — the r11 review's LOW-1 A4–A4d;
+  //   (thenables) a value a promise resolves to (an `await`, an async return, a `then` callback's return) that holds a
+  //        program function may be a thenable: the engine calls its `then` with resolve / reject functions, whose
+  //        arguments become the resolution (and a rejection) — LOW-1 A5;
+  //   and the builtins modelled exactly: Function.prototype's `call` / `apply` / `bind` on a PROVABLE program function
+  //   (the receiver's signature gets the first argument as `this` and the rest as parameters — `apply`'s: what its array
+  //   holds; the result its return value or, `bind`, the function); s492-fix-s66-grants-r13: of Object.prototype's, only
+  //   the PROVEN ones (CR_OBJECT_PROTO_PROVEN — `valueOf`'s result is the receiver) and `__defineGetter__` /
+  //   `__defineSetter__` installing a PROGRAM function (an accessor of the receiver); every other one is widened.
+  //   r13 turns the rule into an ALLOW-LIST (see mayRunBuiltin): a call is read through only where a proof says it runs
+  //   program code, and every value a builtin, the host or the runtime hands back is marked `nfn`.
+  // Each entry is processed at most once per kind (a thenable class once per root), so the passes are bounded by the
+  // entries; a flow still moving after 64 passes refuses (fail closed) ----
+  const progFn = (x) => { if (x < 0) return false; const k = find(x); return fnv[k] === 1 && !nfn[k] && !host[k] && !ctor[k]; };
+  const foreignRecv = (o) => { const k = find(o); return np[k] || pu[k] || host[k] || nfn[k] || ctor[k]; };
+  // s492-fix-s66-grants-r13 (the r12 review's HIGH-1) — THE ALLOW-LIST. A method call `o.m(…)` is read through (its
+  // callee judged as the program functions `o` holds, and nothing more) ONLY when the method it runs is PROVABLY one of
+  // them: `o` holds plain program objects / functions only (no array, promise, regex, host, runtime or cell object —
+  // `np` —, no unknown prototype — `pu` —, nothing builtin — `nfn` / `host` / `ctor`), what `o` holds under the key is a
+  // program function and nothing else may be there (`progFn`), and the key is a literal naming no inherited member a
+  // program object may have: not Object.prototype's (save the PROVEN ones, which are modelled exactly and never
+  // widened), not `constructor` / `__proto__` / `prototype`, and on a function not Function.prototype's (save `call` /
+  // `apply` / `bind` on a value that is provably a program function, modelled exactly: the function itself is called).
+  // Anything else may run a builtin, and is widened. r12 enumerated where a builtin could come from and read a call
+  // through otherwise; r13 reads a call through only where the proof above holds.
+  const mayRunBuiltin = (e) => {
+    if (e.kind === "prim") return true;
+    if (e.kind !== "method") return !progFn(e.cv);
+    if (foreignRecv(e.o)) return true;
+    const c = find(e.cv), key = e.key;
+    if (nfn[c] || host[c] || ctor[c]) return true;
+    // the accessor positions of a `__defineGetter__` / `__defineSetter__` call (its second argument, or what a spread may
+    // place there)
+    const accessorArgs = () => e.args.filter((a, j) => j === 1 || (a.spread && j <= 1) || (j > 1 && e.args.slice(0, j).some((b) => b.spread)));
+    if (key === null) {
+      // a key built at run time on a plain program object (`_scrml_click[id](event)`, impl#1's event delegation): the
+      // method is what the object holds (read through) or ANY Object.prototype method. Their effects, with the result
+      // discarded: none (the proven ones; `constructor` — `Object(x)`, which makes nothing reachable the flow does not
+      // have; `__lookupGetter__` / `__lookupSetter__` — an accessor, thrown away), save `__defineGetter__` /
+      // `__defineSetter__`, which install their second argument — modelled exactly when it is a program function (done
+      // & 8). So the call is exact only when its result is discarded and no accessor position may hold anything else;
+      // otherwise widened (and its result `ctor` — see methodCall)
+      if (!e.discarded) return true;
+      return accessorArgs().some((a) => a.v >= 0 && !progFn(a.v));
+    }
+    if (CR_INHERITED_KEYS.has(key)) return true;
+    if (fnv[find(e.o)] && CR_FUNCTION_PROTO.has(key) && key !== "toString") {
+      // Function.prototype's `call` / `apply` / `bind` on a provable program function run that function (exact)
+      return !((key === "call" || key === "apply" || key === "bind") && progFn(e.o));
+    }
+    if (CR_OBJECT_PROTO_PROVEN.has(key)) return false; // proven (see CR_OBJECT_PROTO_PROVEN); an own program method is read through too
+    if (key === "__defineGetter__" || key === "__defineSetter__") {
+      // returns undefined; installs its second argument (or what a spread may place there) as an accessor: a PROGRAM
+      // function is installed exactly below (done & 8); anything else may be a builtin accessor
+      return accessorArgs().some((a) => a.v >= 0 && !progFn(a.v));
+    }
+    if (CR_OBJECT_PROTO.has(key)) return true; // `__lookupGetter__` / `__lookupSetter__` (and `constructor`, above)
+    return !fnv[c];
+  };
+  const WIDE = "a call of a value that may be a builtin, host or unread function (not program code the tool reads), handed a value that may reach a cell value (it may write or keep it)";
+  const WIDE_CTOR = "a value that may be an inherited builtin (a constructor — `Function`: code from text — or a prototype object) handed to, or handed back by, a call of a builtin, host or unread function";
+  // a widened call: the builtin may keep / hand on / write what it is handed, RETURN any of it or a builtin of its own
+  // (s492-fix-s66-grants-r13: the class is marked `nfn` — what it holds is no longer provably program code), and change
+  // the PROTOTYPE of any object it is handed (`Object.setPrototypeOf`, the `__proto__` setter, `Object.assign` with a
+  // `__proto__` key — `pu`: reads off those objects may then be any builtin)
+  const widen = (e) => {
+    let all = e.cv >= 0 ? find(e.cv) : fresh();
+    if (e.o >= 0) all = union(union(all, e.o), ctOf(e.o));
+    for (const a of e.args) if (a.v >= 0) all = union(union(all, a.v), ctOf(a.v));
+    if (!e.discarded && e.r >= 0) all = union(all, e.r);
+    all = union(all, resOf(all));
+    all = union(all, ctOf(all));
+    for (const s of lamOf(all)) union(s, all);
+    all = find(all);
+    wideAll.push(all);
+    nfn[all] = 1; pu[all] = 1;
+    sites.push([e.pi, e.at, all, WIDE, 0]);
+    sites.push([e.pi, e.at, all, WIDE_CTOR, 3]);
+  };
+  const thenDone = new Set();
+  // s492-fix-s66-grants-r13: a generator object in a widened class may have its builtin `throw(v)` called, which hands
+  // `v` to the generator body's `catch` (a caught value: REJECT) — linked in the fixed point (classes still merge)
+  const wideAll = [], genLinked = new Set();
+  for (let pass = 0, moved = true; moved; pass++) {
+    if (pass > 64) return { label: progs[0]?.label ?? "", at: 0, why: "the compiled program's value flow did not settle (its in-place writes are unread)" };
+    moved = false;
+    for (const rd of reads) {
+      if (rd[3]) continue;
+      const [o, key, v] = rd;
+      const k = find(o);
+      if (np[k] || pu[k] || host[k] || nfn[k] || ctor[k] || key === null || CR_OBJECT_PROTO.has(key) || CR_INHERITED_KEYS.has(key) || (fnv[k] && CR_FUNCTION_PROTO.has(key))) {
+        rd[3] = 1; moved = true; nfn[find(v)] = 1;
+      }
+    }
+    for (const it of iters) {
+      if (it[1]) continue;
+      const k = find(it[0]);
+      if ((ck[k] || pu[k]) && ct[k] >= 0 && fnv[find(ct[k])]) {
+        it[1] = 1; moved = true;
+        let all = union(k, ctOf(k));
+        all = union(all, resOf(all));
+        all = union(all, ctOf(all));
+        for (const s of lamOf(all)) union(s, all);
+      }
+    }
+    for (let i = 0, n0 = parent.length; i < n0; i++) {
+      if (parent[i] !== i || res[i] < 0) continue;
+      const r = find(res[i]);
+      if (thenDone.has(r) || ct[r] < 0 || !fnv[find(ct[r])]) continue;
+      thenDone.add(r); moved = true;
+      // s492-fix-s66-grants-r13: `then` is handed the engine's resolve / reject functions — BUILTINS (`nfn`), whose
+      // call makes its argument the resolution (or a rejection); the thenable itself is `this`
+      const L = lamOf(ct[r]);
+      const RS = fresh(), RJ = fresh(); nfn[RS] = 1; nfn[RJ] = 1;
+      const LS = lamOf(RS), LJ = lamOf(RJ);
+      for (let k = 0; k <= CR_POS; k++) { union(LS[k], r); union(LJ[k], REJECT); }
+      union(L[0], RS); union(L[1], RJ);
+      union(L[CR_THIS], r);
+    }
+    if (genObjs.length && wideAll.length) {
+      const wr = new Set(wideAll.map(find));
+      for (const g of genObjs) if (!genLinked.has(g) && wr.has(find(g))) { genLinked.add(g); moved = true; union(g, REJECT); }
+    }
+    for (const e of invokes) {
+      if (!(e.done & 1) && mayRunBuiltin(e)) { e.done |= 1; moved = true; widen(e); }
+      if (e.kind === "new" && !(e.done & 16) && pu[find(e.cv)]) { e.done |= 16; moved = true; pu[find(e.inst)] = 1; }
+      if (e.kind !== "method") continue;
+      const { o, key, args, r, discarded } = e;
+      if (!(e.done & 2) && fnv[find(o)] && (key === null || key === "call" || key === "apply" || key === "bind")) {
+        e.done |= 2; moved = true;
+        const L = lamOf(o);
+        if (key === null) { for (const a of args) { union(L[CR_THIS], a.v); for (let k = 0; k <= CR_POS; k++) { union(L[k], a.v); union(L[k], ctOf(a.v)); } } }
+        else {
+          if (args[0]) union(L[CR_THIS], args[0].v);
+          if (key === "call") passArgs(L, args, 1);
+          else if (key === "apply") { if (args[1]) for (let k = 0; k <= CR_POS; k++) union(L[k], ctOf(args[1].v)); }
+          else for (const a of args.slice(1)) for (let k = 0; k <= CR_POS; k++) union(L[k], a.v);
+        }
+        if (!discarded) union(r, key === "bind" ? o : key === null ? union(L[CR_RET], o) : L[CR_RET]);
+      }
+      if (key === null || CR_OBJECT_PROTO.has(key)) {
+        // s492-fix-s66-grants-r13: only `valueOf`'s result is modelled exactly — it IS the receiver (ECMA-262
+        // §20.1.3.7). r12 modelled every Object.prototype method's result as "the receiver, what it holds or an
+        // argument" with no builtin mark; `__lookupGetter__` / `__lookupSetter__` return a builtin accessor, and the
+        // r12 review's n1–n4 / Y1–Y3 / Z1 / Z3 / P17 ran it as a program method. Every other one is widened (mayRunBuiltin).
+        if (!(e.done & 4) && !discarded && key === "valueOf") { e.done |= 4; moved = true; union(r, o); }
+        // the accessor a `__defineGetter__` / `__defineSetter__` installs is its SECOND argument (or one a spread may place
+        // there), under a key its first argument names (a symbol among them: `ck`)
+        const acc = args.filter((a, j) => j === 1 || (a.spread && j <= 1) || (j > 1 && args.slice(0, j).some((b) => b.spread)));
+        if (!(e.done & 8) && acc.some((a) => a.v >= 0 && fnv[find(a.v)])) {
+          e.done |= 8; moved = true;
+          ck[find(o)] = 1;
+          for (const a of acc) if (a.v >= 0 && fnv[find(a.v)]) { const L = lamOf(a.v); union(L[CR_THIS], o); union(L[CR_RET], ctOf(o)); union(L[0], ctOf(o)); union(ctOf(o), a.v); }
+        }
+      }
+    }
+  }
+
+  // s492-fix-s66-grants-r13: what HOST code hands back. The host's objects are one class (GLOBAL), so a value the host
+  // returns cannot be told from a DOM node by the flow — and the host's reflection returns prototype objects
+  // (`Object.getPrototypeOf`: a write into one reaches every object's reads), accessors (the `__proto__` setter) and
+  // `Function` / `eval` themselves (`Reflect.get(Object, "constructor")`): code from text. So a call of host code whose
+  // result FLOWS is admitted only for a function in CR_HOST_RESULT_SAFE (each returns a primitive, a fresh host object, a
+  // DOM node or a value the program already handed the host); any other refuses — an allow-list, not a list of
+  // reflective functions
+  for (const e of invokes) {
+    if (e.discarded || e.r < 0 || e.cv < 0 || !host[find(e.cv)]) continue;
+    if (typeof e.key === "string" && CR_HOST_RESULT_SAFE.has(e.key)) continue;
+    refuse(e.pi, e.at, `a call of host code whose result is used${typeof e.key === "string" ? ` (\`${e.key}\`)` : ""}, which the tool does not know to hand back only DOM nodes, fresh values or primitives (the host's reflection hands back prototype objects, accessors and \`Function\` itself: code from text)`);
+  }
+  // a cell value reaching the host's objects (the DOM, the global object, a host callback's arguments): the host may write
+  // it, and so may every in-place write of a host object — the root cause, named where it happened
+  if (cell[find(GLOBAL)]) {
+    const [pi, at] = hostCellAt ?? [0, 0];
+    return { label: progs[pi]?.label ?? "", at, why: "a value that may be a cell value reaches the host's objects here (the DOM, the global object, a host function's arguments) — the host, and every in-place write of a host object, may then write it" };
+  }
+  // what a value that may be an inherited builtin holds may be one too (`o[k].assign`): `ctor` down the `ct` edges
+  for (let i = 0; i < parent.length; i++) {
+    let x = find(i);
+    if (!ctor[x]) continue;
+    while (ct[x] >= 0) { const y = find(ct[x]); if (ctor[y]) break; ctor[y] = 1; x = y; }
+  }
+  for (const [pi, at, cls, why, mode, other] of sites) {
+    const k = find(cls);
+    // mode 4 (s492-fix-s66-grants-r13): the class may be a function, a host / builtin value or an object of unknown
+    // prototype — anything whose inherited `constructor` may be `Function`
+    if (mode === 0 ? cell[k] : mode === 1 ? host[k] : mode === 3 ? ctor[k] : mode === 4 ? fnv[k] || host[k] || nfn[k] || ctor[k] || pu[k] : cell[k] && other >= 0 && host[find(other)]) refuse(pi, at, why);
+  }
+  // s492-fix-s66-grants-r13: a cell value thrown, rejected or written into a caught value (judged last: a site above, if
+  // any, names the cause first)
+  if (!hit && cell[find(REJECT)]) {
+    const [pi, at] = rejectCellAt ?? [0, 0];
+    return { label: progs[pi]?.label ?? "", at, why: "a value that may be a cell value is thrown, rejected, or written into a caught value here (a caught value may be an object the host or a builtin holds, which the tool cannot name)" };
+  }
+  if (!hit) return null;
+  return { label: progs[hit.pi].label, at: hit.at, why: hit.why };
 }
 
 // ---------------------------------------------------------------------------
@@ -6386,7 +9013,7 @@ function translateMachineBody(rulesRaw, variants) {
  */
 export function fixS66(source, opts = {}) {
   try {
-    return fixS66Unguarded(source, opts);
+    return fixS66RefuseOnly(source, opts);
   } catch (e) {
     // s489-fix-s66-fu2 (#2346 r1): input nested deeper than the walkers' recursion can follow (~7,000-deep
     // markup in a project / scanned file: a tree impl#1 builds, then a walker over it overflows the stack)
@@ -6400,7 +9027,54 @@ export function fixS66(source, opts = {}) {
   }
 }
 
-function fixS66Unguarded(source, opts = {}) {
+/**
+ * s492-fix-s66-grants-r14 (ruling:user-voice-scrml.md-S492-2447-refuse-only): #2447 may only ADD refusals to base's
+ * outcome — for every input the outcome is EITHER exactly base's (the same rewrite, the same grants) OR a refusal.
+ * By construction:
+ *   pass 1  fixS66Unguarded with `refuse` null IS base's pipeline (origin/main's decision code, unchanged): the
+ *           locked-sequence readers (r14Refusal) run in it but only RECORD a refusal — nothing reads what they record
+ *           until the pass returns. No refusal recorded → pass 1's result is returned: base's outcome.
+ *   pass 2  the same pipeline with each recorded declaration refused (block, as base refuses a cell). Its result is
+ *           returned only when it is a REFUSAL of pass 1's: its output is the source untouched, or pass 1's output,
+ *           or it applies a byte-identical SUBSET of pass 1's edits over the same text with the same restructure.
+ *           Anything else (refusing a cell moved another edit) → the file is left untouched, refused with the reason.
+ * The single admission path is base's pipeline; pass 2 can only remove edits from it.
+ * `opts.s66BaseOnly` returns pass 1 (the §38x invariant pin reads base's decision through it).
+ */
+function fixS66RefuseOnly(source, opts = {}) {
+  const shared = { readingMemo: new Map() };
+  const base = fixS66Unguarded(source, opts, null, shared);
+  const { trace: bt, ...baseOut } = base;
+  if (!bt || bt.recorded.size === 0 || opts.s66BaseOnly) return baseOut;
+  const head = fixS66Unguarded(source, opts, bt.recorded, shared);
+  const { trace: ht, ...headOut } = head;
+  if (headOut.output === source || headOut.output === baseOut.output || isEditSubset(ht, bt)) return headOut;
+  const first = [...bt.recorded.keys()].sort((a, b) => a - b)[0];
+  return {
+    output: source, changed: false, applied: [], infos: headOut.infos ?? baseOut.infos ?? [],
+    blockers: [...headOut.blockers, {
+      rule: "internal", line: lineOf(bt.src ?? source, first ?? 0), snippet: "",
+      reason: "refusing a locked sequence cell here moves another rewrite of the file (it is not a subset of the rewrite made without that refusal) — file left untouched (ruling:user-voice-scrml.md-S492-2447-refuse-only)",
+    }],
+  };
+}
+
+/** Is pass 2's rewrite (trace `h`) a byte-identical subset of pass 1's (`b`) — the same text, the same restructure? */
+export function isEditSubset(h, b) {
+  if (!h || !b || h.src !== b.src || JSON.stringify(h.structural) !== JSON.stringify(b.structural)) return false;
+  const key = (ed) => `${ed.start}|${ed.end}|${ed.rule}|${ed.text}`;
+  const pool = new Map();
+  for (const ed of b.edits) pool.set(key(ed), (pool.get(key(ed)) ?? 0) + 1);
+  for (const ed of h.edits) {
+    const k = key(ed);
+    const n = pool.get(k) ?? 0;
+    if (n === 0) return false;
+    pool.set(k, n - 1);
+  }
+  return true;
+}
+
+function fixS66Unguarded(source, opts = {}, refuse = null, shared = { readingMemo: new Map() }) {
   const filePath = opts.filePath ?? "input.scrml";
   const entry = opts.entry !== false;
   const enabled = new Set(opts.rules ?? S66_RULES);
@@ -6408,6 +9082,15 @@ function fixS66Unguarded(source, opts = {}) {
   const declMode = S66_DECL_RULES.some((r) => enabled.has(r));
   const applied = [];
   const blockers = [];
+  // impl#1's full compile of a text of this file (compiledReading), once per text: the locked-sequence compile check
+  // (tapeProgramRefusal) and the structural rules' verify read the same final text
+  const readingMemo = shared.readingMemo;
+  // r14: the locked-sequence refusals pass 1 records (declaration offset → reason) — read only by fixS66RefuseOnly
+  const r14Recorded = new Map();
+  const compiledReadingOf = (text) => {
+    if (!readingMemo.has(text)) readingMemo.set(text, compiledReading(filePath, text, opts.auxSources));
+    return readingMemo.get(text);
+  };
 
   let src = source;
   if (enabled.has("pre-migrate")) {
@@ -7409,7 +10092,7 @@ function fixS66Unguarded(source, opts = {}) {
   const cellFiles = [
     { path: resolve(filePath), ast, source: rd },
     ...project.map(([p, s], k) => ({ path: absKey(filePath, p), ast: projectAsts[k], source: s })),
-    ...scanOnly.map(([p, s], k) => ({ path: absKey(filePath, p), ast: scanOnlyAsts[k], source: s })),
+    ...scanOnly.map(([p, s], k) => ({ path: absKey(filePath, p), ast: scanOnlyAsts[k], source: s, scanOnly: true })),
   ].filter((f) => f.ast);
   // The write set: every write event impl#1's trees yield, in every project file (writeEvents).
   const writes = new Set();
@@ -7482,6 +10165,259 @@ function fixS66Unguarded(source, opts = {}) {
     cellEdits.set(node, { ed, node, rule, off });
   };
   const deferred = new Map(); // node → { node, site, attrToks, isLet, rule, off, cls, writeAttr }
+
+  // ---- locked-sequence refusals (ruling:user-voice-scrml.md-S492-2447-refuse-only; see fixS66RefuseOnly) ----
+  // A sequence cell base rewrites with no grants — locked (no write the lock decision reads) or derived — is read
+  // against its uses (tapeUseEvents), every mention (tapeCoverageMiss), impl#1's write sites, the project's possible
+  // in-place writes (the text superset inPlaceMutationSite AND the compiled JS, cellReachSiteJs), prototype touches,
+  // host rebinds and identifier spellings. Each of these may only REFUSE: none decides a rewrite. A WRITTEN sequence is
+  // refused exactly as base refuses it (this PR infers no grants — the owner's refuse-only ruling; grant inference is a
+  // later PR on a closed allow-list of JS forms, g-fix-s66-grants-compiled-js-reading-s492).
+  const tapeWalks = new Map(); // file index → Map name → its classified mentions (one walk per file, shared by every cell)
+  const tapeEventsOf = (fi, name) => {
+    if (!tapeWalks.has(fi)) {
+      const byName = new Map();
+      for (const e of tapeUseEvents(cellFiles[fi].ast, { filePath: cellFiles[fi].path, source: cellFiles[fi].source ?? "" })) {
+        if (!byName.has(e.name)) byName.set(e.name, []);
+        byName.get(e.name).push(e);
+      }
+      tapeWalks.set(fi, byName);
+    }
+    return tapeWalks.get(fi).get(name) ?? [];
+  };
+  // every sequence cell is read against its file's mentions and impl#1's write sites (s490-fix-s66-grants-r3 2): each
+  // is grouped by name ONCE per file, so the per-cell reads stay linear in the project
+  const mentionMaps = new Map(); // file index → Map name → tape mention offsets (lexicalMentionsByName)
+  const mentionsOf = (fi, name) => {
+    if (!mentionMaps.has(fi)) mentionMaps.set(fi, lexicalMentionsByName(cellFiles[fi].source ?? ""));
+    return mentionMaps.get(fi).get(name) ?? [];
+  };
+  const writeSiteMaps = new Map(); // file index → Map name → impl#1's write events of it (writeEvents, `div` excluded)
+  const writeSitesOf = (fi, name) => {
+    if (!writeSiteMaps.has(fi)) {
+      const byName = new Map();
+      for (const w of writeEvents(cellFiles[fi].ast, cellFiles[fi].path)) {
+        if (w.w === "div") continue;
+        if (!byName.has(w.name)) byName.set(w.name, []);
+        byName.get(w.name).push(w);
+      }
+      writeSiteMaps.set(fi, byName);
+    }
+    return writeSiteMaps.get(fi).get(name) ?? [];
+  };
+  // s492-fix-s66-grants-r11 (ruling:user-voice-scrml.md-S492-2447-read-compiled-js): the first in-place site of the program
+  // impl#1 COMPILED that may reach a cell value (cellReachSiteJs — every client-side artifact of the final text's compile
+  // and every host module of the closure, read by acorn with exact scoping and a whole-program value flow), or null. A
+  // compile that throws, reports an error or emits an output the tool does not read is itself the site (fail closed).
+  // r14: a refusal source only, with no server-call exemption (ruling:user-voice-scrml.md-S492-2447-refuse-only).
+  let cellReachMemo; // null | { where, why }
+  const cellReachSite = () => {
+    if (cellReachMemo !== undefined) return cellReachMemo;
+    const rd = compiledReadingOf(src);
+    if (!rd || rd.errs.length > 0 || rd.unread.length > 0) return (cellReachMemo = { where: "the compiled program", why: "impl#1's compile of the file is unread (it threw, reports an error, or emits an output the tool does not read)" });
+    const hostFiles = Object.entries(opts.auxSources ?? {}).filter(([p]) => !/\.scrml$/i.test(p)).map(([p, s]) => ({ label: relative(dirname(resolve(filePath)), absKey(filePath, p)) || basename(p), code: String(s ?? "") }));
+    const h = cellReachSiteJs(rd.js, hostFiles);
+    if (!h) return (cellReachMemo = null);
+    const code = [...rd.js, ...hostFiles].find((a) => a.label === h.label)?.code ?? "";
+    const ls = code.lastIndexOf("\n", h.at - 1) + 1;
+    const le = code.indexOf("\n", h.at);
+    const snippet = code.slice(Math.max(ls, h.at - 40), Math.min(le === -1 ? code.length : le, h.at + 60)).trim();
+    return (cellReachMemo = { where: `the compiled JS, ${h.label} line ${lineOf(code, h.at)}: \`${snippet}\``, why: h.why });
+  };
+  let inPlaceMemo; // { fi, at } | { js } | null — the project's first possible in-place mutation
+  const inPlaceSite = () => {
+    if (inPlaceMemo === undefined) {
+      inPlaceMemo = null;
+      // two readings, either of which refuses: the text superset (inPlaceMutationSite) and the compiled JS (cellReachSite)
+      for (let fi = 0; fi < cellFiles.length && !inPlaceMemo; fi++) {
+        const at = inPlaceMutationSite(cellFiles[fi].source ?? "");
+        if (at >= 0) inPlaceMemo = { fi, at };
+      }
+      if (!inPlaceMemo) { const js = cellReachSite(); if (js) inPlaceMemo = { js }; }
+    }
+    return inPlaceMemo;
+  };
+  const inPlaceWhere = (ip) => (ip.js ? `${ip.js.where} — ${ip.js.why}` : tapeWhere(ip.fi, ip.at));
+  // the import closure's first possible prototype write (prototypeTouchSite): this file and its project files
+  // (`auxSources`); a file the CLI scans beside it (`scanOnly`) is not in the closure (ruling:user-voice-scrml.md-S490-fix-s66-meta-closure)
+  let protoMemo; // { fi, at } | null
+  const protoSite = () => {
+    if (protoMemo === undefined) {
+      protoMemo = null;
+      for (let fi = 0; fi < cellFiles.length && !protoMemo; fi++) {
+        if (cellFiles[fi].scanOnly) continue;
+        const at = prototypeTouchSite(fi === 0 ? src : cellFiles[fi].source ?? "");
+        if (at >= 0) protoMemo = { fi, at };
+      }
+    }
+    return protoMemo;
+  };
+  const tapeWhere = (fi, off) => (fi === 0 ? `line ${lineOf(src, off)}` : `${relative(dirname(resolve(filePath)), cellFiles[fi].path) || basename(cellFiles[fi].path)}:${lineOf(cellFiles[fi].source ?? "", off)}`);
+  const tapeLoopHeads = allSources.some((t) => typeof t === "string" && S49_LOOP_TEXT.test(t));
+  const LOCKED_SEQ = "locked sequence (no write the lock decision reads, or derived) — its uses must read the §66 tape as impl#1 reads its JS array";
+  // r10: the first non-ASCII / `\u`-escaped identifier spelling in every text the tape decision reads — the final text,
+  // every file of the import closure (`.scrml` and host modules alike), every file scanned beside it
+  let idSpellingMemo; // { where, spelling } | null
+  const idSpellingSite = () => {
+    if (idSpellingMemo !== undefined) return idSpellingMemo;
+    idSpellingMemo = null;
+    const here = (p) => relative(dirname(resolve(filePath)), absKey(filePath, p)) || basename(p);
+    const texts = [["", src], ...project.map(([p, s]) => [here(p), s]), ...scanOnly.map(([p, s]) => [here(p), s])];
+    for (const [label, text] of texts) {
+      const t = String(text ?? "");
+      const hit = unreadIdSpelling(t);
+      if (hit) return (idSpellingMemo = { where: label ? `${label}:${lineOf(t, hit.at)}` : `line ${lineOf(t, hit.at)}`, spelling: hit.spelling.slice(0, 40) });
+    }
+    return idSpellingMemo;
+  };
+  let tapeProgramMemo; // null (no refusal) | the refusal
+  const tapeProgramRefusal = () => {
+    if (tapeProgramMemo !== undefined) return tapeProgramMemo;
+    // the text the rewrite is made in (after the chained rules) — a chained rule's own verify compile of some other text
+    // decides nothing here
+    const rd = compiledReadingOf(src);
+    if (rd === null) return (tapeProgramMemo = "impl#1's compile of the file threw — the legacy program's meaning is unread");
+    if (rd.errs.length > 0) return (tapeProgramMemo = `impl#1's compile of the file reports ${rd.errs.length === 1 ? "an error" : "errors"} (${rd.errs.join(", ")}) — the legacy program's meaning is unread`);
+    // r8 NIT: an output the tool does not classify (OUTPUT_KEY_CLASSES) may hold program code it would not read — refused
+    if (rd.unread.length > 0) return (tapeProgramMemo = `impl#1's compile emits an output the tool does not read (${rd.unread.join(", ")}) — the program it compiles is unread`);
+    // the import closure's non-`.scrml` files (a `.js` / `.ts` host module) are not compiled: their own text is read with
+    // the same rule (one acorn cannot parse — TypeScript, say — refuses); one absent from `auxSources` is unresolved
+    // (`usesUnknown`, above)
+    const hostFiles = Object.entries(opts.auxSources ?? {}).filter(([p]) => !/\.scrml$/i.test(p)).map(([p, s]) => ({ label: relative(dirname(resolve(filePath)), absKey(filePath, p)) || basename(p), code: String(s ?? "") }));
+    for (const { label, code } of [...rd.js, ...hostFiles]) {
+      const h = hostRebindSiteJs(code);
+      if (!h) continue;
+      const ls = code.lastIndexOf("\n", h.at - 1) + 1;
+      const le = code.indexOf("\n", h.at);
+      const snippet = code.slice(ls, le === -1 ? code.length : le).trim().slice(0, 100);
+      return (tapeProgramMemo = `the program impl#1 compiles may rebind a host binding — ${h.why} (${label}, line ${lineOf(code, h.at)}: \`${snippet}\`); a tape's used-up reads and impl#1's runtime call host bindings with the value`);
+    }
+    return (tapeProgramMemo = null);
+  };
+  /**
+   * Why a sequence cell base rewrites with NO grants (a locked opener: never written as the lock decision reads it,
+   * or derived) must be refused instead — or null. `typeText` is its type (`T[]`, or a map type `[K:V]`).
+   *
+   * Its uses are read as impl#1's tree holds them (tapeUseEvents), every mention accounted for (tapeCoverageMiss), an
+   * element leaving a non-scalar tape only where nothing may mutate in place — because a use is where the tape can be
+   * written WITHOUT a write the lock decision reads (`` t`${@xs}` `` whose tag pops; `JSON.stringify(@xs, rep)`; an
+   * `<each>` / `for … of` / `...@xs` element mutated through an alias). Any write this walk classifies refuses (the
+   * lock decision did not read it); a `when … changes` subscription is no use of the value.
+   *
+   * s490-fix-s66-grants-r4 F-B → r5: the program impl#1 COMPILES must compile CLEANLY (zero error-severity
+   * diagnostics) and pass hostRebindSiteJs (tapeProgramRefusal); r10: no identifier spelled past ASCII (idSpellingSite).
+   *
+   * r14 (ruling:user-voice-scrml.md-S492-2447-refuse-only): a REFUSAL source only — fixS66RefuseOnly returns base's
+   * outcome unless it fires, and then only a byte-identical subset of base's edits.
+   */
+  const lockedTapeRefusal = (node, typeText, writeAttr) => {
+    const why = lockedTapeUseRefusal(node, typeText, writeAttr);
+    if (why) return why;
+    const pr = tapeProgramRefusal();
+    if (pr) return pr;
+    // s492-fix-s66-grants-r10 (⚠ INTERIM): every reading above rests on text scans (and on impl#1's logic tokenizer)
+    // that read identifiers as ASCII. PERMANENT: Unicode- and escape-aware reads (g-fix-s66-grants-ascii-identifier-reads-s492).
+    const sp = idSpellingSite();
+    if (sp) return `the project text spells an identifier with a non-ASCII character or a \`\\u\` escape (${sp.where}: \`${sp.spelling}\`) — the text reads this rule rests on, and impl#1's own logic tokenizer, read identifiers as ASCII (INTERIM)`;
+    return null;
+  };
+  const lockedTapeUseRefusal = (node, typeText, writeAttr) => {
+    const name = node.name;
+    if (hasMeta) return "a `^{}` meta block can write any cell at runtime";
+    const pt = protoSite();
+    if (pt) return `the project text may redefine a prototype (${tapeWhere(pt.fi, pt.at)}: \`prototype\` / \`__proto__\` / \`defineProperty\` / \`Reflect\`) — a tape's own methods and coercions (\`.join\`, \`.includes\`, \`\${@x}\`) would then run that code`;
+    if (writeAttr) return "a write-implying opener attribute (`server`, `persist=`, `reset-on=`, `debounced=`, `throttled=`, `pinned`) writes it outside this program's text";
+    if (usesUnknown) return `a file impl#1 cannot read or resolve may use it${unextracted.length ? ` (${unextracted.join("; ")})` : ""}`;
+    if (halfMigrated && !halfMigratedClear) return HALF_MIGRATED;
+    if (tapeLoopHeads) return "the project holds a §49 loop head (`for (cond)` / `for { … }`) impl#1 does not read as a loop";
+    const r0 = resolver.resolveCell(0, name);
+    if (!r0 || r0.file !== 0 || r0.decls.length !== 1 || r0.decls[0] !== node) return "the name has more than one declaration";
+    const t = String(typeText ?? "").trim();
+    const isMap = /^\[[\s\S]*:[\s\S]*\]$/.test(t);
+    const tm = isMap ? null : t.match(/^([\s\S]*?)\[\s*\]$/);
+    const elem = tm ? tm[1].trim() : "";
+    // a map's values (`[K:V]`): scalar when V is one scalar name
+    const mapValue = isMap ? (t.match(/^\[[^:[\]()]*:\s*([A-Za-z_$][\w$]*)\s*\]$/)?.[1] ?? "") : "";
+    const scalar = TAPE_SCALAR_ELEMS.has(isMap ? mapValue : elem.replace(/\(.*\)$/s, ""));
+    let escape = null; // an element leaves the tape (the first one)
+    // s490-fix-s66-grants-r5 (r4 review rt4/sc1): impl#1 does not check a tape's ELEMENT type. A never-written / DERIVED
+    // tape's elements are what its initializer holds — a literal of primitives, or a `.map(…)` whose callback returns a
+    // primitive by construction; anything else may hold an object (`const <ys>: string[] = @xs.map((x) => ({ n: 1 }))`)
+    let scalarLie = null;
+    let compare = null; // `.includes` / `.indexOf` … on elements (the first one) — decided once the uses are read
+    if (scalar && !isMap) {
+      const ie = node.initExpr ?? null;
+      const lam = ie && ie.kind === "call" && ie.callee && ie.callee.kind === "member" && ie.callee.property === "map" && Array.isArray(ie.args) && ie.args.length === 1 ? tapeLambda(ie.args[0])?.node : null;
+      const lb = lam && lam.kind === "lambda" && lam.body && lam.body.kind === "expr" ? lam.body.value : null;
+      const cellOfIe = (z) => (z && z.kind === "ident" && typeof z.name === "string" && z.name.startsWith("@") ? z.name.slice(1) : null);
+      if (!(ie && (primitiveArray(ie, name, cellOfIe) || (lb && primitiveElement(lb, name))))) scalarLie = "its initializer (a derived value may hold an object)";
+    }
+    for (let fi = 0; fi < cellFiles.length; fi++) {
+      const r = resolver.resolveCell(fi, name);
+      if (r && !(r.file === 0 && r.decls.length === 1 && r.decls[0] === node)) {
+        // another declaration's name there — but a component that file exports is EXPANDED into the importer and
+        // its `@name` runs against the importer's cell (s490-fix-s66-grants-r1 QUESTION aux_own_decl): any mention in a
+        // file of this file's import closure (`auxSources`) refuses; a file the CLI scans beside it keeps its own cell.
+        // ⚠ INTERIM (g-fix-s66-grants-same-name-in-import-closure-s490).
+        const other = cellFiles[fi].scanOnly ? undefined : mentionsOf(fi, name)[0];
+        if (other !== undefined) return `\`@${name}\` is declared again in another project file, and its mention there (${tapeWhere(fi, other)}) may run against this cell (a component that file exports is expanded into the importer, in the importer's cell scope)`;
+        continue;
+      }
+      const evs = tapeEventsOf(fi, name);
+      for (const e of evs) {
+        const at = e.span ? ` (${tapeWhere(fi, e.span.start)})` : "";
+        if (e.cls === "safe") continue;
+        if (e.cls === "unsafe") {
+          if (e.dep) continue; // a `when … changes` subscription (a derived cell's): no use of the value
+          return `${e.why}${at}`;
+        }
+        if (e.cls === "write") return `${e.why}${at} — a write this rule reads where the lock decision reads none`;
+        if (e.cls === "index") {
+          if (isMap && e.used) continue;
+          if (isMap) { escape ??= `a map read \`@${name}[k]\` whose value is held${at}`; continue; } // an element leaves it
+          return `an index read \`@${name}[i]\`${at} (out of range JS reads \`undefined\`; §66.12.8 traps)`;
+        }
+        if (e.cls === "compare") {
+          if (!isMap && TAPE_SCALAR_ELEMS.has(elem.replace(/\(.*\)$/s, ""))) { compare ??= `\`.${e.method}(…)\` compares elements${at} (JS by reference, §45 by value)`; continue; }
+          return `\`.${e.method}(…)\` compares elements${at} (JS by reference, §45 by value)`;
+        }
+        if (e.cls === "elem") { escape ??= `${e.why}${at}`; continue; }
+        if (isMap) return `${e.why} of the map${at} — a map's §59 write contract is not this rule's`;
+        return `an unclassified use${at}`;
+      }
+      // every mention accounted for (after the uses, so a refused use names itself rather than the mention
+      // its refusal left unread)
+      const miss = tapeCoverageMiss(cellFiles[fi].source ?? "", name, evs, mentionsOf(fi, name));
+      if (miss >= 0) return `a mention of \`@${name}\` impl#1's tree does not account for (${tapeWhere(fi, miss)})`;
+      // belt and braces — impl#1's write events (writeEvents: the reading the lock decision rests on): a locked cell has
+      // none (base's lock decision reads them), so this fires for a DERIVED (`const`) cell impl#1 writes. r14: no write
+      // is matched to a classified one (the r1–r13 matcher paired writes for a grant — none is granted here)
+      const w0 = writeSitesOf(fi, name)[0];
+      if (w0) return `impl#1's write events read a write of \`@${name}\` (${tapeWhere(fi, w0.span?.start ?? 0)}) where the lock decision reads none`;
+    }
+    const scalarElems = scalar && !scalarLie;
+    if (compare && !scalarElems) return `${compare} — and a value written in may not be a ${elem} (impl#1 does not check a tape's element type: ${scalarLie})`;
+    if (escape && !scalarElems) {
+      const ip = inPlaceSite();
+      if (ip) {
+        const lie = scalar ? ` (a \`${elem}\` tape — but a value in it may not be one: impl#1 does not check a tape's element type, ${scalarLie})` : "";
+        return `an element of the \`${isMap ? t : elem}\` ${isMap ? "map" : "tape"} leaves it — ${escape}${lie}; and the project may mutate a value in place (${inPlaceWhere(ip)}), which under §66 value semantics would no longer reach the cell`;
+      }
+    }
+    return null;
+  };
+  /**
+   * r14: the one entry of the refusal sources. Pass 1 (`refuse` null — base's pipeline) RECORDS a refusal and decides
+   * nothing (returns null); pass 2 (`refuse`, the recorded Map) returns the recorded reason for the declaration at
+   * `off`. A reader that throws is a refusal (fail closed): nothing it does throws out of base's pipeline.
+   */
+  const r14Refusal = (node, off, typeText, writeAttr) => {
+    if (refuse) return refuse.get(off) ?? null;
+    let why;
+    try { why = lockedTapeRefusal(node, typeText, writeAttr); } catch (e) { why = `the tool's reading of the tape's uses threw (${String(e && e.message ? e.message : e).split("\n")[0].slice(0, 120)}) — fail closed`; }
+    if (why) r14Recorded.set(off, why);
+    return null;
+  };
   /** Cells written with NO `:T` (a derived cycle, §66.3 rule 8): an inferred node of the int decision. */
   const untypedWritten = new Set(); // node
   for (const { node, stack } of decls) {
@@ -7550,6 +10486,13 @@ function fixS66Unguarded(source, opts = {}) {
       }
     } else if (cls.kind === "literal" && !cls.type && !site.annotation) {
       // a literal derived value: the inferred type is fine (string / bool)
+    }
+    // r14 refusal source (r14Refusal): every OTHER sequence cell — locked with no write the lock decision reads, or
+    // derived — has its uses read (s490-fix-s66-grants-r3 2: the lock path ran no use walk, so `` t`${@xs}` `` whose tag
+    // pops reached a locked tape); an inferred type is read once it is known (the deferred pass). Pass 1 only records.
+    if (sequence && !cls.infer) {
+      const why = r14Refusal(node, off, cls.type ?? site.annotation, writeAttr);
+      if (why) { block(rule, off, `${LOCKED_SEQ} — not mechanical here: ${why}`); continue; }
     }
     if (cls.infer) {
       // rule 5 types a declaration from ITS OWN initializer — a second declaration of the name changes
@@ -7635,6 +10578,27 @@ function fixS66Unguarded(source, opts = {}) {
       if (fin.outside) return fin;
       return fin.undecided ? { type: "int", vars: [name] } : { type: fin.type };
     };
+    // r14 refusal source (r14Refusal): a locked sequence cell whose type is inferred here has its uses read as every
+    // other locked one's (s490-fix-s66-grants-r3 2) — BEFORE any reader's type is taken from it: in pass 2 a refused one
+    // leaves `deferred`, so a declaration reading it is outside the inferable set (`its declaration is not rewritten`),
+    // as for a cell the main pass refused. The types read here are then dropped, in both passes: base's own loop below
+    // reads them afresh, in its own order (pass 1 is base's pipeline exactly — fixS66RefuseOnly).
+    {
+      const refusedLocked = [];
+      for (const [node, d] of deferred) {
+        if (d.isLet) continue;
+        const res = finOf(node);
+        const type = res.outside ? null : res.type;
+        if (!(d.cls.sequence || isSequenceType(type))) continue;
+        const why = r14Refusal(node, d.off, type, d.writeAttr);
+        if (why) refusedLocked.push([node, d, why]);
+      }
+      for (const [node, d, why] of refusedLocked) {
+        deferred.delete(node);
+        block(d.rule, d.off, `${LOCKED_SEQ} — not mechanical here: ${why}`);
+      }
+      inferred.clear();
+    }
     for (const [node, d] of deferred) {
       const { site, attrToks, isLet, rule, off, cls, writeAttr, outsideAttr } = d;
       const name = node.name;
@@ -8466,7 +11430,7 @@ function fixS66Unguarded(source, opts = {}) {
     const declsChanged = !!(before && after && !badCount && before.decls !== after.decls);
     if (before && after && !badCount && !declsChanged) {
       if (opts.verify !== false) {
-        const ra = compiledReading(filePath, src, opts.auxSources);
+        const ra = compiledReadingOf(src);
         const a = ra?.codes ?? null;
         // S464 ruling: a file that does not compile cannot be verified — "same codes before and
         // after" is vacuous on it (measured S464: unwrap-logic deleted the `${` / `}` lines of a
@@ -8549,7 +11513,7 @@ function fixS66Unguarded(source, opts = {}) {
     if (LOOP_RULES.includes(ed.rule)) continue; // reported per loop by fixLoops
     applied.push({ rule: ed.rule, line: lineOf(src, ed.start), detail: ed.detail });
   }
-  return { output, changed: output !== source, applied, blockers, infos };
+  return { output, changed: output !== source, applied, blockers, infos, trace: { recorded: r14Recorded, src, edits: edits.map((ed) => ({ start: ed.start, end: ed.end, rule: ed.rule, text: ed.text })), structural } };
 }
 
 /** Convenience: true when the file has nothing left for a human (every legacy site rewrote). */
