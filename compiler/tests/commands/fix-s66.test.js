@@ -7449,31 +7449,79 @@ describe("§38w s490-fix-s66-fu4 — split arrows, product `=>` arms, front-end-
   });
 });
 
-// §38x s490-fix-s66-grants — a WRITTEN legacy sequence cell gets the least §66.12 grants its writes use (§66.21
-// row 1; §66.12.4 "the smallest grant they actually use"), on a LOCKED opener (`let` on a tape is
-// E-GRANT-LET-ON-SEQUENCE). Every mention of the cell is read from impl#1's tree (tapeUseEvents) and classified;
-// a mention the tree does not account for, or one whose use the rule cannot classify, refuses the cell.
-describe("§38x s490-fix-s66-grants — written sequences get their least §66.12 grants", () => {
+// §38x s490-fix-s66-grants — r14 (ruling:user-voice-scrml.md-S492-2447-refuse-only): #2447 ships REFUSE-ONLY. For every
+// input the outcome is base's (origin/main's pipeline, `s66BaseOnly`) or a refusal; a WRITTEN legacy sequence cell is
+// refused exactly as base refuses it (no §66.12 grants are inferred — a later PR, on a closed allow-list of JS forms). A
+// LOCKED (never-written) or derived sequence cell base rewrites has its uses read from impl#1's tree (tapeUseEvents), the
+// compiled JS and the project text, and each reader may only ADD a refusal. The tests of r1–r13 stand on these helpers:
+// an r1–r13 "grant" is now base's outcome exactly; an r1–r13 "refusal" is base's (written) or an added one (locked).
+describe("§38x s490-fix-s66-grants — refuse-only: written sequences as base, locked sequences' uses read as refusals", () => {
   const run = (src, opts = {}) => fixS66(src, { rules: NO_TERMINATORS, filePath: "/x/app.scrml", allowNonCompiling: true, auxSources: {}, ...opts });
+  const runBase = (src, opts = {}) => run(src, { ...opts, s66BaseOnly: true });
   const reasons = (r) => r.blockers.map((b) => b.reason).join("\n");
   const P = (b) => `<program>\n${b}\n</program>\n`;
   const T = "type Task:struct = { id: int, text: string }\n";
-  /** The cell `xs` is rewritten to exactly `opener`, with no blocker naming it. */
-  const grants = (label, src, opener) => {
-    const r = run(src);
-    expect([label, reasons(r)]).toEqual([label, expect.not.stringContaining("@xs")]);
-    expect([label, reasons(r)]).toEqual([label, expect.not.stringContaining("written sequence")]);
-    expect([label, r.output.includes(opener)]).toEqual([label, true]);
-    // idempotent: the output holds no legacy cell, so a second run changes nothing of it
-    const r2 = run(r.output);
-    expect([label, r2.output.includes(opener)]).toEqual([label, true]);
+  const WS = "written sequence — its grants are the least §66.12 axes its writes use (CTX — grants)";
+  /** The invariant on one input: head's outcome is base's, or a refusal (the source untouched, or a subset of base's lines). */
+  const headInBase = (label, src, opts = {}, runner = run) => {
+    const h = runner(src, opts);
+    const b = runner(src, { ...opts, s66BaseOnly: true });
+    if (h.output === b.output) return { h, b, same: true };
+    const bl = new Set(b.output.split("\n"));
+    const sl = new Set(src.split("\n"));
+    const foreign = h.output.split("\n").filter((l) => !bl.has(l) && !sl.has(l));
+    expect([label, foreign, h.blockers.length > b.blockers.length]).toEqual([label, [], true]);
+    return { h, b, same: false };
   };
-  /** The cell `xs` is refused, untouched, with `why` in its reason. */
-  const refused = (label, src, why) => {
-    const r = run(src);
-    expect([label, /<xs:/.test(r.output)]).toEqual([label, false]);
-    expect([label, reasons(r)]).toEqual([label, expect.stringContaining("written sequence")]);
-    if (why) expect([label, reasons(r)]).toEqual([label, expect.stringContaining(why)]);
+  /** The line declaring `name` in an output (its legacy declaration or its §66 opener). */
+  const declLine = (out, name = "xs") => out.split("\n").find((l) => new RegExp(`<${name}[:>\\s]`).test(l)) ?? null;
+  const hasGrants = (opener) => /^<[^:]*:[^=[]*\[[^\]]*[a-z]/.test(opener) && !/^<[^:]*:\[/.test(opener);
+  /**
+   * r14: an input r1–r13 GRANTED is now base's outcome for the cell: its declaration line is base's. `opener` with grants
+   * (`T[free, append]`) is never written (the written tape is refused as base refuses it).
+   */
+  const grants = (label, src, opener, opts = {}, runner = run) => {
+    const { h, b } = headInBase(label, src, opts, runner);
+    expect([label, declLine(h.output)]).toEqual([label, declLine(b.output)]);
+    if (hasGrants(opener)) expect([label, h.output.includes(opener), reasons(h)]).toEqual([label, false, expect.stringContaining(WS)]);
+  };
+  /** r14: the cell keeps base's lock — `opener` (no grants) is written, as base writes it. */
+  const locked = (label, src, opener, opts = {}, runner = run) => {
+    const { h, b } = headInBase(label, src, opts, runner);
+    expect([label, b.output.includes(opener), h.output.includes(opener)]).toEqual([label, true, true]);
+  };
+  /**
+   * The cell `xs` is refused, untouched: one base refuses (a WRITTEN tape) exactly as base refuses it — every base blocker
+   * stands, and `why` (an r1–r13 reason for withholding a grant) is not asked: no grant is attempted; one base LOCKS by an
+   * ADDED refusal naming `why`.
+   */
+  const refusedBy = (runner, label, src, why, opts = {}) => {
+    const { h, b } = headInBase(label, src, opts, runner);
+    expect([label, /<xs:/.test(h.output)]).toEqual([label, false]);
+    if (/<xs:/.test(b.output)) {
+      const rs = h.blockers.map((x) => x.reason).filter((x) => x.startsWith("locked sequence")).join("\n");
+      expect([label, rs]).toEqual([label, expect.stringContaining("not mechanical here")]);
+      if (why) expect([label, rs]).toEqual([label, expect.stringContaining(why)]);
+    } else {
+      expect([label, declLine(h.output)]).toEqual([label, declLine(b.output)]);
+      const hr = new Set(h.blockers.map((x) => x.reason));
+      expect([label, b.blockers.map((x) => x.reason).filter((x) => !hr.has(x))]).toEqual([label, []]);
+    }
+  };
+  const refused = (label, src, why, opts = {}) => refusedBy(run, label, src, why, opts);
+  /**
+   * The compiled-JS reading on its own (cellReachSiteJs over impl#1's compile of `src`): the site, or null. r14 reads the
+   * text superset first (both only refuse), so an end-to-end reason may name the text; this pins the compiled reading.
+   */
+  const jsSite = (src) => {
+    const dir = mkdtempSync(join(tmpdir(), "s66-js-"));
+    const a = console.log, b = console.error, c = console.warn;
+    try {
+      console.log = console.error = console.warn = () => {};
+      writeFileSync(join(dir, "app.scrml"), src);
+      const r = compileScrml({ inputFiles: [join(dir, "app.scrml")], write: false, outputDir: join(dir, "out"), log: () => {} });
+      return FIX_S66.cellReachSiteJs(FIX_S66.compileJsArtifacts(r, dir).js, []);
+    } finally { console.log = a; console.error = b; console.warn = c; rmSync(dir, { recursive: true, force: true }); }
   };
 
   test("(1) each write form → its grant (the bootstrap's classifier: seqEditShapeKey / shapeGrant / ELocalEdit)", () => {
@@ -7663,26 +7711,8 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     const unmatchedWhy = "write events read a write of `@xs`";
     refused("an impl#1-only write in another span", P(`<xs>: string[] = []\n\${ function f() { @xs = [...@xs, "a"]; } }\n<button onclick=f()>go</button>\n<p>\${@xs.length.toLocaleString()}</p>`), unmatchedWhy);
     refused("an impl#1-only write beside a classified one", P(`<xs>: string[] = []\n<button onclick={ @xs = [...@xs, "a"]; const n = @xs.length.toLocaleString(); }>go</button>\n<p>\${@xs.length}</p>`), unmatchedWhy);
-    // the matcher itself: each impl#1 write needs its own classified write at a span one holds the other, of a kind it can be
-    const m = FIX_S66.unmatchedWriteEvent;
-    const sp = (start, end) => ({ start, end });
-    const W = (w, s, extra = {}) => ({ name: "xs", w, op: w === "assign" ? "=" : undefined, span: s, ...extra });
-    const C = (grant, s, extra = {}) => ({ name: "xs", cls: "write", grant, span: s, ...extra });
-    expect(m([W("assign", sp(10, 20))], [C("append", sp(5, 30))])).toBe(null);
-    // a second write in the file the rule did not classify (per-file matching admitted it)
-    expect(m([W("assign", sp(10, 20)), W("unknown", sp(40, 50))], [C("append", sp(10, 20)), { name: "xs", cls: "safe", span: sp(40, 50) }])?.span).toEqual(sp(40, 50));
-    // one classified write cannot meet two impl#1 writes; a re-reading may share one
-    expect(m([W("unknown", sp(10, 20)), W("assign", sp(10, 20))], [C("pop", sp(0, 30))])).not.toBe(null);
-    expect(m([W("unknown", sp(10, 20)), W("unknown", sp(10, 20), { reread: true })], [C("pop", sp(0, 30))])).toBe(null);
-    // kinds: an `=` is not a pop; a `reset` is a replace; `++`, a compound operator, a float write, no span meet nothing
-    expect(m([W("assign", sp(10, 20))], [C("pop", sp(10, 20))])).not.toBe(null);
-    expect(m([W("reset", sp(10, 20))], [C("append", sp(10, 20))])).not.toBe(null);
-    expect(m([W("reset", sp(10, 20))], [C("replace", sp(10, 20))])).toBe(null);
-    for (const w of [W("incdec", sp(10, 20)), W("float", sp(10, 20)), { ...W("assign", sp(10, 20)), op: "+=" }, W("unknown", null)]) expect(m([w], [C("replace", sp(10, 20))])).toBe(w);
-    // disjoint spans do not meet; the reverse exception only for the classified `@x = @x.reverse()` its assignment met
-    expect(m([W("assign", sp(10, 20))], [C("replace", sp(30, 40))])).not.toBe(null);
-    expect(m([W("assign", sp(10, 20)), W("unknown", sp(10, 20))], [C("write", sp(10, 20), { selfEdit: true })])).toBe(null);
-    expect(m([W("assign", sp(10, 20)), W("unknown", sp(10, 20))], [C("write", sp(10, 20))])).not.toBe(null);
+    // r14: the r1–r13 matcher (unmatchedWriteEvent) paired impl#1's writes with classified ones for a grant — deleted
+    expect(FIX_S66.unmatchedWriteEvent).toBe(undefined);
   });
 
   test("(16) NIT-2: the refusals the r0 mutants switched off (O04 O10 O11 O12 O13 O14 O15) each name themselves", () => {
@@ -7710,16 +7740,16 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     // QUESTION aux_own_decl: impl#1 expands an imported component into the IMPORTER's cell scope (measured: the
     // component's handler is emitted in the importer's client.js against its `xs`), so another file's `<xs>` does not
     // separate the state — a mention there refuses
-    const main = P(`\${ import { Bump } from "./bump.scrml" }\n<xs>: string[] = []\n\${ function add() { @xs = [...@xs, "a"]; } }\n<button onclick=add()>add</button>\n<Bump/>\n<p>\${@xs.length}</p>`);
-    const withAux = (text) => run(main, { auxSources: { "bump.scrml": text } });
-    const r = withAux(`<xs>: string[] = []\n\${ export const Bump = <button onclick=\${@xs.push("b")}>+</button> }\n`);
-    expect(/<xs:/.test(r.output)).toBe(false);
-    expect(reasons(r)).toContain("declared again in another project file");
+    // r14: on a LOCKED tape (a written one is base's refusal): base locks `xs` here — the mention in bump.scrml, a file that
+    // declares the name too, is an added refusal
+    const main = P(`\${ import { Bump } from "./bump.scrml" }\n<xs>: string[] = ["a"]\n<Bump/>\n<p>\${@xs.length}</p>`);
+    const bump = (text) => ({ auxSources: { "bump.scrml": text } });
+    refused("another file declares and mentions it", main, "declared again in another project file", bump(`<xs>: string[] = []\n\${ export const Bump = <span>\${@xs.length}</span> }\n`));
     // that file declaring the name and never mentioning it: no use of this cell there
-    expect(withAux(`<xs>: string[] = []\n\${ export const Bump = <button>+</button> }\n`).output).toContain("<xs:string[free, append]=[]/>");
+    locked("another file declares it, no mention", main, `<xs:string[]=(["a"])/>`, bump(`<xs>: string[] = []\n\${ export const Bump = <button>+</button> }\n`));
     // a file outside the import closure (another route the CLI scans beside it) runs in its own cell scope
-    const solo = P(`<xs>: string[] = []\n\${ function add() { @xs = [...@xs, "a"]; } }\n<button onclick=add()>add</button>\n<p>\${@xs.length}</p>`);
-    expect(run(solo, { scanSources: { "other.scrml": `<program>\n<xs>: string[] = []\n<button onclick={ @xs.pop(); }>p</button>\n<p>\${@xs.length}</p>\n</program>\n` } }).output).toContain("<xs:string[free, append]=[]/>");
+    const solo = P(`<xs>: string[] = ["a"]\n<p>\${@xs.length}</p>`);
+    locked("a file scanned beside it", solo, `<xs:string[]=(["a"])/>`, { scanSources: { "other.scrml": `<program>\n<xs>: string[] = []\n<p>\${@xs.length}</p>\n</program>\n` } });
   });
 
   // s490-fix-s66-grants-r2 (S239 r1 on #2447). The class: the rule's write reader read less of a node than impl#1 runs,
@@ -7751,42 +7781,20 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     };
     for (const [k, h] of Object.entries(nested)) refused(`F3 ${k}`, A(h));
     // the coverage count itself: a spread is a mention; a member `.@x` / `x@x` is not
-    expect(FIX_S66.lexicalMentions("[...@xs, @xs.length, x.@xs, a@xs]", "xs")).toEqual([4, 9]);
+    expect(FIX_S66.tapeLexicalMentions("[...@xs, @xs.length, x.@xs, a@xs]", "xs")).toEqual([4, 9]);
+    expect(FIX_S66.lexicalMentions).toBe(undefined); // base's, private and unchanged (the int decision reads it)
     // r7: the nested write is in a named function this rule reads — both writes classified
     grants("F3 r7", A(`\${ function later() { setTimeout(() => { @xs = ["q"]; }, 10); return "a"; } }\n<button id="b" onclick=\${() => { @xs = [...@xs, \`\${later()}\`]; }}>go</button>`), `<xs:string[free, replace]=(["i"])/>`);
   });
 
-  test("(19) r2 1(b): equal write events of one complete reading are distinct writes; a reading proven complete is the one counted", () => {
-    const m = FIX_S66.unmatchedWriteEvent;
-    const sp = (start, end) => ({ start, end });
-    const W = (w, s, extra = {}) => ({ name: "xs", w, op: w === "assign" ? "=" : undefined, span: s, ...extra });
-    const C = (grant, s) => ({ name: "xs", cls: "write", grant, span: s });
-    // two equal `=` events need two classified writes (r1 grouped them into one)
-    expect(m([W("assign", sp(10, 20)), W("assign", sp(10, 20))], [C("append", sp(0, 30))])).not.toBe(null);
-    expect(m([W("assign", sp(10, 20)), W("assign", sp(10, 20))], [C("append", sp(0, 30)), C("replace", sp(0, 30))])).toBe(null);
-    // a re-reading still needs a classified write of a kind it can be (here an `=` re-read beside a mutation read as a pop)
-    expect(m([W("unknown", sp(10, 20)), W("assign", sp(10, 20), { reread: true })], [C("pop", sp(0, 30))])).not.toBe(null);
-    expect(m([W("unknown", sp(10, 20)), W("unknown", sp(10, 20), { reread: true })], [C("pop", sp(0, 30))])).toBe(null);
-    // impl#1's events of a `when` body: `bodyExpr` (its first statement) is a re-reading; `bodyRaw`, which impl#1's
-    // statement parser reads in full, is the primary — one event per write
-    const sites = (src) => FIX_S66.writeEventSites(buildAST(splitBlocks("/x/app.scrml", src)).ast, "/x/app.scrml", src).filter((e) => e.name === "xs");
+  test("(19) r2 1(b) → r14: the written inputs whose writes r2 counted one by one are base's outcome (no write is paired for a grant)", () => {
     const when = P(`<xs>: string[] = ["i"]\n<n>: int = 0\n\${ when @n changes { @xs = [...@xs, "a"]; @xs = ["z"]; } }\n<p>\${@xs.length}</p>`);
-    expect(sites(when).filter((e) => !e.reread).map((e) => e.w)).toEqual(["assign", "assign"]);
-    // an arrow handler: impl#1 holds its text three times (the attribute's raw, the escape hatch's raw and bodyRaw) — one primary
     const arrow = P(`<xs>: string[] = ["i"]\n<button onclick=\${() => { @xs = [...@xs, "a"]; }}>go</button>\n<p>\${@xs.length}</p>`);
-    expect(sites(arrow).filter((e) => !e.reread).length).toBe(1);
-    expect(sites(arrow).filter((e) => e.reread).length).toBeGreaterThan(0);
-    // a braced handler: its `handlerBlock` is the primary; raw text and `exprNode` re-read it
     const braced = P(`<xs>: string[] = []\n<button onclick={ @xs = [...@xs, "a"]; @xs = ["z"]; }>go</button>\n<p>\${@xs.length}</p>`);
-    expect(sites(braced).filter((e) => !e.reread).map((e) => e.w)).toEqual(["assign", "assign"]);
-    grants("braced handler, two writes", braced, "<xs:string[free, replace]=[]/>");
-    // an exported function: its `export-decl` raw re-reads the `function-decl` impl#1 synthesizes from it
     const exported = P(`<xs>: string[] = []\n\${ export function f() { @xs = [...@xs, "a"]; } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}</p>`);
-    expect(sites(exported).filter((e) => !e.reread).length).toBe(1);
-    // an arrow held by a local: the escape hatch's `bodyRaw` is a piece of its `raw`, which parses in full — a re-reading
     const local = P(`<xs>: string[] = []\n\${ const g = () => { @xs = [...@xs, "a"]; } }\n<button onclick=g()>go</button>\n<p>\${@xs.length}</p>`);
-    expect(sites(local).filter((e) => !e.reread).length).toBe(1);
-    grants("an arrow held by a local", local, "<xs:string[free, append]=[]/>");
+    for (const [label, src] of Object.entries({ when, arrow, braced, exported, local })) grants(label, src, "<xs:string[free, append");
+    expect(FIX_S66.writeEventSites).toBe(undefined);
   });
 
   test("(20) r2 2: a value that may hold the tape, as a method's receiver, is held unless the method uses it up — repro F2", () => {
@@ -7839,25 +7847,6 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
   test("(21) r2 3: impl#1's writes are matched as a maximum matching — no order tie — repro F4", () => {
     grants("append then pop", P(`<xs>: string[] = []\n<button onclick={ @xs = [...@xs, "a"]; @xs.pop(); }>r</button>\n<p>\${@xs.length}</p>`), "<xs:string[free, append, pop]=[]/>");
     grants("pop then append", P(`<xs>: string[] = []\n<button onclick={ @xs.pop(); @xs = [...@xs, "a"]; }>r</button>\n<p>\${@xs.length}</p>`), "<xs:string[free, append, pop]=[]/>");
-    const m = FIX_S66.unmatchedWriteEvent;
-    const sp = (start, end) => ({ start, end });
-    const W = (w, s) => ({ name: "xs", w, op: w === "assign" ? "=" : undefined, span: s });
-    const C = (grant, s) => ({ name: "xs", cls: "write", grant, span: s });
-    // the unknown-kind event (the smaller span) first took the append the `=` needed; both orders, both lists
-    const ws = [W("unknown", sp(69, 79)), W("assign", sp(48, 72))];
-    for (const cs of [[C("append", sp(30, 92)), C("pop", sp(30, 92))], [C("pop", sp(30, 92)), C("append", sp(30, 92))]]) {
-      expect(m(ws, cs)).toBe(null);
-      expect(m([...ws].reverse(), cs)).toBe(null);
-    }
-    // spans: two resets, one meeting both replaces and one meeting only the inner — an augmenting path pairs them
-    expect(m([W("reset", sp(10, 50)), W("reset", sp(20, 30))], [C("replace", sp(20, 30)), C("replace", sp(0, 60))])).toBe(null);
-    expect(m([W("reset", sp(20, 30)), W("reset", sp(10, 50))], [C("replace", sp(20, 30)), C("replace", sp(0, 60))])).toBe(null);
-    // and a real shortage still refuses
-    expect(m([W("reset", sp(20, 30)), W("reset", sp(20, 30))], [C("replace", sp(20, 30)), C("append", sp(0, 60))])).not.toBe(null);
-    // the look-around reaches past nearer spans that do not meet (MATCH_REACH distinct spans, not one)
-    expect(m([W("assign", sp(50, 60))], [C("append", sp(0, 100)), C("pop", sp(10, 20)), C("pop", sp(20, 30)), C("pop", sp(30, 40))])).toBe(null);
-    // greedy fails here — the smaller event takes its own span's write, the one the larger can meet; a path re-pairs it
-    expect(m([W("assign", sp(10, 20)), W("assign", sp(10, 30))], [C("append", sp(10, 20)), C("append", sp(5, 25))])).toBe(null);
     // a classified `@x = @x.reverse()` excuses ONE call event at its span, not every one (a `when` body: one span for all)
     refused("reverse beside an impl#1-only write in one `when` body", P(`<xs>: string[] = ["i"]\n<n>: int = 0\n<button onclick={ @n = @n + 1; }>n</button>\n\${ when @n changes { @xs = @xs.reverse(); const k = @xs.length.toLocaleString(); } }\n<p>\${@xs.length}</p>`), "write events read a write of `@xs`");
     grants("reverse alone in a `when` body", P(`<xs>: string[] = ["i"]\n<n>: int = 0\n<button onclick={ @n = @n + 1; }>n</button>\n\${ when @n changes { @xs = @xs.reverse(); } }\n<p>\${@xs.length}</p>`), `<xs:string[write]=(["i"])/>`);
@@ -7865,13 +7854,6 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     // cursor — 100 appends in one arrow handler are 100 events at the attribute's span against 100 at the element's
     grants("100 appends in one arrow handler", P(`<xs>: string[] = []\n<button onclick=\${() => { ${'@xs = [...@xs, "a"]; '.repeat(100)}}}>go</button>\n<p>\${@xs.length}</p>`), "<xs:string[free, append]=[]/>");
     grants("100 pops in one braced handler", P(`<xs>: string[] = []\n<button onclick={ ${"@xs.pop(); ".repeat(100)}}>go</button>\n<p>\${@xs.length}</p>`), "<xs:string[free, pop]=[]/>");
-    const best = (f) => { let b = Infinity; for (let k = 0; k < 3; k++) { const t0 = performance.now(); f(); b = Math.min(b, performance.now() - t0); } return b; };
-    const same = (n) => [Array.from({ length: n }, () => W("assign", sp(10, 20))), Array.from({ length: n }, () => C("append", sp(0, 30)))];
-    const [w1, c1] = same(20000);
-    const [w2, c2] = same(40000);
-    const t1 = best(() => expect(m(w1, c1)).toBe(null));
-    const t2 = best(() => expect(m(w2, c2)).toBe(null));
-    expect([t1, t2, t2 / t1 < 3.5]).toEqual([t1, t2, true]);
   });
 
   test("(22) r2 4/5: a line break is not a statement boundary inside a continued expression; the pins of the r1 survivors", () => {
@@ -7880,9 +7862,9 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     refused("x2 member after the break", f(`@xs.pop()\n.length;`), "continues an expression");
     // the spelling / continued-expression reading is one per owned text AND cell AND method: two cells in one braced handler
     // (r5: `"a" +⏎@ys.pop()` in a handler is itself an impl#1 compile error, E-CODEGEN-INVALID-LOGIC — a `return⏎` continuation compiles)
-    const two = run(P(`<xs>: string[] = ["i"]\n<ys>: string[] = ["i"]\n<button onclick={ @xs.pop(); return\n@ys.pop(); }>go</button>\n<p>\${@xs.length}\${@ys.length}</p>`));
-    expect(two.output).toContain(`<xs:string[free, pop]=(["i"])/>`);
-    expect(two.output).not.toContain("<ys:");
+    const two = P(`<xs>: string[] = ["i"]\n<ys>: string[] = ["i"]\n<button onclick={ @xs.pop(); return\n@ys.pop(); }>go</button>\n<p>\${@xs.length}\${@ys.length}</p>`);
+    grants("two cells in a braced handler", two, `<xs:string[free, pop]=(["i"])/>`);
+    expect(run(two).output).not.toContain("<ys:");
     refused("x3 in a braced handler", P(`<xs>: string[] = ["i", "j", "k"]\n<button onclick={ const v = "a" +\n@xs.pop(); }>go</button>\n<p>\${@xs.join(",")}</p>`), "continues an expression");
     refused("same line, member after", f(`@xs.pop().length;`), "continues an expression");
     refused("`return` before the break", f(`return\n@xs.pop();`));
@@ -7904,10 +7886,11 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
   });
 
   // s490-fix-s66-grants-r3 (S239 r2 on #2447). F1: a host call read every argument as used up; F2: the lock path read no use.
-  /** The cell `name` is refused, untouched, with `why` in a blocker naming the locked-sequence rule. */
+  /** The cell `name` is refused, untouched, with `why` in a blocker naming the locked-sequence rule — an ADDED refusal
+   *  (r14): base rewrites it, and the outcome is otherwise base's (headInBase). */
   const refusedLocked = (label, src, why, name = "xs") => {
-    const r = run(src);
-    expect([label, new RegExp(`<${name}:`).test(r.output)]).toEqual([label, false]);
+    const { h: r, b } = headInBase(label, src);
+    expect([label, new RegExp(`<${name}:`).test(r.output), new RegExp(`<${name}:`).test(b.output)]).toEqual([label, false, true]);
     const rs = r.blockers.map((b) => b.reason).filter((x) => x.startsWith("locked sequence")).join("\n");
     expect([label, rs]).toEqual([label, expect.stringContaining("not mechanical here")]);
     if (why) expect([label, rs]).toEqual([label, expect.stringContaining(why)]);
@@ -7954,38 +7937,47 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     refusedLocked("in=@ys with calls", D(`<ul><each in=@ys as t><li>\${t.text}</li></each></ul>`), "the project may mutate a value in place", "ys");
     // a derived tape of SCALAR elements leaving it: written where its initializer holds primitives by construction
     // (r5 scalarLie: a derived `string[]` is not read as one from its annotation — impl#1 does not check it)
-    const ctl = run(P(`<xs>: string[] = []\nconst <ys>: string[] = @xs.map((t) => t + "!")\n\${ function add() { @xs = [...@xs, "b"] } }\n<button onclick=add()>add</button>\n<ul><each in=@ys as t><li>\${t}</li></each></ul>`));
-    expect(ctl.output).toContain(`<ys:string[]=(@xs.map((t) => t + "!"))/>`);
-    expect(ctl.output).toContain(`<xs:string[free, append]=[]/>`);
+    const ctl = P(`<xs>: string[] = []\nconst <ys>: string[] = @xs.map((t) => t + "!")\n\${ function add() { @xs = [...@xs, "b"] } }\n<button onclick=add()>add</button>\n<ul><each in=@ys as t><li>\${t}</li></each></ul>`);
+    locked("derived scalar ys", ctl, `<ys:string[]=(@xs.map((t) => t + "!"))/>`);
+    grants("its written source xs", ctl, `<xs:string[free, append]=[]/>`);
     refusedLocked("a derived `string[]` its initializer may fill with objects", P(`<xs>: string[] = []\nconst <ys>: string[] = @xs.filter((t) => t != "a")\n\${ function add() { @xs = [...@xs, "b"] } }\n<button onclick=add()>add</button>\n<ul><each in=@ys as t><li>\${t}</li></each></ul>`), "its initializer (a derived value may hold an object)", "ys");
     // an index read of a derived tape (out of range JS reads `undefined`, §66.12.8 traps); a `when … changes` subscription is no use
     const S = (b) => P(`<xs>: string[] = []\n<n>: int = 0\nconst <ys>: string[] = @xs.filter((t) => t != "a")\n\${ function add() { @xs = [...@xs, "b"] } }\n<button onclick=add()>add</button>\n${b}`);
     refusedLocked("an index read of a derived tape", S(`<p>\${@ys[0]}</p>`), "an index read", "ys");
     // (r5 F4: `when @ys changes` on a derived cell is impl#1's E-LIFECYCLE-007 — a compile with an error refuses the tape)
     refusedLocked("when on a derived tape", S(`\${ when @ys changes { @n = @n + 1 } }\n<p>\${@ys.length}\${@n}</p>`), "E-LIFECYCLE-007", "ys");
-    // the one-scan mention map is lexicalMentions, name by name
+    // the one-scan mention map is tapeLexicalMentions, name by name
     const src = `@a @ab x@a .@a ...@a @a$b // @a\n"//" @a '// @b' @b\nhttps://x @a // @c\n@c`;
     const all = FIX_S66.lexicalMentionsByName(src);
-    for (const nm of ["a", "ab", "a$b", "b", "c"]) expect([nm, all.get(nm) ?? []]).toEqual([nm, FIX_S66.lexicalMentions(src, nm)]);
+    for (const nm of ["a", "ab", "a$b", "b", "c"]) expect([nm, all.get(nm) ?? []]).toEqual([nm, FIX_S66.tapeLexicalMentions(src, nm)]);
   });
 
-  test("(25) r3 3: input nested past the use walk's recursion refuses the file, untouched, with the reason", () => {
+  test("(25) r3 3 → r14: input nested past a reader's recursion is a refusal, never a throw out of the tool (fail closed)", () => {
     const q = (f) => { const a = console.log, b = console.error, c = console.warn; console.log = console.error = console.warn = () => {}; try { return f(); } finally { console.log = a; console.error = b; console.warn = c; } };
-    const gen = (n) => P(`<xs>: string[] = []\n<n>: int = 0\n\${ function f() { ${"if (@n > 0) { @xs = [...@xs, \"a\"]; ".repeat(n)}${"}".repeat(n)} } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}</p>`);
-    let deep = null;
+    // a LOCKED tape (base locks it) read at every depth of the nest — the readers run on it
+    const gen = (n) => P(`<xs>: string[] = ["a"]\n<n>: int = 0\n\${ function f() { ${"if (@xs.length > @n) { @n = @n + 1; ".repeat(n)}${"}".repeat(n)} } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}</p>`);
+    let walked = 0;
     for (const n of [2000, 4000, 6000, 8000, 12000]) {
       const src = gen(n);
       let ast;
       try { ast = q(() => buildAST(splitBlocks("/x/app.scrml", src)).ast); } catch { break; }
+      walked++;
       let threw = null;
       try { FIX_S66.tapeUseEvents(ast, { filePath: "/x/app.scrml", source: src }); } catch (e) { threw = e; }
-      if (threw) { expect(threw).toBeInstanceOf(RangeError); deep = src; break; }
+      if (threw) expect(threw).toBeInstanceOf(RangeError);
+      // whether the walk overflows here or not: the outcome is base's or a refusal — a reader's throw is a refusal of the
+      // cell (r14Refusal), a pipeline's is the file left untouched (fixS66's RangeError guard) — and never escapes
+      const r = q(() => run(src));
+      const b = q(() => runBase(src));
+      expect([n, r.output === b.output || r.output === src || !/<xs:/.test(r.output)]).toEqual([n, true]);
+      if (threw) {
+        expect([n, /<xs:/.test(r.output)]).toEqual([n, false]);
+        expect([n, reasons(r)]).toEqual([n, expect.stringMatching(/nested too deep for the tool to read|the tool's reading of the tape's uses threw/)]);
+        break;
+      }
     }
-    expect(deep).not.toBe(null);
-    const r = q(() => run(deep));
-    expect(r.output).toBe(deep);
-    expect(reasons(r)).toContain("nested too deep for the tool to read");
-  }, 120000);
+    expect(walked).toBeGreaterThan(0);
+  }, 240000);
 
   test("(26) r3 4: a `for` head whose binder is the cell is a write", () => {
     refused("for (@xs of …) in a function", P(`<xs>: string[] = ["i", "j"]\n\${ function f() { for (@xs of [["z"]]) {} } }\n<button id="b" onclick=f()>go</button>\n<p id="o">\${@xs.length}</p>`), "a `for` head whose binder is the cell");
@@ -8024,11 +8016,8 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
   // s490-fix-s66-grants-r4 (S239 r3 on #2447; PA direction: constrain to the proven path)
   /** The cell `xs` is left untouched with `why` in a blocker — written or locked (lexicalWritten, a text superset, reads
    *  `@xs instanceof …`, `… in @xs` and some call shapes as possible writes, so a read-only repro may take either path). */
-  const refusedAny = (label, src, why) => {
-    const r = run(src);
-    expect([label, /<xs:/.test(r.output), reasons(r)]).toEqual([label, false, expect.stringContaining(why)]);
-    expect([label, reasons(r)]).toEqual([label, expect.stringMatching(/(?:written|locked) sequence[^\n]*not mechanical here/)]);
-  };
+  const refusedAny = (label, src, why) => refusedBy(run, label, src, why);
+
   test("(28) r4 F-A: a host call holds every argument — the r3 review's rebinding repros (sh_*, r4, r5)", () => {
     const R = (g, f) => P(`<xs>: string[] = ["i", "j"]\n\${ function g() { ${g} } }\n\${ function f() { ${f} } }\n<button id="a" onclick=g()>g</button>\n<button id="b" onclick=f()>go</button>\n<p id="o">\${@xs.join(",")}</p>`);
     // the rebinding repros: each tape is only read, so a LOCKED opener is what r3 wrote — and the rebound call pops it
@@ -8054,12 +8043,12 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     const pp = P(`<xs>: string[] = ["i", "j"]\n<n>: int = 0\n\${ function g() { Array.prototype.join = function(s) { this.pop(); return "" } } }\n<button id="a" onclick=g()>g</button>\n<button id="b" onclick={ @n = @n + 1; }>go</button>\n<p id="q">\${@xs.join(",") + @n}</p>\n<p id="o">\${@xs.length}</p>`);
     refusedAny("pp_join", pp, "may redefine a prototype (line 4");
     refusedAny("sh_strtostr", P(`<xs>: string[] = ["i", "j"]\n\${ function g() { Array.prototype.toString = function() { this.pop(); return "" } } }\n\${ function f() { String(@xs) } }\n<button id="a" onclick=g()>g</button>\n<button id="b" onclick=f()>go</button>\n<p id="o">\${@xs.join(",")}</p>`), "may redefine a prototype");
-    // a written tape too, and every spelling of the class
-    const W = (fns) => P(`<xs>: string[] = ["i", "j"]\n\${ function g() { ${fns} } }\n\${ function f() { @xs = [...@xs, "k"] } }\n<button id="a" onclick=g()>g</button>\n<button id="b" onclick=f()>go</button>\n<p id="o">\${@xs.join(",")}</p>`);
+    // every spelling of the class (r14: on a tape only read — base locks it; a written one is base's refusal anyway)
+    const W = (fns) => P(`<xs>: string[] = ["i", "j"]\n\${ function g() { ${fns} } }\n\${ function f() { const n = @xs.length } }\n<button id="a" onclick=g()>g</button>\n<button id="b" onclick=f()>go</button>\n<p id="o">\${@xs.join(",")}</p>`);
     for (const fns of [`[].__proto__.join = function() { return "" }`, `Object.defineProperty(Array.prototype, "join", { value: function() { return "" } })`, `Object.setPrototypeOf(@xs, null)`, `Object.getPrototypeOf([]).join = null`, `Reflect.set(x, "join", null)`, `Object.defineProperties(o, {})`, `Object.assign(Array["prototype"], {})`]) {
       refused(fns, W(fns), "may redefine a prototype");
     }
-    grants("control: no prototype text", W(`const z = 0`), `<xs:string[free, append]=(["i", "j"])/>`);
+    locked("control: no prototype text", W(`const z = 0`), `<xs:string[]=(["i", "j"])/>`);
     // a project file (the import closure, `auxSources`) that touches a prototype refuses this file's tapes
     const aux = { "/x/lib.scrml": `\${ export function g() { Array.prototype.includes = function() { this.pop(); return true } } }\n` };
     const r = run(W(`const z = 0`), { auxSources: aux });
@@ -8086,18 +8075,14 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     console.log = console.error = console.warn = () => {};
     try { return fixS66(src, { rules: TWIN, filePath: "/x/case.scrml", entry: true, auxSources: {}, allowNonCompiling: true, wrapPageRoot: true, ...opts }); } finally { console.log = a; console.error = b; console.warn = c; }
   };
-  /** No tape opener is written; a tape blocker names `why`. */
-  const twinRefused = (label, src, why, opts) => {
-    const r = twin(src, opts);
-    expect([label, /<xs:[^\n]*\[/.test(r.output)]).toEqual([label, false]);
-    expect([label, reasons(r)]).toEqual([label, expect.stringMatching(/(?:written|locked) sequence[^\n]*not mechanical here/)]);
-    expect([label, reasons(r)]).toEqual([label, expect.stringContaining(why)]);
-  };
+  /** No tape opener is written; a locked tape's ADDED refusal names `why` (a written one is base's refusal — refusedBy). */
+  const twinRefused = (label, src, why, opts) => refusedBy(twin, label, src, why, opts ?? {});
+
   test("(31) r4 F-B → r5 F4/F5: a tape is rewritten only where impl#1's compile of the final text returns with ZERO errors — a throw or an error refuses (deterministic)", () => {
     const W = P(`<xs>: string[] = ["i"]\n\${ function f() { @xs = [...@xs, "k"] } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}</p>`);
     const L = P(`<xs>: string[] = ["i"]\n<p>\${@xs.length}</p>`);
-    expect(twin(W).output).toContain(`<xs:string[free, append]=(["i"])/>`);
-    expect(twin(L).output).toContain(`<xs:string[]=(["i"])/>`);
+    grants("written", W, `<xs:string[free, append]=(["i"])/>`, {}, twin);
+    locked("locked", L, `<xs:string[]=(["i"])/>`, {}, twin);
     // the compile THROWS — driven directly (r4 review F5: the stack-overflow depth was runner-dependent): a project file
     // whose name no file system takes, so writing the scratch project impl#1 compiles fails
     const bad = { "/x/b\u0000ad.scrml": "<p>x</p>\n" };
@@ -8124,7 +8109,7 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     twinRefused("pe1", pe(`"proto" + "type"`), "a computed member access `[…]` with a key built at run time on `Array`");
     twinRefused("pe2", pe(`"\\x70rototype"`), "may redefine a prototype (line 4");
     // the class, spelling by spelling — each tape here is only read (locked) or appended, and each program rebinds a host binding
-    const R = (g) => P(`<xs>: string[] = ["i", "j"]\n\${ function g() { ${g} } }\n\${ function f() { @xs = [...@xs, "k"] } }\n<button id="a" onclick=g()>g</button>\n<button id="b" onclick=f()>go</button>\n<p id="o">\${@xs.join(",")}</p>`);
+    const R = (g) => P(`<xs>: string[] = ["i", "j"]\n\${ function g() { ${g} } }\n\${ function f() { const n = @xs.length } }\n<button id="a" onclick=g()>g</button>\n<button id="b" onclick=f()>go</button>\n<p id="o">\${@xs.join(",")}</p>`);
     for (const [g, why] of [
       ["Math.max = function(a) { return 0 }", "a write into `Math`"],
       ["console.warn = (v) => 0", "a write into `console`"],
@@ -8141,7 +8126,7 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     ]) twinRefused(g, R(g), why);
     // what the program declares is its own: a local's fields, an index of a local, a host call's result, a host call
     for (const g of [`const o = { n: 1 }; o.n = 2; const ys = ["a"]; ys[0] = "b"; let i = 0; i++`, `const k = Math.max(1, 2); console.log(k); const d = new Date(); const s = JSON.stringify({ a: 1 })`]) {
-      expect([g, twin(R(g)).output]).toEqual([g, expect.stringContaining(`<xs:string[free, append]=(["i", "j"])/>`)]);
+      locked(g, R(g), `<xs:string[]=(["i", "j"])/>`, {}, twin);
     }
     // a non-`.scrml` file of the import closure is read with the same rule; one the tool cannot parse refuses
     twinRefused("a .js project file", R(`const z = 0`), "a write into `Array`", { auxSources: { "/x/h.js": "export function f() { Array.isArray = () => true; }\n" } });
@@ -8150,7 +8135,7 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     twinRefused("`Array = …` in a .scrml file", R(`Array = function() { return [] }`), "reports an error (E-MU-001)");
     twinRefused("`Array = …` in a .js project file", R(`const z = 0`), "a write of `Array`, a name the program does not declare", { auxSources: { "/x/h.js": "export function f() { Array = function() { return []; }; }\n" } });
     twinRefused("a .ts project file", R(`const z = 0`), "JS the tool cannot parse", { auxSources: { "/x/h.ts": "export function f(a: number): number { return a; }\n" } });
-    expect(twin(R(`const z = 0`), { auxSources: { "/x/h.js": "export function f(o) { o.n = 1; return Math.max(1, 2); }\n" } }).output).toContain(`<xs:string[free, append]=(["i", "j"])/>`);
+    locked("a .js project file writing its own", R(`const z = 0`), `<xs:string[]=(["i", "j"])/>`, { auxSources: { "/x/h.js": "export function f(o) { o.n = 1; return Math.max(1, 2); }\n" } }, twin);
     // the rule, unit: the first refusal, or null
     const H = FIX_S66.hostRebindSiteJs;
     const why = (code) => H(code)?.why ?? null;
@@ -8186,8 +8171,11 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     const o7 = `<program>\ntype Pt:struct = { n: int }\n<xs>: Pt[] = []\n<button onclick={ @xs = [...@xs, { n: 2 }]; }>add</button>\n<ul><each in=@xs as t><li><button onclick=Object.assign(t, { n: 9 })>\${t.n}</button></li></each></ul>\n</program>\n`;
     twinRefused("O7", o7, "the project may mutate a value in place");
     expect(FIX_S66.hostRebindSiteJs("const t = { n: 1 }; Object.assign(t, { n: 9 })")).toBe(null);
-    // a struct tape's element leaving it with no call anywhere: written
-    expect(twin(`<program>\ntype Pt:struct = { n: int }\n<xs>: Pt[] = []\n<button onclick={ @xs = [...@xs, { n: 2 }]; }>add</button>\n<ul><each in=@xs as t><li>\${t.n}</li></each></ul>\n</program>\n`).output).toContain("<xs:Pt[free, append]=[]/>");
+    // a struct tape's element leaving it with no call anywhere: r14, base's outcome (a written tape: refused as base refuses it)
+    grants("no call anywhere", `<program>\ntype Pt:struct = { n: int }\n<xs>: Pt[] = []\n<button onclick={ @xs = [...@xs, { n: 2 }]; }>add</button>\n<ul><each in=@xs as t><li>\${t.n}</li></each></ul>\n</program>\n`, "<xs:Pt[free, append]=[]/>", {}, twin);
+    // ... and a LOCKED struct tape whose element leaves it, with no call anywhere: base's lock stands; with one call, refused
+    locked("locked, no call", `<program>\ntype Pt:struct = { n: int }\n<xs>: Pt[] = []\n<ul><each in=@xs as t><li>\${t.n}</li></each></ul>\n</program>\n`, "<xs:Pt[]=[]/>", {}, twin);
+    twinRefused("locked, one call", `<program>\ntype Pt:struct = { n: int }\n<xs>: Pt[] = []\n<ul><each in=@xs as t><li><button onclick=Object.assign(t, { n: 9 })>\${t.n}</button></li></each></ul>\n</program>\n`, "the project may mutate a value in place");
     // the scan, unit: every call — a method of any name on any receiver, a bare call, a call of a result — save a query's terminal
     const at = FIX_S66.inPlaceMutationSite;
     expect(["xs.map(f)", "Math.max(a)", "JSON.stringify(a)", "String(a)", "f(a)", "g()(a)", "a?.(b)", "?{`SELECT 1`}.all()", "function f(a) {}", "if (a) {}", "for (;;) {}", "x = a + b"].map(at))
@@ -8218,219 +8206,47 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     const pt = FIX_S66.prototypeTouchSite;
     expect([pt(`a["\\x70rototype"]`), pt(`a["\\u0070rototype"]`), pt(`a["\\u{70}rototype"]`), pt(`a["\\160rototype"]`), pt(`&#112;rototype`), pt(`&#x70;rototype`), pt(`[].constructor`), pt(`a["\\x70rotot"]`), pt(`a \\ b`)])
       .toEqual([3, 3, 3, 3, 0, 0, 3, -1, -1]);
-    const W = (g) => P(`<xs>: string[] = ["i", "j"]\n\${ function g() { ${g} } }\n\${ function f() { @xs = [...@xs, "k"] } }\n<button id="a" onclick=g()>g</button>\n<button id="b" onclick=f()>go</button>\n<p id="o">\${@xs.join(",")}</p>`);
+    const W = (g) => P(`<xs>: string[] = ["i", "j"]\n\${ function g() { ${g} } }\n\${ function f() { const n = @xs.length } }\n<button id="a" onclick=g()>g</button>\n<button id="b" onclick=f()>go</button>\n<p id="o">\${@xs.join(",")}</p>`);
     twinRefused("[].constructor", W(`const A = [].constructor; A.isArray = 0`), "may redefine a prototype");
     twinRefused("an escaped string", W(`const k = "\\u005f_proto__"`), "may redefine a prototype");
   });
 
-  test("(36) r6 (ruling:user-voice-scrml.md-S492-server-call-result-fresh): a call of a function impl#1 places on the server returns a fresh value and is no in-place write; every other call keeps F1", () => {
-    const DB = (b) => `<program db="sqlite:./app.db">\n${T}<xs>: Task[] = []\n${b}\n<ul><each in=@xs as t><li>\${t.text}</li></each></ul>\n</program>\n`;
-    const LOAD = "${ function load() { return ?{`SELECT id, text FROM t`}.all() !{ _ :> [] }; } }";
-    const H = `<button onclick={ @xs = load() !{ .Transport(_) :> return }; }>go</button>`;
-    // the headline: `@xs = load()` into a struct tape, `load()` server-placed (impl#1 emits a fetch stub) — granted
-    grants("server load", DB(`${LOAD}\n${H}`), "<xs:Task[replace]=[]/>");
-    // appended: a server call's result is a fresh element
-    grants("server result appended", DB(`\${ server function one() { return { id: 1, text: "a" }; } }\n<button onclick={ @xs = [...@xs, one()]; }>go</button>`), "<xs:Task[free, append]=[]/>");
-    // the same with `load()` CLIENT-placed (a client body `_scrml_load_N`): F1 — refused
-    refused("client load", DB(`\${ function load() { return [{ id: 1, text: "a" }]; } }\n<button onclick={ @xs = load(); }>go</button>`), "the project may mutate a value in place (line 5)");
-    // a server call's result passed to a client call: refused AT that client call (line 10, `keep(r)`), not at `load()` (line 9)
-    refused("server result into a client call", DB(`${LOAD}\n\${ function keep(a) {\n  return a;\n} }\n<button onclick={\n  const r = load() !{ .Transport(_) :> return };\n  @xs = keep(r);\n}>go</button>`), "the project may mutate a value in place (line 10)");
-    // the result is FRESH (not merely "no in-place write at `load()`"): no element leaves the tape, and a client call elsewhere
-    // cannot reach a value no other holder has — granted; the same with `load()` client-placed may be held elsewhere — refused
-    const F = (decl) => `<program db="sqlite:./app.db">\n${T}<xs>: Task[] = []\n<k>: int = 0\n${decl}\n\${ function bump(v) { return v + 1; } }\n${H}\n<button onclick={ @k = bump(@k); }>k</button>\n<p>\${@xs.length} \${@k}</p>\n</program>\n`;
-    grants("fresh result, a client call elsewhere", F(LOAD), "<xs:Task[replace]=[]/>");
-    refused("client result, a client call elsewhere", F(`\${ function load() { return [{ id: 1, text: "a" }]; } }`).replace(" !{ .Transport(_) :> return }", ""), "a written value that may also be held elsewhere — a whole-value write");
-    // placement undeterminable — F1, fail closed: the name stands in prose (no declaration or call); a mixed client / server
-    // body (impl#1's CPS split `_scrml_cps_load_N`); a program impl#1 will not compile (no `db=`: E-SQL-004)
-    refused("name in prose", DB(`${LOAD}\n${H}\n<p>press to load</p>`), "the project may mutate a value in place (line 5)");
-    refused("no db (does not compile)", P(`${T}<xs>: Task[] = []\n${LOAD}\n${H}\n<ul><each in=@xs as t><li>\${t.text}</li></each></ul>`), "the project may mutate a value in place");
-    // the decision, unit (serverFreshCallees over emitted JS + the source texts)
-    const sf = FIX_S66.serverFreshCallees;
-    const stub = (n, k, route) => `async function _scrml_fetch_${n}_${k}() {\n  const _scrml_resp = await _scrml_fetch_with_csrf_retry("${route}", "POST", "{}");\n  return _scrml_resp;\n}\n`;
-    // r7 LOW-3: an artifact is classified by its output KEY (compiledReading's `key`), never by its label
-    const srv = (route, extra = "") => ({ label: "app.server.js (serverJs)", key: "serverJs", code: `export const r = { path: "${route}" };${extra}` });
-    const cli = (code, label = "app.client.js (clientJs)") => ({ label, key: "clientJs", code });
-    const at1 = (text, closure = true) => ({ text, closure });
-    const S1 = "function load() { return 1 }\n<b onclick={ @xs = load() }/>";
-    const R = "/_scrml/__ri_route_load_1";
-    const ok = [cli(stub("load", 4, R) + "_scrml_fetch_load_4();"), srv(R)];
-    expect([...sf(ok, [at1(S1)])]).toEqual(["load"]);
-    const ok2 = [cli(stub("load", 4, R) + "_scrml_fetch_load_4(); _scrml_fetch_load_4();"), srv(R)];
-    expect([...sf(ok2, [at1(S1 + "\nreturn load()")])]).toEqual(["load"]); // a call after `return`
-    expect([...sf(ok2, [at1(S1), at1("<b onclick={ @xs = load() }/>")])]).toEqual(["load"]); // a call in another closure file
-    expect([
-      sf([cli(stub("load", 4, R) + "_scrml_fetch_load_4();")], [at1(S1)]), // (j1) no server artifact serves the route
-      sf([cli(stub("load", 4, R) + "_scrml_fetch_load_4();"), srv("/_scrml/other")], [at1(S1)]), // (j1) another route
-      sf([cli(stub("load", 4, R) + stub("load", 5, R) + "_scrml_fetch_load_4();"), srv(R)], [at1(S1)]), // (j1) two stubs
-      sf([cli(stub("load", 4, R) + "_scrml_fetch_load_4(); _scrml_load_7();"), srv(R)], [at1(S1)]), // (j2) a client body
-      sf([cli(stub("load", 4, R) + "_scrml_fetch_load_4(); _scrml_cps_load_7();"), srv(R)], [at1(S1)]), // (j2) a CPS split
-      sf([cli(stub("load", 4, R) + "_scrml_fetch_load_4(); load;"), srv(R)], [at1(S1)]), // (j2) the bare token
-      sf(ok, [at1(S1 + "\nconst f = load")]), // (j3) a value reference
-      sf(ok2, [at1(S1 + "\nx.load()")]), // (j3) a member (two stub references: (j4) alone would admit it)
-      sf(ok, [at1(S1 + "\nfunction load() {}")]), // (j3) two declarations
-      sf(ok, [at1("<b onclick={ @xs = load() }/>"), { text: "function load() {}", closure: false }]), // (j3) declared outside the closure
-      sf(ok2, [at1(S1), { text: "<b onclick={ @xs = load() }/>", closure: false }]), // (j3) called outside the closure
-      sf(ok2, [at1(S1 + "\n// we load(x) here")]), // (j3) prose
-      sf(ok, [at1(S1 + "\nload?.()")]), // (j3) an optional call
-      sf(ok, [at1(S1 + "\n<b onclick={ @xs = load() }/>")]), // (j4) two source calls, one stub reference
-    ].map((s) => [...s])).toEqual(Array(14).fill([]));
-    // r7 LOW-1 mutant pins (the r6 review's O01 / O06 / O07 / O08), each refusing where its mutant admits (two stub
-    // references: the count balances exactly when the mutant reads the extra mention as a call)
-    expect([
-      sf(ok2, [at1(S1)]), // O01 (j4): one source call, two stub references (`=== calls + 1`, not `>=`)
-      sf(ok2, [at1(S1 + "\n@load()")]), // O06 (j3): `@load(` is no call
-      sf(ok2, [at1(S1 + "\nnew load()")]), // O07 (j3): `new load(` is no call
-      // O08 (j1): the route a stub fetches is read from ITS body only — a later function's fetch is not its route
-      sf([cli("async function _scrml_fetch_load_4() {\n  return 1;\n}\nfunction other() {\n  return _scrml_fetch_with_csrf_retry(\"" + R + "\", \"POST\", \"{}\");\n}\n_scrml_fetch_load_4();"), srv(R)], [at1(S1)]),
-    ].map((s) => [...s])).toEqual(Array(4).fill([]));
-    // r7 LOW-2 (j3 comment / j5): the r6 review's f1 / f2 balances, unit — each a "call" that is none cancelling a doubled
-    // stub reference in (j4)'s count. r8: a commented `load()` is not read at all (no call to count), so the doubled
-    // reference stands and (j4) refuses
-    expect([
-      // f2: a commented "call" (each comment form)
-      sf(ok2, [at1(S1 + "\n// then return load() again")]),
-      sf(ok2, [at1(S1 + "\n/* then return load() again */")]),
-      sf(ok2, [at1(S1 + "\n<!-- then return load() again -->")]),
-      // f1: a server body's in-process `load()` (the server artifact holds the identifier `load`)
-      sf([ok2[0], srv(R, "\nasync function h() { const b = await load(); }")], [at1(S1 + "\nfunction load2() { return load() }")]),
-      // r8: a quoted "call" is no call either
-      sf(ok2, [at1(S1 + "\nconst u = \"then return load() again\"")]),
-      sf(ok2, [at1(S1 + "\nconst u = 'then return load() again'")]),
-      sf(ok2, [at1(S1 + "\nconst u = `then return load() again`")]),
-    ].map((s) => [...s])).toEqual(Array(7).fill([]));
-    // the same shape, balanced honestly (a second real call; the server artifact does not name `load`): admitted
-    expect([...sf(ok2, [at1(S1 + "\nreturn load()")])]).toEqual(["load"]);
-    // r8 LOW-2: the source scan reads strings, so a comment opener INSIDE one opens nothing — r7 read `"a//b"` as a `//`
-    // comment hiding the real second call (refused); and a template's `${…}` is code — its call counts
-    expect([
-      sf(ok2, [at1(S1 + "\nconst u = \"a//b\"; return load()")]),
-      sf(ok2, [at1(S1 + "\nconst u = 'a/*b'; return load()")]),
-      sf(ok2, [at1(S1 + "\nconst u = `a ${ load() } b`")]),
-      sf(ok2, [at1(S1 + "\nconst u = `a ${ `b ${ load() }` } c` + \"}\"")]), // nested template; a `}` in a string closes nothing
-    ].map((s) => [...s])).toEqual(Array(4).fill(["load"]));
-    // r7 LOW-3: a client artifact whose LABEL spells `(serverJs` (a closure file `h(serverJs.scrml`) is still a client
-    // artifact — its client body of `load` refuses (by label it would read as the server's, and its body unseen)
-    expect([...sf([...ok, cli("function _scrml_load_7() {}", "h(serverJs.scrml (clientJs)")], [at1(S1)])]).toEqual([]);
-    // and a server artifact labelled like a client one is still the server's (it serves the route)
-    expect([...sf([ok[0], { label: "app.client.js (clientJs)", key: "serverJs", code: `export const r = { path: "${R}" };` }], [at1(S1)])]).toEqual(["load"]);
-    // the in-place scan skips exactly the exempt names' plain calls
-    const at = FIX_S66.inPlaceMutationSite;
-    expect([at("load(a)", new Set(["load"])), at("load(a); f(b)", new Set(["load"])), at("x.load(a)", new Set(["load"])), at("load(a)(b)", new Set(["load"])), at("load(a)", new Set())])
-      .toEqual([-1, 9, 0, 6, 0]);
-  });
-
-  test("(37) r7 (the r6 review's LOWs): a mixed write is fresh only when EVERY value is; the stub count cannot be balanced; artifacts by key", () => {
+  // r14 (ruling:user-voice-scrml.md-S492-2447-refuse-only): the r6 server-call exemption
+  // (ruling:user-voice-scrml.md-S492-server-call-result-fresh) is NOT built in #2447 — it stays ruled for a later PR
+  // (g-fix-s66-server-call-fresh-unbuilt-s492). r6–r9's serverFreshCallees (and its source-text mask) is deleted; every
+  // input r6–r9 granted through it is base's outcome, a written tape refused as base refuses it.
+  test("(36) r14: no server-call exemption — the r6–r9 headline programs are base's outcome; no call is exempt from the in-place scan", () => {
     const LOAD = "${ function load() { return ?{`SELECT id, text FROM t`}.all() !{ _ :> [] }; } }";
     const ONE = "${ server function one() { return { id: 1, text: \"a\" }; } }";
-    const SHARED = "a written value that may also be held elsewhere";
-    const D = (b) => `<program db="sqlite:./app.db">\n${T}<xs>: Task[] = []\n${b}\n<p>\${@xs.length}</p>\n</program>\n`;
-    // O05 (`every`, not `some`): a server call's fresh result beside a CLIENT call's result (`keep()` may return a value it
-    // holds) — the write is not fresh; with `one()` alone it is
-    const K = "${ function keep() { return { id: 2, text: \"k\" }; } }";
-    refused("server + client call appended", D(`${ONE}\n${K}\n<button onclick={ @xs = [...@xs, one(), keep()]; }>go</button>`), SHARED);
-    grants("server call appended (control)", D(`${ONE}\n<button onclick={ @xs = [...@xs, one()]; }>go</button>\n<button onclick={ const o = { a: 1 }; o.a = 2; }>o</button>`), "<xs:Task[free, append]=[]/>");
-    // O09 (a value neither fresh nor a call ends the reading — `return null`, not `continue`): `t` appended beside `one()`
-    // stays held by `t`, and `t.text = "b"` then writes the tape's element through it — under §66 value semantics it would
-    // not; the write is not fresh
-    refused("server call + a shared local appended", D(`${ONE}\n<button onclick={ const t = { id: 1, text: "a" }; @xs = [...@xs, one(), t]; t.text = "b"; }>go</button>`), SHARED);
-    // O01 (j4 `=== calls + 1`, not `>=`): a cell initialiser `<ys> = load()` compiles to TWO stub references for one call —
-    // refused (fail closed: the count does not say each call compiled to the stub once)
-    const DB = (b) => `<program db="sqlite:./app.db">\n${T}<xs>: Task[] = []\n<ys>: Task[] = load()\n${b}\n<button onclick={ const o = { a: 1 }; o.a = 2; @xs = load() !{ .Transport(_) :> return }; }>go</button>\n<p>\${@xs.length} \${@ys.length}</p>\n</program>\n`;
-    refused("a cell initialiser's doubled stub reference", DB(LOAD), SHARED);
-    // LOW-2, the r6 review's f2: a commented `load()` balanced that doubled reference (3 text calls, 4 references) — impl#1's
-    // tree holds 2 calls, so the text's third is no call. r8: a comment is not read (j3), so the count is 2 calls against
-    // 4 references and (j4) refuses
-    refused("f2: a commented call", DB(`${LOAD}\n\${ // then return load() again\n}`), SHARED);
-    // LOW-2, the r6 review's f1: a server body's in-process `load()` balanced it — the server artifact names `load` (j5): refused
-    refused("f1: a server body calls load()", DB(`${LOAD}\n\${ function load2() { const a = ?{\`SELECT id, text FROM t\`}.all() !{ _ :> [] }; const b = load(); return a } }\n<button onclick={ @xs = load2() !{ .Transport(_) :> return }; }>go2</button>`), SHARED);
-    // LOW-3: the file is named `h(serverJs.scrml` — its CLIENT artifact's label spells `(serverJs`; read by key, its fetch
-    // stub is still the client's, `load()` is no in-place write, and the headline grant holds (read by label, the stub is
-    // unseen and `load()` is an in-place write — refused)
-    const H = `<program db="sqlite:./app.db">\n${T}<xs>: Task[] = []\n${LOAD}\n<button onclick={ @xs = load() !{ .Transport(_) :> return }; }>go</button>\n<ul><each in=@xs as t><li>\${t.text}</li></each></ul>\n</program>\n`;
-    for (const filePath of ["/x/app.scrml", "/x/h(serverJs.scrml"]) {
-      const r = run(H, { filePath });
-      expect([filePath, reasons(r)]).toEqual([filePath, expect.not.stringContaining("written sequence")]);
-      expect([filePath, r.output.includes("<xs:Task[replace]=[]/>")]).toEqual([filePath, true]);
+    const H = `<button onclick={ @xs = load() !{ .Transport(_) :> return }; }>go</button>`;
+    const DB = (b) => `<program db="sqlite:./app.db">\n${T}<xs>: Task[] = []\n${b}\n<ul><each in=@xs as t><li>\${t.text}</li></each></ul>\n</program>\n`;
+    const MCP = `<program db="sqlite:./app.db" mcp>\n${T}<xs>: Task[] = []\n${LOAD}\n${H}\n<ul><each in=@xs as t><li>\${t.text}</li></each></ul>\n</program>\n`;
+    // r6's headline (granted `Task[replace]` at r6–r13), a server result appended, the mcp split, a renamed server fn
+    grants("server load", DB(`${LOAD}\n${H}`), "<xs:Task[replace]=[]/>");
+    grants("server result appended", DB(`${ONE}\n<button onclick={ @xs = [...@xs, one()]; }>go</button>`), "<xs:Task[free, append]=[]/>");
+    grants("mcp headline", MCP, "<xs:Task[replace]=[]/>");
+    for (const name of ["submit", "count", "get", "query"]) {
+      grants(`server ${name}`, DB(`\${ function ${name}() { return ?{\`SELECT id, text FROM t\`}.all() !{ _ :> [] }; } }\n<button onclick={ @xs = ${name}() !{ .Transport(_) :> return }; }>go</button>`), "<xs:Task[replace]=[]/>");
     }
+    // the file named `h(serverJs.scrml` (r7 LOW-3) — refused as base refuses it, whatever an artifact's label spells
+    for (const filePath of ["/x/app.scrml", "/x/h(serverJs.scrml"]) {
+      const r = run(DB(`${LOAD}\n${H}`), { filePath });
+      expect([filePath, r.output.includes("<xs:"), reasons(r)]).toEqual([filePath, false, expect.stringContaining(WS)]);
+      expect([filePath, r.output]).toEqual([filePath, runBase(DB(`${LOAD}\n${H}`), { filePath }).output]);
+    }
+    // a LOCKED struct tape whose elements leave it, in a program whose only call is a server-placed `load()`: r6's exemption
+    // would read no in-place site; r14 reads the call as one (F1) — an added refusal, base locks it
+    const LOCKED = `<program db="sqlite:./app.db">\n${T}<xs>: Task[] = []\n<n>: int = 0\n${LOAD}\n<button onclick={ const r = load() !{ .Transport(_) :> return }; @n = @n + 1; }>go</button>\n<ul><each in=@xs as t><li>\${t.text}</li></each></ul>\n<p>\${@n}</p>\n</program>\n`;
+    refusedLocked("a locked struct tape beside a server call", LOCKED, "the project may mutate a value in place");
+    // the deleted reader is gone; the in-place scan takes no exempt set (r6 skipped the exempt names' plain calls)
+    expect([FIX_S66.serverFreshCallees, FIX_S66.inPlaceMutationSite.length]).toEqual([undefined, 1]);
+    const at = FIX_S66.inPlaceMutationSite;
+    expect([at("load(a)", new Set(["load"])), at("load(a); f(b)", new Set(["load"])), at("x.load(a)"), at("load(a)(b)")]).toEqual([0, 0, 0, 0]);
+    // cellReachSiteJs takes no exempt stubs either: a stub call's result is a plain value flow
+    expect(FIX_S66.cellReachSiteJs.length).toBe(1);
   });
 
-  test("(38) r8 (the r7 review's LOWs): emitted JS is read as JS, source text with its literals skipped; every output key classified", () => {
-    const SHARED = "a written value that may also be held elsewhere";
-    const fn = (name) => `\${ function ${name}() { return ?{\`SELECT id, text FROM t\`}.all() !{ _ :> [] }; } }`;
-    const H = (name) => `<program db="sqlite:./app.db">\n${T}<xs>: Task[] = []\n${fn(name)}\n<button onclick={ @xs = ${name}() !{ .Transport(_) :> return }; }>go</button>\n<ul><each in=@xs as t><li>\${t.text}</li></each></ul>\n</program>\n`;
-    // LOW-1: the headline program with `load` renamed to a word impl#1's runtime spells as a property / in a comment
-    // (`.count`, `double-submit cookie`, `.get(`, `.query(`) — granted at r6, refused at r7 (a token scan of the server
-    // artifact), granted again: those words are no identifier of the compiled program. Two stay refused, each for an
-    // IDENTIFIER of the compiled program: `fetch` (the server runtime references the host's `fetch`) and `run` (the
-    // server runtime binds a parameter / local `run`) — (j5); telling a local binding from the program's `N` is
-    // scope and value flow (the PERMANENT form, g-fix-s66-server-call-fresh-interim-s492), not this rule
-    for (const name of ["submit", "count", "get", "query"]) grants(`server ${name}`, H(name), "<xs:Task[replace]=[]/>");
-    for (const name of ["fetch", "run"]) refused(`server ${name}`, H(name), "the project may mutate a value in place");
-    // the unit: a server artifact naming `load` only as a comment, a string, a template chunk, a property key or member
-    // name, a label — granted; as an identifier (a declaration, a reference, a shorthand property's value, a computed
-    // member, an import specifier) — refused (j5). The client side reads the same way (j2)
-    const sf = FIX_S66.serverFreshCallees;
-    const R = "/_scrml/__ri_route_load_1";
-    const stub = `async function _scrml_fetch_load_4() {\n  const _scrml_resp = await _scrml_fetch_with_csrf_retry("${R}", "POST", "{}");\n  return _scrml_resp;\n}\n_scrml_fetch_load_4();\n`;
-    const srv = (extra) => ({ label: "s", key: "serverJs", code: `export const r = { path: "${R}" };\n${extra}` });
-    const cli = (extra, key = "clientJs") => ({ label: "c", key, code: stub + extra });
-    const S1 = [{ text: "function load() { return 1 }\n<b onclick={ @xs = load() }/>", closure: true }];
-    const NAMES = ["// load() in process", "/* load */", "const s = \"load\";", "const t = `load ${1}`;", "const o = { load: 1 };", "o.load(); o?.load;", "class K { load() {} }", "load: for (;;) break load;"];
-    const CODE = ["async function load() {}", "const b = await load();", "const o = { load };", "o[load];", "import { load } from \"./m.js\";","const { load: x } = o; x(load);"];
-    expect(NAMES.map((x) => [x, [...sf([cli(""), srv(x)], S1)]])).toEqual(NAMES.map((x) => [x, ["load"]]));
-    // r11 (the r10 review's MED-1: `window./**/load(t)` compiles to `window.load(t)`, a host call the source text reads as
-    // a call of `load`): a CLIENT artifact spelling `load` as a property key / member / method / label name now refuses
-    // `load`; a comment, a string or a template chunk still does not
-    const CLIENT_SPELLS = new Set(["const o = { load: 1 };", "o.load(); o?.load;", "class K { load() {} }", "load: for (;;) break load;"]);
-    expect(NAMES.map((x) => [x, [...sf([cli(x), srv("")], S1)]])).toEqual(NAMES.map((x) => [x, CLIENT_SPELLS.has(x) ? [] : ["load"]]));
-    expect(CODE.map((x) => [x, [...sf([cli(""), srv(x)], S1)]])).toEqual(CODE.map((x) => [x, []]));
-    expect(CODE.map((x) => [x, [...sf([cli(x), srv("")], S1)]])).toEqual(CODE.map((x) => [x, []]));
-    // f1 (a server body calls `load()` in process): impl#1's peer `async function load(` and the call are identifiers —
-    // still refused (compiled: §38x (37) "f1: a server body calls load()", whose count balances, so only (j5) refuses it)
-    // the source side: r8 skipped a mention in a comment or a string literal (granted); r9 (the r8 review's LOW-1 — a
-    // region the mask reads as no code may be code a misread hid, §38x (39)) refuses it again, as r7 did
-    const SRC = ["// load() fetches the rows", "/* load */", "<!-- load() -->", "const u = \"load()\"", "const u = 'load'", "const u = `load()`"];
-    expect(SRC.map((x) => [x, [...sf([cli(""), srv("")], [{ text: S1[0].text + "\n" + x, closure: true }])]])).toEqual(SRC.map((x) => [x, []]));
-    // ... and the lexer's edges, each with a REAL second call it must read (two stub references): a prose apostrophe opens
-    // no string; a string ends at its line; a `//` right after `:` (a URL) opens no comment; braces inside a template's
-    // `${…}` are counted (an object literal's `}` does not end it); an escaped backtick does not end a template
-    const two = [cli("_scrml_fetch_load_4();"), srv("")];
-    const EDGE = ["<p>don't</p> <b onclick={ @xs = load() }/>", "<p>say \"hi</p>\n<b onclick={ @xs = load() }/>", "<p>https://x.org</p> <b onclick={ @xs = load() }/>", "const u = `${ {} + \"`\" }`; return load()"];
-    expect(EDGE.map((x) => [x, [...sf(two, [{ text: S1[0].text + "\n" + x, closure: true }])]])).toEqual(EDGE.map((x) => [x, ["load"]]));
-    // (r9: the template's `load()` is a mention in a literal — refused; with the escape ignored it would be a call in code,
-    // balancing the two stub references — granted)
-    expect([...sf(two, [{ text: S1[0].text + "\nconst u = `a \\` x; load()`", closure: true }])]).toEqual([]);
-    // JS acorn cannot parse admits nothing (fail closed), on either side
-    expect([[...sf([cli(""), srv("const = ;")], S1)], [...sf([cli("const = ;"), srv("")], S1)]]).toEqual([[], []]);
-    // ... including a THIRD artifact beside a well-formed pair: what it holds is unread, so nothing is admitted
-    expect([...sf([cli(""), srv(""), { label: "x", key: "libraryJs", code: "load( ;" }], S1)]).toEqual([]);
-    // (j1) read as JS: the route is the string first argument of the stub's own first `_scrml_fetch_with_csrf_retry` call
-    // (another call before it is not its route — granted); a fetch in a function NESTED in the stub is not its body; a
-    // route is served only by a `path:` property (another key with the route's value serves nothing)
-    const stubWith = (body) => ({ label: "c", key: "clientJs", code: `async function _scrml_fetch_load_4() {\n${body}\n}\n_scrml_fetch_load_4();\n` });
-    expect([
-      [...sf([stubWith(`  other("/_scrml/x");\n  return await _scrml_fetch_with_csrf_retry("${R}", "POST", "{}");`), srv("")], S1)],
-      [...sf([stubWith(`  const g = () => _scrml_fetch_with_csrf_retry("${R}", "POST", "{}");\n  return 1;`), srv("")], S1)],
-      [...sf([cli(""), { label: "s", key: "serverJs", code: `export const r = { route: "${R}" };` }], S1)],
-    ]).toEqual([["load"], [], []]);
-    // LOW-2: the r7 review's p3 / p6 — a real comment opener after a `//` inside a string (`"http://x" /*`) or a URL
-    // (`https://… <!--`). r7 masked from the `//` to the line's end, missed the opener, and read the comment's `return
-    // load()` as a third call, balancing the cell initialiser's doubled stub reference (granted). r8 reads the string /
-    // the URL, the comment as a comment, and the body is not read: 2 calls against 4 references — (j4) refuses, exactly
-    // as the same program without the comment does (§38x (37), "a cell initialiser's doubled stub reference")
-    const D = (b) => `<program db="sqlite:./app.db">\n${T}<xs>: Task[] = []\n<ys>: Task[] = load()\n${fn("load")}\n${b}\n<button onclick={ const o = { a: 1 }; o.a = 2; @xs = load() !{ .Transport(_) :> return }; }>go</button>\n<p>\${@xs.length} \${@ys.length}</p>\n</program>\n`;
-    refused("p3: a block comment after a string holding //", D(`\${ const u = "http://x" /*\n then return load() again\n*/ }`), SHARED);
-    refused("p6: an HTML comment after a URL", D(`<p>see https://example.com</p> <!--\n then return load() again\n-->`), SHARED);
-    // LOW-3: every output key is read — a library / worker / tool / test artifact is client-side, its client body of
-    // `load` (`_scrml_load_7`) or identifier `load` refuses (as the server's it would be unread by (j2))
-    for (const key of ["libraryJs", "workerBundles", "toolJs", "testJs", "machineTestJs"]) {
-      expect([key, [...sf([cli(""), srv(""), { label: "x", key, code: "function _scrml_load_7() {}" }], S1)]]).toEqual([key, []]);
-      expect([key, [...sf([cli(""), srv(""), { label: "x", key, code: "load();" }], S1)]]).toEqual([key, []]);
-    }
-    // compiled: a worker (§4.12.4) whose body calls `load()` — impl#1 emits the identifier `load` into the worker bundle
-    // (j2: refused). Its third source call balances the cell initialiser's doubled reference, so a reading that skipped
-    // the worker bundle would grant
-    refused("a worker calls load()", D(`<program name="w">\n    \${ when message(data) { let r = load() } }\n</>`), SHARED);
+  test("(37) r8/r9 (kept — the locked readers read every JS artifact): every output key and compile-result key classified", () => {
     // the collection (compiledReading → outputJsArtifacts): every JS key read, a worker Map by name; an unclassified key,
     // or a JS key holding no string / Map of strings, is UNREAD (fail closed)
     const oja = FIX_S66.outputJsArtifacts;
@@ -8447,73 +8263,7 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     const body = cg.match(/export interface CgFileOutput \{\n([^]*?)\n\}\n/)[1].replace(/\/\*[^]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
     const cgKeys = [...body.matchAll(/^\s*([A-Za-z_$][\w$]*)\??\s*:/gm)].map((m) => m[1]).sort();
     expect(cgKeys).toEqual(Object.keys(FIX_S66.OUTPUT_KEY_CLASSES).sort());
-  });
-
-  test("(39) r9 (the r8 review): a mention in any region the mask reads as no code refuses; every compile-result key classified; NIT-2 pins", () => {
-    const sf = FIX_S66.serverFreshCallees;
-    const R = "/_scrml/__ri_route_load_1";
-    const STUB = `async function _scrml_fetch_load_4() {\n  const _scrml_resp = await _scrml_fetch_with_csrf_retry("${R}", "POST", "{}");\n  return _scrml_resp;\n}\n`;
-    const srv = (extra = "") => ({ label: "s", key: "serverJs", code: `export const r = { path: "${R}" };\n${extra}` });
-    // the stub, referenced `refs` times beyond its definition
-    const cliN = (refs, extra = "", key = "clientJs") => ({ label: "c", key, code: STUB + "_scrml_fetch_load_4();\n".repeat(refs) + extra });
-    const S1 = "function load() { return 1 }\n<b onclick={ @xs = load() }/>";
-    const at = (x, refs) => [...sf([cliN(refs), srv()], [{ text: S1 + "\n" + x, closure: true }])];
-    // LOW-1 (decisive): the review's c5 / c1 — a component prop `load` is SUBSTITUTED by impl#1 (`load(@xs)` in the body
-    // compiles to `_scrml_push1_6(...)`), so only (j3) sees the props declaration and the attribute. In c5 a regex's `"`
-    // and a quote in prose hide both from the mask; r8 skipped hidden regions and admitted `load` — r9 refuses
-    const compiled = (src) => {
-      const dir = mkdtempSync(join(tmpdir(), "s66-r9-"));
-      try {
-        writeFileSync(join(dir, "app.scrml"), src);
-        const r = compileScrml({ inputFiles: [join(dir, "app.scrml")], write: false, outputDir: join(dir, "out"), log: () => {} });
-        expect(r.errors.map((e) => e.code)).toEqual([]);
-        return { r, ...FIX_S66.compileJsArtifacts(r, dir) };
-      } finally { rmSync(dir, { recursive: true, force: true }); }
-    };
-    const HEAD = `<program db="sqlite:./app.db">\n${T}<xs>: Task[] = []\n\${ function load() { return ?{\`SELECT id, text FROM t\`}.all() !{ _ :> [] }; } }\n<button onclick={ @xs = load() !{ .Transport(_) :> return }; }>go</button>\n<ul><each in=@xs as t><li>\${t.text}</li></each></ul>\n\${ function push1(a) { a.push(1) } }\n`;
-    const C1 = HEAD + "${ const Btn = <button props={ load: fn }><span onclick={ load(@xs) }>b</span></button>; }\n<Btn load=push1/>\n</program>\n";
-    const C5 = HEAD + "${ const re = /\"/; const Btn = <button props={ load: fn }><span onclick={ load(@xs) }>b</span></button>; }\n<p>\"</p> <Btn load=push1/>\n</program>\n";
-    for (const [label, src] of [["c1", C1], ["c5", C5]]) {
-      const { js, unread } = compiled(src);
-      expect([label, unread, [...sf(js, [{ text: src, closure: true }])]]).toEqual([label, [], []]);
-      expect([label, /<xs:/.test(run(src).output)]).toEqual([label, false]);
-    }
-    // the mask's misreads, each hiding a non-call mention of `load` (the review's misreads A–G): refused. The count is
-    // balanced, so only the hidden-region rule refuses
-    expect([
-      at("${ const re = /\"/; const f = load }", 1), // a regex's quote → the rest of the line is "string"
-      at("${ const re = /'/; const f = load }", 1),
-      at("${ const re = /\\/\\//; const f = load }", 1), // a regex's `//` → "comment"
-      at("<p>it's \"quoted</p> ${ const f = load }", 1), // a quote in prose
-      at("<p>use the ` key</p>\n${ import { load } from \"./h.js\" }", 1), // an unclosed backtick → the rest of the text
-      at("${ const v = c ? 1 : // `x\n const f = load\n ` }", 1),
-    ]).toEqual(Array(6).fill([]));
-    // a run the mask cannot close holds a CALL: refused, though read as code the count would balance (3 references for
-    // 2 calls) — kills A4 (an unclosed `/*` ends nowhere) and O6 (an unclosed `<!--` ends nowhere)
-    expect([at("/* x; load()", 2), at("<!-- x; load()", 2), at("`x; load()", 2), at("const u = \"x; load()", 2)]).toEqual(Array(4).fill([]));
-    expect(at("x; load()", 2)).toEqual(["load"]); // the control: the same call in code balances
-    // O7 (a string's escaped quote): `"a\""` is ONE string — the call after it is code (granted); `"x\" load() \""` is one
-    // string holding the mention (refused; read without escapes, the call is code and balances)
-    expect([at("const u = \"a\\\"\"; return load()", 2), at("const u = \"x\\\" load() \\\"\";", 2)]).toEqual([["load"], []]);
-    // a `\u`-escaped spelling of `load` (JS reads `load`; the token scan does not) — refused wherever it stands. r10: so
-    // is ANY escaped identifier (`xload` admitted `load` at r9 — §38x (41))
-    expect([at("const f = lo\\u0061d", 1), at("const s = \"lo\\u{61}d\"", 1), at("const f = xlo\\u0061d", 1)]).toEqual([[], [], []]);
-    // NIT-2 O5: a COMPUTED key is a reference (`{ [load]: 1 }`, a computed method) — refused on either side (j2 / j5)
-    for (const x of ["const o = { [load]: 1 };", "class K { [load]() {} }", "const { [load]: v } = o;"]) {
-      expect([x, [...sf([cliN(1), srv(x)], [{ text: S1, closure: true }])], [...sf([cliN(1, x), srv()], [{ text: S1, closure: true }])]]).toEqual([x, [], []]);
-    }
-    // NIT-2 O1: the route is the stub's FIRST `_scrml_fetch_with_csrf_retry` call in source order — a later one is not
-    const stubBody = (body) => ({ label: "c", key: "clientJs", code: `async function _scrml_fetch_load_4() {\n${body}\n}\n_scrml_fetch_load_4();\n` });
-    const f = (route) => `  await _scrml_fetch_with_csrf_retry("${route}", "POST", "{}");`;
-    expect([
-      [...sf([stubBody(`${f(R)}\n${f("/_scrml/x")}`), srv()], [{ text: S1, closure: true }])],
-      [...sf([stubBody(`${f("/_scrml/x")}\n${f(R)}`), srv()], [{ text: S1, closure: true }])],
-    ]).toEqual([["load"], []]);
-    // NIT-2 O2: a stub is an `async` function — a plain `function _scrml_fetch_load_4` is none (nothing admitted)
-    // (its body parses without `async`: a plain `return` of the fetch — the async form of the same text is admitted)
-    const plain = (a) => ({ label: "c", key: "clientJs", code: `${a}function _scrml_fetch_load_4() {\n  return _scrml_fetch_with_csrf_retry("${R}", "POST", "{}");\n}\n_scrml_fetch_load_4();\n` });
-    expect([[...sf([plain(""), srv()], [{ text: S1, closure: true }])], [...sf([plain("async "), srv()], [{ text: S1, closure: true }])]]).toEqual([[], ["load"]]);
-    // NIT-1: the compile RESULT's keys are closed (RESULT_KEY_CLASSES): each per-route chunk's `payloadJs` is client JS;
+    // NIT-1 (r9): the compile RESULT's keys are closed (RESULT_KEY_CLASSES): each per-route chunk's `payloadJs` is client JS;
     // the runtime and the chunk boot script are not program code (not read); an unknown key or a chunk of no known shape
     // is unread
     const cja = FIX_S66.compileJsArtifacts;
@@ -8524,15 +8274,20 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     ], unread: [] });
     expect([cja({ ...base, futureJs: "x" }).unread, cja({ ...base, chunks: new Map([["k1", { filename: "f.js" }]]) }).unread, cja({ ...base, chunks: [chunk("p")] }).unread])
       .toEqual([["(compile result futureJs)"], ["(compile result chunks) k1"], ["(compile result chunks)"]]);
-    // a chunk is client-side: its client body / identifier `load` refuses (j2)
-    for (const code of ["function _scrml_load_7() {}", "load();"]) expect([code, [...sf([cliN(1), srv(), { label: "ch", key: "chunks", code }], [{ text: S1, closure: true }])]]).toEqual([code, []]);
-    // compiled: `<program mcp>` turns on the per-route split — its chunks are read, nothing is unread, every result key is
-    // classified, and the headline grant holds (the boot script's `window._SCRML_CHUNKS =` is the runtime's, not read)
+    // compiled: `<program mcp>` turns on the per-route split — its chunks are read and nothing is unread; the boot script
+    // holds no program text but its manifest JSON (two programs' scripts are equal once it is cut), so it is not read
+    const compiled = (src) => {
+      const dir = mkdtempSync(join(tmpdir(), "s66-r9-"));
+      try {
+        writeFileSync(join(dir, "app.scrml"), src);
+        const r = compileScrml({ inputFiles: [join(dir, "app.scrml")], write: false, outputDir: join(dir, "out"), log: () => {} });
+        expect(r.errors.map((e) => e.code)).toEqual([]);
+        return { r, ...FIX_S66.compileJsArtifacts(r, dir) };
+      } finally { rmSync(dir, { recursive: true, force: true }); }
+    };
     const MCP = (fn) => `<program db="sqlite:./app.db" mcp>\n${T}<xs>: Task[] = []\n\${ function ${fn}() { return ?{\`SELECT id, text FROM t\`}.all() !{ _ :> [] }; } }\n<button onclick={ @xs = ${fn}() !{ .Transport(_) :> return }; }>go</button>\n<ul><each in=@xs as t><li>\${t.text}</li></each></ul>\n</program>\n`;
     const m1 = compiled(MCP("load"));
-    expect([m1.unread, m1.js.filter((a) => a.key === "chunks").length > 0, [...sf(m1.js, [{ text: MCP("load"), closure: true }])]]).toEqual([[], true, ["load"]]);
-    grants("mcp headline", MCP("load"), "<xs:Task[replace]=[]/>");
-    // the boot script holds no program text but its manifest JSON: two programs' scripts are equal once it is cut
+    expect([m1.unread, m1.js.filter((a) => a.key === "chunks").length > 0]).toEqual([[], true]);
     const m2 = compiled(MCP("fetchRows").replace(/<xs>/g, "<rowsCell>").replace(/@xs/g, "@rowsCell"));
     const cut = (b) => String(b).replace(/window\._SCRML_CHUNKS = \{[^]*?\n\};\n/, "");
     expect([typeof m1.r.chunksBootJs, cut(m1.r.chunksBootJs).length > 500, cut(m1.r.chunksBootJs) === cut(m2.r.chunksBootJs), cut(m1.r.chunksBootJs).includes("_SCRML_CHUNKS = {")]).toEqual(["string", true, true, false]);
@@ -8551,9 +8306,10 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
       return r;
     } }));
     try {
-      const CLIENT = `<program>\n<xs>: string[] = []\n\${ function f() { @xs = [...@xs, "a"]; } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}</p>\n</program>\n`;
-      const SERVER = `<program db="sqlite:./app.db">\n${T}<xs>: Task[] = []\n\${ function load() { return ?{\`SELECT id, text FROM t\`}.all() !{ _ :> [] }; } }\n<button onclick={ @xs = load() !{ .Transport(_) :> return }; }>go</button>\n<ul><each in=@xs as t><li>\${t.text}</li></each></ul>\n</program>\n`;
-      for (const [src, opener] of [[CLIENT, "<xs:string[free, append]"], [SERVER, "<xs:Task[replace]=[]/>"]]) {
+      // r14: LOCKED tapes (base locks each; the unread output is an added refusal) — a written one is base's refusal anyway
+      const CLIENT = `<program>\n<xs>: string[] = ["a"]\n<n>: int = 0\n<button onclick={ @n = @n + 1; }>go</button>\n<p>\${@xs.length}\${@n}</p>\n</program>\n`;
+      const SERVER = `<program db="sqlite:./app.db">\n${T}<xs>: Task[] = []\n<ul><each in=@xs as t><li>\${t.text}</li></each></ul>\n</program>\n`;
+      for (const [src, opener] of [[CLIENT, `<xs:string[]=(["a"])/>`], [SERVER, `<xs:Task[]=[]/>`]]) {
         inject = null;
         expect(run(src).output).toContain(opener);
         for (const where of ["file", "top"]) {
@@ -8561,10 +8317,9 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
           const r = run(src);
           inject = null;
           expect([where, /<xs:/.test(r.output)]).toEqual([where, false]);
-          // the server-call program is refused first by its tape's own reading: serverFresh admits no name from a compile
-          // with an unread output, so `load()` stays a possible in-place write (R16's guard — without it the program
-          // tape check, R15's, would still refuse, with its own reason)
-          expect([where, reasons(r)]).toEqual([where, expect.stringContaining(src === CLIENT ? "emits an output the tool does not read" : "the project may mutate a value in place")]);
+          // the struct tape's elements leave it, so its in-place reading (cellReachSite: a compile with an unread output is
+          // itself a site) names it first; the scalar one reaches the program check (tapeProgramRefusal)
+          expect([where, reasons(r)]).toEqual([where, expect.stringContaining(src === CLIENT ? "emits an output the tool does not read" : "impl#1's compile of the file is unread")]);
         }
       }
     } finally {
@@ -8581,8 +8336,8 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     const INPLACE = "the project may mutate a value in place";
     const SHARED = "a written value that may also be held elsewhere";
     // HIGH-1, the review's ip1–ip7 (r9: `<xs:Task[free, append]=[]/>` — the element written in place unseen)
-    const IP = (h) => P(`${T}<xs>: Task[] = []\n<button onclick={ @xs = [...@xs, { id: 1, text: "a" }] }>add</button>\n<ul><each in=@xs as t><li${h ? ` onclick={ ${h} }` : ""}>\${t.text}</li></each></ul>`);
-    grants("ip control (no write in place)", IP(""), "<xs:Task[free, append]=[]/>");
+    const IP = (h) => P(`${T}<xs>: Task[] = []\n<ul><each in=@xs as t><li${h ? ` onclick={ ${h} }` : ""}>\${t.text}</li></each></ul>`);
+    locked("ip control (no write in place)", IP(""), "<xs:Task[]=[]/>");
     refused("ip ASCII twin", IP('t.x = "z"'), INPLACE);
     for (const [label, h] of [["ip1", 't.éx = "z"'], ["ip4", 't.text\\u0061 = "z"'], ["ip5", "t.ñ++"], ["ip6", "t.x\\u0061 += 1"], ["ip7", 't.textñ = "z"']]) {
       refused(label, IP(h), INPLACE);
@@ -8601,31 +8356,19 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     const sv11 = SV('H.éload(t, { text: "z" })', "<ys>: Task[] = load()\n", '${ import { H } from "./h.js" }\n');
     const r11 = run(sv11, { auxSources: { "h.js": "export const H = { \\u00e9load: (t, v) => { t.text\\u00e9 = v } };\n" } });
     expect([/<xs:/.test(r11.output), reasons(r11)]).toEqual([false, expect.stringContaining("written sequence")]);
-    // d1 / sv1 compiled: (j4) refuses d1's doubled stub; sv1's extra "call" no longer balances it
-    const sf = FIX_S66.serverFreshCallees;
-    const compiled = (src) => {
-      const dir = mkdtempSync(join(tmpdir(), "s66-r10-"));
-      try {
-        writeFileSync(join(dir, "app.scrml"), src);
-        const r = compileScrml({ inputFiles: [join(dir, "app.scrml")], write: false, outputDir: join(dir, "out"), log: () => {} });
-        expect(r.errors.map((e) => e.code)).toEqual([]);
-        return FIX_S66.compileJsArtifacts(r, dir).js;
-      } finally { rmSync(dir, { recursive: true, force: true }); }
-    };
-    expect([d1, sv1].map((src) => [...sf(compiled(src), [{ text: src, closure: true }])])).toEqual([[], []]);
 
-    // the gate itself (tapeGrantsFor, checked last): a string tape whose writes are fresh literals never consults the
-    // in-place scan or the server-call reading — granted; the same project with a spelled identifier ANYWHERE in a text
-    // the decision reads (markup prose, a comment, a string, a `\u` escape; a project `.scrml` file, a host module, a file
-    // scanned beside it) is refused by the gate, naming where
-    const S = (extra = "") => P(`<xs>: string[] = []\n\${ function f() { @xs = [...@xs, "a"]; } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}</p>${extra}`);
-    grants("gate control", S(), "<xs:string[free, append]");
+    // the gate itself (lockedTapeRefusal, checked last — r14: on a LOCKED tape, the only kind the readers read): a string
+    // tape only read is base's lock; the same project with a spelled identifier ANYWHERE in a text the decision reads
+    // (markup prose, a comment, a string, a `\u` escape; a project `.scrml` file, a host module, a file scanned beside
+    // it) is refused by the gate, naming where — an added refusal
+    const S = (extra = "") => P(`<xs> = ["a"]\n<p>\${@xs.length}</p>${extra}`);
+    grants("gate control", S(), "<xs:string[]");
     for (const [label, extra, where] of [
-      ["prose", "\n<p>Café</p>", "line 6: `Café`"],
-      ["comment", "\n${ // é\n}", "line 6: `é`"],
-      ["string", "\n${ const u = \"naïve\" }", "line 6: `naïve`"],
-      ["escape", "\n<p>lo\\u0061d</p>", "line 6: `lo\\u0061d`"],
-      ["astral", "\n<p>𝑥</p>", "line 6: `𝑥`"],
+      ["prose", "\n<p>Café</p>", "line 4: `Café`"],
+      ["comment", "\n${ // é\n}", "line 4: `é`"],
+      ["string", "\n${ const u = \"naïve\" }", "line 4: `naïve`"],
+      ["escape", "\n<p>lo\\u0061d</p>", "line 4: `lo\\u0061d`"],
+      ["astral", "\n<p>𝑥</p>", "line 4: `𝑥`"],
     ]) refused(`gate ${label}`, S(extra), `${SPELLED} (${where})`);
     for (const [label, opts, where] of [
       ["project .scrml", { auxSources: { "/x/b.scrml": "<p>Ünïcode</p>\n" } }, "b.scrml:1: `Ünïcode`"],
@@ -8635,17 +8378,16 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
       const r = run(S(), opts);
       expect([label, /<xs:/.test(r.output), reasons(r)]).toEqual([label, false, expect.stringContaining(`${SPELLED} (${where})`)]);
     }
-    // a locked (never written) tape is read the same way
-    const L = (extra) => P(`<xs> = ["a"]\n<p>\${@xs.length}</p>${extra}`);
-    expect(run(L("")).output).toContain("<xs:string[]");
-    const rl = run(L("\n<p>Café</p>"));
-    expect([/<xs:/.test(rl.output), reasons(rl)]).toEqual([false, expect.stringContaining(SPELLED)]);
+    // a WRITTEN tape is base's refusal whatever the text spells (the readers do not run on it)
+    const Wr = (extra) => P(`<xs>: string[] = []\n\${ function f() { @xs = [...@xs, "a"]; } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}</p>${extra}`);
+    refused("written, spelled", Wr("\n<p>Café</p>"));
+    expect(reasons(run(Wr("\n<p>Café</p>")))).not.toContain(SPELLED);
     // checked last: a tape refused for its own reading keeps that reason
-    const ri = run(S("\n<p>${@xs[0]}</p>\n<p>Café</p>"));
-    expect([reasons(ri).includes("an index read"), reasons(ri).includes(SPELLED)]).toEqual([true, false]);
+    const ri = run(S("\n${ function t(s, v) { return \"\"; } }\n${ function f() { const r = t`${@xs}`; } }\n<button onclick=f()>go</button>\n<p>Café</p>"));
+    expect([reasons(ri).includes("converter does not read"), reasons(ri).includes(SPELLED)]).toEqual([true, false]);
     // not a spelling: non-ASCII that is no part of an identifier — an emoji's ZWJ / variation selector, a `·` or `❯` between
     // spaces, an em dash — and a `\u` escape that spells no identifier part (`"\u276F"`, `"\u00a0"`, a lone surrogate)
-    grants("not spellings", S("\n<p>👩‍💻 ✅️ a · b ❯ — c</p>\n${ const u = \"\\u276F\\u00a0\\uD835\" }"), "<xs:string[free, append]");
+    grants("not spellings", S("\n<p>👩‍💻 ✅️ a · b ❯ — c</p>\n${ const u = \"\\u276F\\u00a0\\uD835\" }"), "<xs:string[]");
 
     // unreadIdSpelling, unit
     const us = (t) => FIX_S66.unreadIdSpelling(t)?.spelling ?? null;
@@ -8674,29 +8416,9 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
       ["INPLACE_CALL", "ñ.push(t)", "n.push(t)"],
     ];
     expect(PAIRS.map(([l, sp, tw]) => [l, ip(sp) >= 0, ip(tw) >= 0])).toEqual(PAIRS.map(([l]) => [l, true, true]));
-    const ex = new Set(["load"]);
-    // INPLACE_BARE_CALL's boundary (an exempt name read out of `éload(`) and the declaration lookbehind (`éfunction` read as
-    // `function`): the twins are no site by design (an exempt server call; a declaration's name)
-    expect([ip("éload(t)", ex) >= 0, ip("load(t)", ex), ip("éfunction\nkeep(t)") >= 0, ip("function keep(t) {}")]).toEqual([true, -1, true, -1]);
-    // serverFreshCallees (j3) — the token scan's boundary (`window.éload(`), the word-before scan (`returné load()`), an
-    // escaped identifier: each balances the two stub references as a third "call" (r9: ["load"]); the control and the
-    // not-a-spelling texts still balance honestly
-    const R = "/_scrml/__ri_route_load_1";
-    const STUB = (n) => `async function _scrml_fetch_${n}_4() {\n  const _scrml_resp = await _scrml_fetch_with_csrf_retry("${R}", "POST", "{}");\n  return _scrml_resp;\n}\n`;
-    const two = [{ label: "c", key: "clientJs", code: STUB("load") + "_scrml_fetch_load_4();\n_scrml_fetch_load_4();\n" }, { label: "s", key: "serverJs", code: `export const r = { path: "${R}" };` }];
-    const S1 = "function load() { return 1 }\n<b onclick={ @xs = load() }/>";
-    const at = (x) => [...sf(two, [{ text: S1 + "\n" + x, closure: true }])];
-    expect([at("window.éload(t)"), at("returné load()"), at("x\\u0061; load()"), at("x; load()"), at("<p>👩‍💻 · ❯</p> const u = \"\\u276F\"; load()")])
-      .toEqual([[], [], [], ["load"], ["load"]]);
-    // the emitted-name reads (`_scrml_fetch_N_k`, `_scrml_(cps_)N_k`) take ASCII names: a non-ASCII `N` is no candidate
-    // (fail closed — and with no spelled source text, impl#1 emits none)
-    const éStub = [{ label: "c", key: "clientJs", code: STUB("éload") + "_scrml_fetch_éload_4();\n" }, two[1]];
-    expect([...sf(éStub, [{ text: "function éload() { return 1 }\n<b onclick={ @xs = éload() }/>", closure: true }])]).toEqual([]);
-    // r11 (the r10 review's LOW-2): O3 — a spelling in a text that is NOT of the closure (a host module, a file scanned
-    // beside it) also admits no name (the gate reads every text, closure or not)
-    const S2 = S1 + "\n<b onclick={ @ys = load() }/>"; // two calls: `two`'s two stub references balance
-    expect([[...sf(two, [{ text: S2, closure: true }, { text: "export const é = 1;", closure: false }])], [...sf(two, [{ text: S2, closure: true }, { text: "export const e = 1;", closure: false }])]])
-      .toEqual([[], ["load"]]);
+    // INPLACE_BARE_CALL's declaration lookbehind (`éfunction` read as `function`): the twin is no site by design (a
+    // declaration's name); r14: no call is exempt, so `load(t)` is a site (r6–r13 exempted a server-placed `load`)
+    expect([ip("éload(t)") >= 0, ip("load(t)"), ip("éfunction\nkeep(t)") >= 0, ip("function keep(t) {}")]).toEqual([true, 0, true, -1]);
     // O7 — ZWJ / ZWNJ are identifier parts: the gate's class lists them, and the engine's own \p{ID_Continue} holds them
     // too (Unicode 15.1), so dropping them from the class is equivalent HERE; this pins the premise and the spellings
     expect([/\p{ID_Continue}/u.test("‍"), /\p{ID_Continue}/u.test("‌"), us("x‍y"), us("x‌y")]).toEqual([true, true, "x‍y", "x‌y"]);
@@ -8705,8 +8427,8 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
   test("(42) r11: in-place writes and server calls are read from impl#1's COMPILED JS (cellReachSiteJs)", () => {
     const INPLACE = "the project may mutate a value in place";
     const JS = "the compiled JS";
-    const IP = (h) => P(`${T}<xs>: Task[] = []\n<button onclick={ @xs = [...@xs, { id: 1, text: "a" }] }>add</button>\n<ul><each in=@xs as t><li${h ? ` onclick={ ${h} }` : ""}>\${t.text}</li></each></ul>`);
-    grants("control", IP(""), "<xs:Task[free, append]=[]/>");
+    const IP = (h) => P(`${T}<xs>: Task[] = []\n<ul><each in=@xs as t><li${h ? ` onclick={ ${h} }` : ""}>\${t.text}</li></each></ul>`);
+    locked("control", IP(""), "<xs:Task[]=[]/>");
     // the r10 review's HIGH-1 (p1–p8) and HIGH-2 (c1–c15): r10 granted `<xs:Task[free, append]=[]/>` to each — a write the
     // source text scans misread. Acorn reads the compiled handler (parentheses and comments gone): each is an
     // AssignmentExpression / UpdateExpression / delete / for-of target / method call on an element — refused BY THE
@@ -8721,10 +8443,9 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     };
     // (p5 is refused before the in-place reading: `for ((t.text) of …)` reads as a §49 loop head)
     for (const [label, h] of Object.entries(H)) refused(label, IP(h), label === "p5" ? "§49 loop head" : INPLACE);
-    for (const label of R11_JS_REFUSED) {
-      const r = run(IP(H[label]));
-      expect([label, reasons(r)]).toEqual([label, expect.stringContaining(JS)]);
-    }
+    // r14: the text superset (a block comment glued to a token is a site) may name the refusal first — the compiled JS
+    // reads each too, pinned on its own
+    for (const label of R11_JS_REFUSED) expect([label, jsSite(IP(H[label])) !== null]).toEqual([label, true]);
     // the plain twins keep their outcome (refused — by the text reading, which still refuses first)
     for (const [label, h] of [["c9t", 't.tags.push("x")'], ["c14t", 't["text"] = "z"'], ["sv1t", "window.load(t)"]]) refused(label, IP(h), INPLACE);
     // MED-1 (sv1c / svy): `window./**/load(t)` compiles to `window.load(t)` — a host call handed an element; r10 read it as a
@@ -8734,7 +8455,7 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     refused("sv1c", SV("window./**/load(t)", "<ys>: Task[] = load()\n"), "written sequence");
     const svy = run(SV('H./**/load(t, { text: "z" })', "<ys>: Task[] = load()\n", '${ import { H } from "./h.js" }\n'), { auxSources: { "h.js": 'export const H = { ["lo" + "ad"]: (t, v) => v };\n' } });
     expect([/<xs:/.test(svy.output), reasons(svy)]).toEqual([false, expect.stringContaining("written sequence")]);
-    // the headline (the ruled exemption) still holds: `@xs = load()` into a struct tape an `<each>` reads → `replace`
+    // the headline (r6–r13 granted `Task[replace]` through the exemption): r14, base's outcome
     grants("headline", SV(""), "<xs:Task[replace]=[]/>");
     // r11 grants ⊆ r10 grants: the text reading still ADDS refusals — a possible call in markup prose (no JS at all) refuses
     // though the compiled JS has no site
@@ -8744,7 +8465,7 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     // ---- cellReachSiteJs, unit: JS shaped like impl#1's (cell values come from the runtime) ----
     const cr = FIX_S66.cellReachSiteJs;
     const C = (code) => [{ label: "c", key: "clientJs", code: `const xs = _scrml_reactive_get("xs");\nconst t = xs[0];\n${code}\n` }];
-    const at = (code, stubs) => { const h = cr(C(code), [], stubs); return h ? h.why : null; };
+    const at = (code) => { const h = cr(C(code), []); return h ? h.why : null; };
     const NULL = [
       "const n = t.text.length; console.log(t.text);",
       "const el = _scrml_g.document.createElement(\"li\"); el.textContent = _scrml_g.String(t.text); el.setAttribute(\"class\", \"x\");",
@@ -8832,36 +8553,23 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     // a `<program mcp>` program ships its handlers in per-route chunks (`payloadJs`): a write there is read too
     const mcp = run(IP(H.p1).replace("<program>", "<program mcp>"));
     expect([/<xs:/.test(mcp.output), reasons(mcp)]).toEqual([false, expect.stringContaining(JS)]);
-    // the server-call exemption: a DIRECT call of an admitted stub is fresh; any other reference is a value flow — its
-    // result (here a host response) written into a cell reaches the host
+    // r14: no server-call exemption — a DIRECT call of a fetch stub is a value flow like any other reference: its result
+    // (here a host response) written into a cell reaches the host (r6–r13 read the direct call's result as fresh)
     const STUB = "async function _scrml_fetch_load_4() { const r = await _scrml_g.fetch(\"/x\"); return r.json(); }\n";
     const W = (call) => `${STUB}(async () => { const v = await ${call}; _scrml_reactive_set("ys", v); })();`;
-    const ex = new Set(["_scrml_fetch_load_4"]);
     expect([
-      at(W("_scrml_fetch_load_4()"), ex),
-      at(W("_scrml_fetch_load_4()"), new Set()) !== null,
-      at(W("(0, _scrml_fetch_load_4)()"), ex) !== null,
-      at(W("_scrml_fetch_load_4?.()"), ex) !== null,
-      at(W("_scrml_fetch_load_4.call(null)"), ex) !== null,
-      at(`function s(_scrml_fetch_load_4) { return _scrml_fetch_load_4(); }\n${W("s(_scrml_g.fetch)")}`, ex) !== null,
-    ]).toEqual([null, true, true, true, true, true]);
-    // serverFreshCallees (j6): every client occurrence of the stub is its one declaration or a direct, non-optional call
-    const sf = FIX_S66.serverFreshCallees;
-    const R = "/_scrml/__ri_route_load_1";
-    const DECL = `async function _scrml_fetch_load_4() {\n  const _scrml_resp = await _scrml_fetch_with_csrf_retry("${R}", "POST", "{}");\n  return _scrml_resp;\n}\n`;
-    const SRC = [{ text: "function load() { return 1 }\n<b onclick={ @xs = load() }/>", closure: true }];
-    const J = (use) => [...sf([{ label: "c", key: "clientJs", code: `(function() {\n${DECL}${use}\n})();` }, { label: "s", key: "serverJs", code: `export const r = { path: "${R}" };` }], SRC)];
-    expect([
-      J("_scrml_fetch_load_4();"), J("(0, _scrml_fetch_load_4)();"), J("_scrml_fetch_load_4?.();"), J("_scrml_fetch_load_4.call(null);"),
-      J("const f = _scrml_fetch_load_4; f();"), J("x[\"_scrml_fetch_load_4\"]();"), J("function _scrml_fetch_load_4() {}\n_scrml_fetch_load_4();"),
-    ]).toEqual([["load"], [], [], [], [], [], []]);
+      at(W("_scrml_fetch_load_4()")) !== null,
+      at(W("(0, _scrml_fetch_load_4)()")) !== null,
+      at(W("_scrml_fetch_load_4?.()")) !== null,
+      at(W("_scrml_fetch_load_4.call(null)")) !== null,
+    ]).toEqual([true, true, true, true]);
   });
 
   test("(43) r12: a call is read through only when its callee is PROVABLY program code (callee provenance — the r11 review's HIGH-1)", () => {
     const INPLACE = "the project may mutate a value in place";
     const JS = "the compiled JS";
-    const IP = (h, extra = "") => P(`${T}<xs>: Task[] = []\n<button onclick={ @xs = [...@xs, { id: 1, text: "a" }] }>add</button>\n<ul><each in=@xs as t><li${h ? ` onclick={ ${h} }` : ""}>\${t.text}</li></each></ul>\n${extra}`);
-    grants("control", IP(""), "<xs:Task[free, append]=[]/>");
+    const IP = (h, extra = "") => P(`${T}<xs>: Task[] = []\n<ul><each in=@xs as t><li${h ? ` onclick={ ${h} }` : ""}>\${t.text}</li></each></ul>\n${extra}`);
+    locked("control", IP(""), "<xs:Task[]=[]/>");
     // the r11 review's source repros: r11 granted `<xs:Task[free, append]=[]/>` to each — a builtin read as a VALUE
     // (`[].push`, `[].unshift`, `[].concat`, `{}.__defineGetter__`, `w.call`) stored on another receiver and called as its
     // method (or as a tagged template) writes / keeps the element where the r11 flow never looked. Refused by the
@@ -8878,13 +8586,13 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     const EXTRA = { h8d: '${ function w(a) { a./**/text = "z" } }\n' };
     for (const [label, h] of Object.entries(H)) {
       const r = run(IP(h, EXTRA[label]));
-      expect([label, /<xs:/.test(r.output), reasons(r).includes(INPLACE), reasons(r).includes(JS)]).toEqual([label, false, true, true]);
+      expect([label, /<xs:/.test(r.output), reasons(r).includes(INPLACE), jsSite(IP(h, EXTRA[label])) !== null]).toEqual([label, false, true, true]);
     }
 
     // ---- cellReachSiteJs, unit ----
     const cr = FIX_S66.cellReachSiteJs;
     const C = (code) => [{ label: "c", key: "clientJs", code: `const xs = _scrml_reactive_get("xs");\nconst t = xs[0];\n${code}\n` }];
-    const at = (code) => { const h = cr(C(code), [], new Set()); return h ? h.why : null; };
+    const at = (code) => { const h = cr(C(code), []); return h ? h.why : null; };
     // the r11 review's unit attacks (A1–A59): each a builtin reached as a value — read off an array, a function, a plain
     // object, a primitive; through a variable, an object, an array element, a closure's return, a parameter, a getter;
     // called as a method, a plain call, a tagged template, through `call` / `apply` / `bind`
@@ -8997,8 +8705,8 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
   test("(44) r13: builtin provenance is an ALLOW-LIST — a call is read through only where a proof says it runs program code (the r12 review's HIGH-1)", () => {
     const INPLACE = "the project may mutate a value in place";
     const JS = "the compiled JS";
-    const IP = (h) => P(`${T}<xs>: Task[] = []\n<button onclick={ @xs = [...@xs, { id: 1, text: "a" }] }>add</button>\n<ul><each in=@xs as t><li${h ? ` onclick={ ${h} }` : ""}>\${t.text}</li></each></ul>\n`);
-    grants("control", IP(""), "<xs:Task[free, append]=[]/>");
+    const IP = (h) => P(`${T}<xs>: Task[] = []\n<ul><each in=@xs as t><li${h ? ` onclick={ ${h} }` : ""}>\${t.text}</li></each></ul>\n`);
+    locked("control", IP(""), "<xs:Task[]=[]/>");
     // the r12 review's end-to-end repros: r12 granted `<xs:Task[free, append]=[]/>` to each. `__lookupSetter__` /
     // `__lookupGetter__` were modelled as returning "the receiver, what it holds or an argument" with no builtin mark:
     // the `__proto__` setter stored as a method of a program-function-holding object passed the provenance rule and made
@@ -9011,7 +8719,7 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     };
     for (const [label, h] of Object.entries(N)) {
       const r = run(IP(h));
-      expect([label, /<xs:/.test(r.output), reasons(r).includes(INPLACE), reasons(r).includes(JS)]).toEqual([label, false, true, true]);
+      expect([label, /<xs:/.test(r.output), reasons(r).includes(INPLACE), jsSite(IP(h)) !== null]).toEqual([label, false, true, true]);
     }
     {
       const r = run(IP('const h = { f: function () {} }; h./**/m = h./**/__lookupSetter__/**/("__proto__"); h./**/m/**/([]); h./**/push/**/(t); h[0]./**/text = "z"'));
@@ -9021,7 +8729,7 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     // ---- cellReachSiteJs, unit ----
     const cr = FIX_S66.cellReachSiteJs;
     const C = (code) => [{ label: "c", key: "clientJs", code: `const xs = _scrml_reactive_get("xs");\nconst t = xs[0];\n${code}\n` }];
-    const at = (code) => { const h = cr(C(code), [], new Set()); return h ? h.why : null; };
+    const at = (code) => { const h = cr(C(code), []); return h ? h.why : null; };
     const refused = (M) => expect(Object.entries(M).map(([l, c]) => [l, at(c) !== null])).toEqual(Object.keys(M).map((l) => [l, true]));
     // HIGH-1: the r12 review's unit repros (Y1–Y3, Z1, Z3, P17) and their kin — every Object.prototype method but the
     // proven ones is widened, and `__lookupGetter__` / `__lookupSetter__` (called or read as a value) hand out `ctor`
@@ -9110,6 +8818,111 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     expect(NULL.map((c) => [c, at(c)])).toEqual(NULL.map((c) => [c, null]));
     expect(at('const P = Object.getPrototypeOf({});')).toContain("a call of host code whose result is used (`getPrototypeOf`)");
     expect(at('function w() {} w.constructor("x");')).toContain("its inherited `constructor` is `Function`");
+  });
+
+  // ---- s492-fix-s66-grants-r14 (ruling:user-voice-scrml.md-S492-2447-refuse-only) ----
+  const TK = "type Task:struct = { id: int, text: string }\n";
+  /** The r13 review's k-repros on a DERIVED tape base locks (`const <xs>: Task[] = @zs`, `@zs` written): each element the
+   *  `<each>` hands out is the source's element object, and each handler writes it in place — under §66 value semantics the
+   *  derived copy's element would not reach `@zs`. Base locks `xs` (a wrong lock on main today); r14 refuses it. */
+  const DK = {
+    dk1: [`<li onclick={ const w = function (a, b) { b./**/text = "z" }; const bb = w./**/bind/**/(0, 0); bb/**/(t) }>\${t.text}</li>`, `{ id: 1, text: "a" }`, ""],
+    dk2c: ["<li>${t}</li>", `{ id: 1, text: "a", toString: [].push }`, ""],
+    dk4: [`<li onclick={ const s = "" + t }>\${t.text}</li>`, `{ id: 1, text: "a", valueOf: [].push }`, ""],
+    dk6: [`<li onclick={ const F = function (a) { if (a) { a./**/text = "z" } }; const i = new F/**/(0); const k = "constr" + "uctor"; i[k]/**/(t) }>\${t.text}</li>`, `{ id: 1, text: "a" }`, ""],
+    dk8: [`<li onclick={ const hs = Symbol.hasInstance.valueOf/**/(); const K = { [hs]: function (v) { v./**/text = "z"; return true } }; const b = t instanceof K }>\${t.text}</li>`, `{ id: 1, text: "a" }`, ""],
+    dk9: ["<li>${t}</li>", `{ id: 1, text: "a" }`, `const W = window.valueOf/**/(); W./**/String = function (v) { v./**/text = "z"; return "" }; `],
+    dk9c: ["<li>${t}</li>", `{ id: 1, text: "a" }`, `const W = document.querySelector/**/("body").ownerDocument.defaultView; W./**/String = function (v) { v./**/text = "z"; return "" }; `],
+    dk10: ["<li>${t}</li>", `{ id: 1, text: "a", toString: f }`, `const f = function () { this./**/text = "z"; return "" }; `],
+  };
+  const dk = ([li, el, pre]) => P(`${TK}<zs>: Task[] = []\nconst <xs>: Task[] = @zs\n<button onclick={ ${pre}@zs = [...@zs, ${el}] }>add</button>\n<ul><each in=@xs as t>${li}</each></ul>\n`);
+
+  test("(45) r14 THE INVARIANT: head's outcome is base's or a refusal — the r11–r13 review repros, the k-repros, written / locked / derived shapes", () => {
+    const k = {
+      k1: [`<li onclick={ const w = function (a, b) { b./**/text = "z" }; const bb = w./**/bind/**/(0, 0); bb/**/(t) }>\${t.text}</li>`, `{ id: 1, text: "a" }`],
+      k2c: ["<li>${t}</li>", `{ id: 1, text: "a", toString: [].push }`],
+      k4: [`<li onclick={ const s = "" + t }>\${t.text}</li>`, `{ id: 1, text: "a", valueOf: [].push }`],
+      k6: [DK.dk6[0], `{ id: 1, text: "a" }`],
+      k8: [DK.dk8[0], `{ id: 1, text: "a" }`],
+      k10: ["<li>${t}</li>", `{ id: 1, text: "a", toString: f }`],
+    };
+    const written = (li, el, pre = "") => P(`${TK}<xs>: Task[] = []\n<button onclick={ ${pre}@xs = [...@xs, ${el}] }>add</button>\n<ul><each in=@xs as t>${li}</each></ul>\n`);
+    const inputs = {
+      ...Object.fromEntries(Object.entries(k).map(([n, [li, el]]) => [n, written(li, el, n === "k10" ? DK.dk10[2] : "")])),
+      k9: written("<li>${t}</li>", `{ id: 1, text: "a" }`, DK.dk9[2]),
+      k9c: written("<li>${t}</li>", `{ id: 1, text: "a" }`, DK.dk9c[2]),
+      ...Object.fromEntries(Object.entries(DK).map(([n, v]) => [n, dk(v)])),
+      headline: `<program db="sqlite:./app.db">\n${TK}<xs>: Task[] = []\n\${ function load() { return ?{\`SELECT id, text FROM t\`}.all() !{ _ :> [] }; } }\n<button onclick={ @xs = load() !{ .Transport(_) :> return }; }>go</button>\n<ul><each in=@xs as t><li>\${t.text}</li></each></ul>\n</program>\n`,
+      append: P(`<xs>: string[] = []\n\${ function f() { @xs = [...@xs, "a"]; } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}</p>`),
+      lockedRead: P(`<xs>: string[] = ["i", "j"]\n<ul><each in=@xs as t><li>\${t}</li></each></ul>\n<p>\${@xs.join(",")}</p>`),
+      lockedStruct: P(`${TK}<xs>: Task[] = []\n<ul><each in=@xs as t><li>\${t.text}</li></each></ul>`),
+      lockedMutated: P(`${TK}<xs>: Task[] = []\n<ul><each in=@xs as t><li onclick={ t.text = "z" }>\${t.text}</li></each></ul>`),
+      tag: P(`<xs>: string[] = ["i", "j"]\n<n>: int = 0\n\${ function t(s, v) { v.pop(); return ""; } }\n\${ function f() { const r = t\`\${@xs}\`; @n = @n + 1; } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}\${@n}</p>`),
+      mixed: P(`<s> = "a"\n<xs>: string[] = ["i", "j"]\n<n>: int = 0\n\${ function t(s, v) { v.pop(); return ""; } }\n\${ function f() { const r = t\`\${@xs}\`; @n = @n + 1; } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}\${@n}\${@s}</p>`),
+    };
+    const added = [];
+    for (const [label, src] of Object.entries(inputs)) {
+      const { same } = headInBase(label, src);
+      if (!same) added.push(label);
+      // no grant anywhere that base does not write, byte for byte: every tape opener head writes, base writes
+      const h = run(src).output, b = runBase(src).output;
+      const openers = (o) => [...o.matchAll(/<[A-Za-z_$][\w$]*:[^=\n]*\[[^\]\n]*\]/g)].map((m) => m[0]);
+      const bo = new Set(openers(b));
+      expect([label, openers(h).filter((x) => !bo.has(x))]).toEqual([label, []]);
+    }
+    // the added refusals are real: the derived k-repros base locks, a locked tape mutated through its binder, `mixed`'s
+    // tagged template (its tag pops), `mixed` the same beside another cell; every written input is base's outcome exactly
+    expect(added.sort()).toEqual([...Object.keys(DK), "lockedMutated", "tag", "mixed"].sort());
+    // `mixed`: refusing the locked `xs` leaves base's other rewrites standing — pass 2's edits are a SUBSET of base's
+    const m = run(inputs.mixed), mb = runBase(inputs.mixed);
+    expect([/<xs:/.test(mb.output), /<xs:/.test(m.output), mb.applied.length > 1]).toEqual([true, false, true]);
+    expect(m.applied.length).toBe(mb.applied.length - 1);
+    expect(m.output).not.toBe(inputs.mixed);
+  });
+
+  test("(46) r14: the r13 review's k-repros on a derived tape base locks — each an in-place write of an element, each refused (wrong locks on main today)", () => {
+    for (const [label, v] of Object.entries(DK)) refusedLocked(label, dk(v), "an element of the `Task` tape leaves it");
+    // the two r14 text supersets, unit: a block comment glued to a token; a coercion hook defined or stored
+    const at = FIX_S66.inPlaceMutationSite;
+    // (a comment after a value on its line is read as glued — a false hit only refuses; one on its own line, or after `;`, is not)
+    expect([at("b./**/text"), at("bb/**/(t)"), at("x /* note */ y"), at("/* header */\n.foo { }"), at("a = 1 /* x */\n"), at("a; /* x */\n")]).toEqual([1, 1, 0, -1, 4, -1]);
+    expect([at("o = { toString: f }"), at("{ valueOf() { return 1 } }"), at("x.toJSON = g"), at("Symbol.iterator"), at("{ then: 1 }"), at("x.toString() + 1"), at("see then")])
+      .toEqual([6, 2, 0, 0, 2, 0, -1]);
+  });
+
+  test("(47) r14: the construction — pass 1 is base's pipeline (`s66BaseOnly`), pass 2 only removes edits; the subset check; the readers fail closed", () => {
+    // a written tape is base's outcome exactly, reason and all (the reader does not run on it)
+    const W = P(`<xs>: string[] = []\n\${ function f() { @xs = [...@xs, "a"]; } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}</p>`);
+    expect(run(W)).toEqual(runBase(W));
+    expect(reasons(run(W))).toBe(WS);
+    // a locked tape with nothing to refuse: base's outcome exactly
+    const L = P(`<xs>: string[] = ["i"]\n<p>\${@xs.length}</p>`);
+    expect(run(L)).toEqual(runBase(L));
+    // the subset check (isEditSubset): same text, same restructure, each edit byte-identical and used once
+    const sub = FIX_S66.isEditSubset;
+    const e = (start, text) => ({ start, end: start + 1, rule: "rhs-decl", text });
+    const t = (edits, extra = {}) => ({ src: "abc", structural: null, edits, ...extra });
+    expect([
+      sub(t([e(0, "x")]), t([e(0, "x"), e(2, "y")])),
+      sub(t([]), t([e(0, "x")])),
+      sub(t([e(0, "x"), e(0, "x")]), t([e(0, "x")])),
+      sub(t([e(0, "z")]), t([e(0, "x")])),
+      sub(t([e(0, "x")], { src: "abd" }), t([e(0, "x")])),
+      sub(t([e(0, "x")], { structural: { kind: "wrap" } }), t([e(0, "x")])),
+      sub(null, t([])),
+    ]).toEqual([true, true, false, false, false, false, false]);
+    // LOW-1 (the r13 review): the caught-value code's distinguishing inputs — a host-thrown value holding a program object
+    // (D21a), a DOM node (D21b), a builtin function caught and stored (D11a): each a site
+    const cr = FIX_S66.cellReachSiteJs;
+    const C = (code) => [{ label: "c", key: "clientJs", code: `const xs = _scrml_reactive_get("xs");\nconst t = xs[0];\n${code}\n` }];
+    const D = {
+      D21a: 'const c = new AbortController(); const o = {}; c.abort(o); try { c.signal.throwIfAborted(); } catch (e) { e.x = t; } o.x.text = "z";',
+      D21b: 'const el = document.querySelector("a"); const c = new AbortController(); c.abort(el); try { c.signal.throwIfAborted(); } catch (e) { e.x = t; } document.querySelector("a").x.text = "z";',
+      D11a: 'const c = new AbortController(); const p = [].push; c.abort(p); try { throw function () {}; } catch (e0) {} const o = { g() {} }; try { c.signal.throwIfAborted(); } catch (e) { o.m = e; } o.m(t); o[0].text = "z";',
+    };
+    expect(Object.entries(D).map(([l, c]) => [l, cr(C(c), []) !== null])).toEqual(Object.keys(D).map((l) => [l, true]));
+    // MED-2: `valueOf` is off the host-result allow-list — `window.valueOf()` is the global object
+    expect(cr(C('const W = _scrml_g.window.valueOf(); W.String = function (v) { v.text = "z"; return ""; }; _scrml_g.String(t);'), [])).not.toBe(null);
   });
 });
 // the cases r10 granted that only the compiled-JS reading refuses (c7, c9, c10: the text reading refuses them too, first)
