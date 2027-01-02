@@ -37646,30 +37646,38 @@ records the method-call hazard as its reason for staying refused. After S495 a p
 operand ends in a bracket index is safe beside a method on a DIRECT cell receiver, but NOT beside one
 on a nested receiver — so the unblock is partial, and a ruling should know which half is open.
 
-<!-- @gap id=g-impl1-when-body-same-line-statement-after-cell-write-dropped-s495 sev=HIGH status=open locus=compiler/src/codegen/rewrite.ts(rewriteBlockBody — a bare `@cell = expr` takes the structured route and the REST of its line goes with it) prov=lane:s495-map-method-text-path;probe:s495-happy-dom-fn-vs-when -->
-### g-impl1-when-body-same-line-statement-after-cell-write-dropped-s495 — impl#1: in a `when … changes` body, a statement written on the SAME LINE after a bare `@cell = expr` is SILENTLY DROPPED — `NEW S495 (lane); HIGH; open`
+<!-- @gap id=g-impl1-when-body-same-line-statement-after-cell-write-dropped-s495 sev=HIGH status=open locus=compiler/src/codegen/rewrite.ts(rewriteBlockBody — a bare `@cell = expr` takes the structured route and the REST of its line goes with it) prov=lane:s495-map-method-text-path;probe:s495-marker-survival-in-emitted-bundle -->
+### g-impl1-when-body-same-line-statement-after-cell-write-dropped-s495 — impl#1: in a `when … changes` body, everything written on the SAME LINE after a `@cell = expr` is SILENTLY DROPPED — `NEW S495 (lane); HIGH; open`
 
-Not a map defect — found while measuring one. In a `when @go changes { … }` body:
+Not a map defect — found while measuring one, then narrowed until no map was left in it. In a
+`when @go changes { … }` body, with `<n> = 0` and `<r> = ""`, measured by compiling and grepping the
+whole client bundle for a marker string that occurs ONLY in the trailing statement:
 
 ```
-@bans = @bans if (@bans.size == 1) { @r = "ONE" } else { @r = "NOT1" }      // ONE line
-→ _scrml_when_changes(…, function() { _scrml_cs_reactive_set("bans", _scrml_cs_reactive_get("bans")); });
+@n = @n if (@n == 0) { @r = "MARKA" } else { @r = "MARKB" }      0 diagnostics   MARKA absent — DROPPED
+@n = @n + 1 if (@n == 1) { @r = "MARKA" } else { @r = "MARKB" }  0 diagnostics   MARKA absent — DROPPED
+@n = @n @r = "MARKA"                                             0 diagnostics   MARKA absent — DROPPED
+@n = @n ⏎ if (@n == 0) { @r = "MARKA" } else { @r = "MARKB" }    0 diagnostics   MARKA present — OK
 ```
 
-The ENTIRE `if` — braces, both arms — is absent from the emitted body. `@r` is never written; exit 0,
-no diagnostic, no console error. The IDENTICAL source split across two lines emits both statements and
-answers `"NOT1"`, and so does the same source in a `function` body, so this is the line, not the
-content. Who pays: an author who writes a guard after a cell write on one line — the guard simply does
-not exist in the build.
+So it is the LINE, not the content: the identical source split across two lines emits both statements
+and answers correctly, and so does the one-line form inside a `function` body. The emitted `when` body
+is just `_scrml_cs_reactive_set("n", _scrml_cs_reactive_get("n"));` — the `if`, its braces and BOTH
+arms are simply absent from the build. Exit 0, no diagnostic, no console error: an author who writes a
+guard after a cell write on one line gets a page where the guard does not exist.
 
-A bare `@cell = expr` statement in a `when` body takes the STRUCTURED route rather than the text
-route, and the rest of its line is consumed with it. Sibling of the PRE-EXISTING braceless
-`if … ; else …` drop recorded under `g-impl1-when-body-is-not-literal-key-null-only-s491` (there
-`rewriteBlockBody` cut at the `;`); this one needs no `;` and keeps its braces, so it is a distinct
-instance of the same statement-splitting seam. Direction: split a `when` body into statements ONCE,
-by reading it, before deciding which route each statement takes — and refuse, loudly, any residue a
-route cannot account for (a DROPPED statement must never be silent). The same split serves the
-`on mount` / block-handler bodies.
+⚡ And the behaviour is INCONSISTENT with itself: when the RHS is a bare LITERAL the same shape is
+REFUSED loudly instead — `@n = 1 if (@n == 1) { … }` and `@r = "x" if (…) { … }` both fire
+`E-CODEGEN-INVALID-LOGIC` and emit nothing. One trailing-content shape refuses and another vanishes,
+which is the clearest possible sign the line is not being split before the route is chosen.
+
+A bare `@cell = expr` statement in a `when` body takes the STRUCTURED route rather than the text route,
+and the rest of its line goes with it. Sibling of the PRE-EXISTING braceless `if … ; else …` drop
+recorded under `g-impl1-when-body-is-not-literal-key-null-only-s491` (there `rewriteBlockBody` cut at
+the `;`); this one needs no `;` and keeps its braces, so it is a distinct instance of the same
+statement-splitting seam. Direction: split a `when` body into statements ONCE, by reading it, before
+deciding which route each statement takes — and refuse, loudly, any residue a route cannot account for.
+A DROPPED statement must never be silent. The same split serves the `on mount` / block-handler bodies.
 
 <!-- @gap id=g-impl1-set-element-list-literal-builds-an-array-s495 sev=HIGH status=open locus=compiler/src/type-system.ts(a `set[K]` state-decl accepts an ARRAY literal initializer)+compiler/src/codegen/emit-logic.ts(emits `_scrml_deep_reactive([…])` for it) prov=lane:s495-map-method-text-path;spec:§59.12 -->
 ### g-impl1-set-element-list-literal-builds-an-array-s495 — impl#1: `set[K] = ["a"]` is accepted and builds a plain ARRAY, so every membership test on the cell answers FALSE — `NEW S495 (lane); HIGH; open`
